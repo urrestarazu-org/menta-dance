@@ -16,6 +16,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,10 +73,38 @@ class ProbingBunnyNetSignatureServiceTest {
     }
 
     private BunnyNetSignatureService delegate() {
-        return (videoId, expiry) -> {
+        return mp4Signer((videoId, expiry) -> {
             delegateCalls.incrementAndGet();
             return SIGNED_URL;
-        };
+        });
+    }
+
+    /** Test double: the MP4 method is driven by {@code mp4}, the per-file method records its calls. */
+    private static final class FakeSigner implements BunnyNetSignatureService {
+
+        static final String FILE_URL = "https://vz-example.b-cdn.net/vid-1/thumbnail.jpg?token=HS256-file&expires=1";
+
+        final List<String> fileCalls = new CopyOnWriteArrayList<>();
+        private final BiFunction<String, Long, String> mp4;
+
+        FakeSigner(BiFunction<String, Long, String> mp4) {
+            this.mp4 = mp4;
+        }
+
+        @Override
+        public String generateSignedUrl(String videoId, long expirationTimeInSeconds) {
+            return mp4.apply(videoId, expirationTimeInSeconds);
+        }
+
+        @Override
+        public String generateSignedFileUrl(String videoId, String fileName, long expirationTimeInSeconds) {
+            fileCalls.add(videoId + "|" + fileName + "|" + expirationTimeInSeconds);
+            return FILE_URL;
+        }
+    }
+
+    private static FakeSigner mp4Signer(BiFunction<String, Long, String> mp4) {
+        return new FakeSigner(mp4);
     }
 
     private UnaryOperator<String> toFakeServer() {
@@ -290,9 +319,9 @@ class ProbingBunnyNetSignatureServiceTest {
     @Test
     void a_failing_delegate_propagates_and_nothing_is_probed() {
         BunnyNetProperties properties = new BunnyNetProperties();
-        BunnyNetSignatureService failing = (videoId, expiry) -> {
+        BunnyNetSignatureService failing = mp4Signer((videoId, expiry) -> {
             throw new IllegalArgumentException("boom");
-        };
+        });
         ProbingBunnyNetSignatureService service =
             new ProbingBunnyNetSignatureService(failing, properties, toFakeServer(), Duration.ofSeconds(5));
 
@@ -329,7 +358,7 @@ class ProbingBunnyNetSignatureServiceTest {
         // real host is contacted; the probe fails in the background and the URL still comes back unchanged.
         String unresolvable = "https://vz-example.invalid/vid-1/play_720p.mp4?token=HS256-fake-token&expires=1";
         BunnyNetSignatureService service =
-            new ProbingBunnyNetSignatureService((videoId, expiry) -> unresolvable, new BunnyNetProperties());
+            new ProbingBunnyNetSignatureService(mp4Signer((videoId, expiry) -> unresolvable), new BunnyNetProperties());
 
         try (CapturedLogs logs = CapturedLogs.of(ProbingBunnyNetSignatureService.class)) {
             assertThat(service.generateSignedUrl("vid-1", 1_700_000_000L)).isEqualTo(unresolvable);
@@ -337,5 +366,46 @@ class ProbingBunnyNetSignatureServiceTest {
             awaitProbeLine(logs);
             assertThat(logs.text()).doesNotContain("token").doesNotContain("https").doesNotContain("invalid");
         }
+    }
+
+    @Test
+    void the_file_method_delegates_without_firing_the_head_probe() throws InterruptedException {
+        FakeSigner delegate = mp4Signer((videoId, expiry) -> SIGNED_URL);
+        BunnyNetProperties properties = new BunnyNetProperties();
+        properties.setPullZoneHostname("vz-example.b-cdn.net");
+        ProbingBunnyNetSignatureService service =
+            new ProbingBunnyNetSignatureService(delegate, properties, toFakeServer(), Duration.ofSeconds(5));
+
+        try (CapturedLogs logs = CapturedLogs.of(ProbingBunnyNetSignatureService.class)) {
+            String url = service.generateSignedFileUrl("vid-1", "thumbnail.jpg", 1_700_000_000L);
+
+            // Any probe would be asynchronous: give it a real chance to show up before asserting its absence.
+            Thread.sleep(300);
+            assertThat(url).isEqualTo(FakeSigner.FILE_URL);
+            assertThat(delegate.fileCalls).containsExactly("vid-1|thumbnail.jpg|1700000000");
+            assertThat(requests).isEmpty();
+            assertThat(logs.events()).isEmpty();
+        }
+    }
+
+    @Test
+    void the_file_method_propagates_the_delegate_failure_untouched() {
+        BunnyNetSignatureService failing = new BunnyNetSignatureService() {
+            @Override
+            public String generateSignedUrl(String videoId, long expirationTimeInSeconds) {
+                throw new IllegalStateException("mp4");
+            }
+
+            @Override
+            public String generateSignedFileUrl(String videoId, String fileName, long expirationTimeInSeconds) {
+                throw new IllegalArgumentException("file");
+            }
+        };
+        ProbingBunnyNetSignatureService service = new ProbingBunnyNetSignatureService(
+            failing, new BunnyNetProperties(), toFakeServer(), Duration.ofSeconds(5));
+
+        assertThatThrownBy(() -> service.generateSignedFileUrl("vid-1", "thumbnail.jpg", 1L))
+            .isInstanceOf(IllegalArgumentException.class).hasMessage("file");
+        assertThat(requests).isEmpty();
     }
 }

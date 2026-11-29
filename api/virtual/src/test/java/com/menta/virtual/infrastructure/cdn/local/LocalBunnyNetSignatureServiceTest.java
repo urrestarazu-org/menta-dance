@@ -1,11 +1,15 @@
 package com.menta.virtual.infrastructure.cdn.local;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.menta.virtual.infrastructure.cdn.BunnyNetProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Unit coverage for {@link LocalBunnyNetSignatureService} (ADR-0040,
@@ -75,6 +79,53 @@ class LocalBunnyNetSignatureServiceTest {
         assertThat(sigOf(url)).isEqualTo(expectedSig);
         assertThat(url).doesNotContain("Bearer").doesNotContain("access-token")
             .doesNotContain("apikey");
+    }
+
+    @Test
+    void file_url_follows_the_local_only_pull_zone_library_video_file_exp_sig_shape() {
+        LocalBunnyNetSignatureService service =
+            new LocalBunnyNetSignatureService(properties("https://vz-local.invalid", "e2e-library"));
+
+        String url = service.generateSignedFileUrl("lesson-video-1", "thumbnail.jpg", 1_800_000_000L);
+
+        assertThat(url).matches(
+            "https://vz-local\\.invalid/e2e-library/lesson-video-1/thumbnail\\.jpg\\?exp=1800000000&sig=[0-9a-f]{64}"
+        );
+    }
+
+    @Test
+    void file_signature_matches_the_documented_formula_and_covers_the_file_name() throws Exception {
+        LocalBunnyNetSignatureService service =
+            new LocalBunnyNetSignatureService(properties("https://vz-local.invalid", "e2e-library"));
+        long exp = 1_800_000_000L;
+
+        String thumbnail = service.generateSignedFileUrl("lesson-video-1", "thumbnail.jpg", exp);
+        String preview = service.generateSignedFileUrl("lesson-video-1", "preview.webp", exp);
+
+        assertThat(sigOf(thumbnail)).isEqualTo(sha256Hex(SALT + "|e2e-library|lesson-video-1|thumbnail.jpg|" + exp));
+        assertThat(sigOf(preview)).isNotEqualTo(sigOf(thumbnail));
+        assertThat(service.generateSignedFileUrl("lesson-video-1", "thumbnail.jpg", exp)).isEqualTo(thumbnail);
+    }
+
+    @Test
+    void file_url_differs_from_the_mp4_style_url_of_the_same_video() {
+        LocalBunnyNetSignatureService service =
+            new LocalBunnyNetSignatureService(properties("https://vz-local.invalid", "e2e-library"));
+
+        assertThat(service.generateSignedFileUrl("lesson-video-1", "thumbnail.jpg", 1_800_000_000L))
+            .isNotEqualTo(service.generateSignedUrl("lesson-video-1", 1_800_000_000L));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "a/b", "a\\b", ".."})
+    void file_url_rejects_a_file_name_that_is_not_a_single_safe_segment(String fileName) {
+        LocalBunnyNetSignatureService service =
+            new LocalBunnyNetSignatureService(properties("https://vz-local.invalid", "e2e-library"));
+
+        assertThatThrownBy(() -> service.generateSignedFileUrl("lesson-video-1", fileName, 1_800_000_000L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("fileName");
     }
 
     private static BunnyNetProperties properties(String pullZone, String libraryId) {

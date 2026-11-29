@@ -6,7 +6,7 @@ openapi: 3.1.0
 # physical-v1.yaml: el diff se revisa en el PR igual que la colección Bruno.
 #
 # Sólo describe endpoints IMPLEMENTADOS. Cubre todas las rutas de producción
-# de los controllers de virtual (20): gestión de cursos, módulos y lecciones
+# de los controllers de virtual (21): gestión de cursos, módulos y lecciones
 # (ADMIN/INSTRUCTOR), detalle y streaming público de lecciones con autorización
 # resuelta del lado del servidor (US-VIRTUAL-003/004/007) y progreso del alumno
 # (guardar, leer y completar una lección; progreso y cursos en progreso por
@@ -32,9 +32,12 @@ info:
 
     ## Autorización
 
-    `/api/v1/admin/virtual/courses/**`, `/api/v1/admin/virtual/modules/**` y
-    `/api/v1/admin/virtual/lessons/**` aceptan tanto `ADMIN` como
-    `INSTRUCTOR` (rol interno de `PROFESOR`) — la coincidencia de rol se
+    `/api/v1/admin/virtual/courses/**`, `/api/v1/admin/virtual/modules/**`,
+    `/api/v1/admin/virtual/lessons/**`, `GET /api/v1/admin/virtual/videos`,
+    `GET /api/v1/admin/virtual/videos/{videoId}/stream` y
+    `PUT /api/v1/admin/virtual/videos/{videoId}` aceptan tanto `ADMIN` como
+    `INSTRUCTOR` (rol interno de `PROFESOR`); `DELETE /api/v1/admin/virtual/videos/{videoId}` es sólo de `ADMIN`
+    (un `INSTRUCTOR` recibe siempre `403`) — la coincidencia de rol se
     verifica en el filtro de seguridad; la propiedad del curso dueño de un
     módulo o lección se verifica en el caso de uso (`403 COURSE_NOT_OWNED`).
     Ni un módulo ni una lección tienen `professorId` propio: la autorización
@@ -47,6 +50,17 @@ info:
     Las rutas de progreso del alumno aceptan cualquier rol autenticado y el
     usuario sale siempre del token. Las dos lecturas públicas de lecciones
     aceptan el token de forma opcional.
+
+    ## Lecciones sin video
+
+    Una lección sin video (`videoId` `null` o en blanco) no existe para los
+    alumnos ni para el público: no se lista en el detalle público del curso (un
+    módulo que se queda sin lecciones tampoco), no cuenta en los totales ni en
+    el denominador del progreso, y cualquier ruta pública o de progreso que la
+    direccione por id responde `404 LESSON_NOT_FOUND`, igual que un id
+    inexistente. Esa comprobación va antes de la decisión de acceso, así que una
+    lección protegida sin video responde `404` y nunca `403`. Los endpoints de
+    gestión (`/api/v1/admin/virtual/**`) siguen mostrando todas las lecciones.
 
     ## Fechas
 
@@ -65,6 +79,9 @@ tags:
     description: Administración de módulos de un curso virtual (ADMIN/PROFESOR).
   - name: Gestión de lecciones
     description: Administración de lecciones de un módulo (ADMIN/PROFESOR).
+  - name: Biblioteca de videos
+    description: >-
+      Listado, renombrado (ADMIN/PROFESOR) y borrado (sólo ADMIN) de los videos de la biblioteca de Bunny Stream.
   - name: Lecciones públicas
     description: Detalle y streaming de lecciones con autorización de suscripción.
   - name: Progreso del alumno
@@ -84,7 +101,9 @@ paths:
         todavía no tiene video. `access.preview` es `true` sólo en la variante
         gratuita. El detalle nunca contiene una URL de streaming. Una lección
         protegida sin entitlement actual responde 403 RFC 9457 y no expone
-        `videoId`.
+        `videoId`. Una lección sin video no existe para el público: responde
+        `404 LESSON_NOT_FOUND` aunque sea protegida, y `navigation` nunca
+        apunta a lecciones sin video. Ver «Lecciones sin video».
       operationId: getPublicVirtualLesson
       security:
         - {}
@@ -101,7 +120,8 @@ paths:
         '403':
           $ref: '#/components/responses/LessonForbidden'
         '404':
-          description: Lección inexistente, inválida o cuyo curso no está publicado.
+          description: >-
+            Lección inexistente, inválida, sin video o cuyo curso no está publicado (no se distinguen).
           content:
             application/problem+json:
               schema:
@@ -122,7 +142,10 @@ paths:
       description: |
         Evalúa la misma política de acceso que el detalle. Sólo una respuesta
         200 contiene `stream.url`; los 403 son `application/problem+json` y
-        nunca contienen URL, `videoId` ni otra capacidad de media.
+        nunca contienen URL, `videoId` ni otra capacidad de media. Una lección
+        sin video no existe para el público: responde `404 LESSON_NOT_FOUND`
+        antes de la decisión de acceso, aunque sea protegida (ver «Lecciones sin
+        video»).
       operationId: getPublicVirtualLessonStream
       security:
         - {}
@@ -141,7 +164,7 @@ paths:
         '403':
           $ref: '#/components/responses/LessonForbidden'
         '404':
-          description: Lección inexistente, inválida o no publicada.
+          description: Lección inexistente, inválida, sin video o no publicada (no se distinguen).
           content:
             application/problem+json:
               schema:
@@ -174,7 +197,8 @@ paths:
         Orden: actividad más reciente primero (último guardado de posición en
         el curso; un curso con lecciones solo completadas y nunca reproducidas
         va al final). `percentage`, `completedLessons`, `totalLessons` y
-        `resumeLesson` tienen la misma definición que en el progreso por curso.
+        `resumeLesson` tienen la misma definición que en el progreso por curso
+        (solo lecciones con video).
       operationId: listMyInProgressVirtualCourses
       security:
         - bearerAuth: []
@@ -223,8 +247,10 @@ paths:
         Lecciones completadas sobre el total del curso, porcentaje y lección
         para continuar (la de posición guardada más reciente). El porcentaje se
         redondea hacia arriba desde la mitad y vale 100 solo si todas las
-        lecciones están completadas. Cualquier rol autenticado puede
-        consultarlo; requiere acceso vigente al curso.
+        lecciones están completadas. El total y las completadas cuentan solo las
+        lecciones con video (ver «Lecciones sin video»), así que el porcentaje
+        puede llegar a 100. Cualquier rol autenticado puede consultarlo; requiere
+        acceso vigente al curso.
       operationId: getMyVirtualCourseProgress
       security:
         - bearerAuth: []
@@ -488,11 +514,20 @@ paths:
 
     delete:
       tags: [Gestión de cursos]
-      summary: Eliminar un curso (sólo DRAFT)
+      summary: Eliminar un curso (sólo DRAFT, sin progreso de alumnos y sin referencias de Billing)
       description: |
-        Un curso que nunca fue publicado no puede tener suscriptores por
-        construcción — esta restricción es suficiente sin consultar a
-        Billing.
+        Sólo se puede eliminar un curso en `DRAFT`, pero un curso publicado puede volver a
+        borrador al despublicarlo; por eso el estado no basta. Si algún alumno ya tiene progreso
+        en una lección del curso se responde `409 COURSE_HAS_PROGRESS`, no se borra nada
+        (curso, módulos, lecciones ni progreso) y no se escribe auditoría. Un curso publicado
+        sigue respondiendo `409 COURSE_NOT_DRAFT`.
+
+        Billing referencia los cursos por valor, sin clave foránea, así que la base no impide el
+        borrado y dejaría planes y suscripciones apuntando a un curso inexistente. Por eso, si algún
+        plan (activo o no) o alguna suscripción (vigente, cancelada o vencida) incluye el curso, se
+        responde `409 COURSE_IN_USE`, no se borra nada y no se escribe auditoría. Cuentan también
+        las referencias históricas. Se comprueba al final: después de la existencia (`404`), la
+        propiedad (`403`), el estado (`COURSE_NOT_DRAFT`) y el progreso (`COURSE_HAS_PROGRESS`).
       operationId: deleteVirtualCourse
       parameters:
         - $ref: '#/components/parameters/CourseId'
@@ -508,7 +543,10 @@ paths:
         '404':
           $ref: '#/components/responses/CourseNotFound'
         '409':
-          description: El curso no está en DRAFT.
+          description: >-
+            El curso no está en DRAFT (`COURSE_NOT_DRAFT`), ya tiene progreso de alumnos
+            (`COURSE_HAS_PROGRESS`) o Billing lo referencia en un plan o una suscripción
+            (`COURSE_IN_USE`).
           content:
             application/problem+json:
               schema:
@@ -521,6 +559,20 @@ paths:
                     status: 409
                     detail: Only a DRAFT course can be deleted.
                     code: COURSE_NOT_DRAFT
+                has_progress:
+                  value:
+                    type: https://menta.dance/problems/course_has_progress
+                    title: Conflict
+                    status: 409
+                    detail: El curso no se puede borrar porque ya tiene progreso de alumnos.
+                    code: COURSE_HAS_PROGRESS
+                in_use:
+                  value:
+                    type: https://menta.dance/problems/course_in_use
+                    title: Conflict
+                    status: 409
+                    detail: El curso no se puede borrar porque está incluido en un plan o en una suscripción.
+                    code: COURSE_IN_USE
 
   /api/v1/admin/virtual/courses/{courseId}/publish:
     put:
@@ -748,6 +800,291 @@ paths:
         '404':
           $ref: '#/components/responses/ModuleNotFound'
 
+  /api/v1/admin/virtual/videos:
+    get:
+      tags: [Biblioteca de videos]
+      summary: Listar los videos de la biblioteca
+      description: |
+        Lista los videos de la biblioteca de Bunny Stream (ADR-0049, #840) con las lecciones que los usan.
+
+        - **ADMIN** ve todo lo que sabe la base de datos más toda la biblioteca: cada video de la biblioteca (con
+          o sin lecciones, en el orden de Bunny) y, al final, cada `videoId` que usa alguna lección de cualquier
+          curso y que la biblioteca ya no tiene. `search` y `orderBy` los resuelve la biblioteca; la paginación se
+          hace en memoria sobre esa unión.
+        - **PROFESOR** ve también toda la biblioteca (cada video, con o sin lecciones), pero en `lessons` sólo
+          aparecen las lecciones de sus propios cursos: un video que usan únicamente cursos de otro PROFESOR se
+          devuelve con `lessons` vacío, sin ningún título ajeno. Las lecciones salen de los cursos del PROFESOR,
+          nunca de la biblioteca. Es una decisión transitoria (#861): la restricción por PROFESOR se revisará más
+          adelante.
+        - Para los dos roles la API recorre las páginas de la biblioteca (a lo sumo 10 pedidos de 1000 videos; si
+          es más grande responde `503`) y pagina el resultado.
+        - Un `videoId` que una lección (del ADMIN, cualquiera; del PROFESOR, una de sus propias lecciones) usa y la
+          biblioteca ya no tiene se devuelve igual, con `missingInLibrary: true` y sin datos del video, al final
+          del listado, con las lecciones que lo usan, y no rompe la respuesta. No se marca cuando hay un `search` activo (no coincidir no es lo mismo que no
+          existir).
+        - `status` es el estado de procesamiento de la biblioteca; un video sin `hasMp4Fallback` no se reproduce
+          con la configuración actual del CDN.
+        - Si la biblioteca no responde (no alcanzable, tiempo agotado, error o clave rechazada) responde
+          `503 VIDEO_LIBRARY_UNAVAILABLE`; el detalle no incluye nada de lo que dijo Bunny.
+      operationId: listVirtualVideos
+      parameters:
+        - $ref: '#/components/parameters/VideoPage'
+        - $ref: '#/components/parameters/VideoPageSize'
+        - $ref: '#/components/parameters/VideoSearch'
+        - $ref: '#/components/parameters/VideoOrderBy'
+      responses:
+        '200':
+          description: Una página de videos visibles para el actor autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualVideoPageResponse'
+        '400':
+          description: >-
+            `page` negativo o no numérico, `size` fuera de 10..100 o no numérico, `search` de más de 100
+            caracteres u `orderBy` que no es `date` ni `title`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                parametro_invalido:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: Malformed request.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '503':
+          description: La biblioteca de videos no respondió.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                biblioteca_no_disponible:
+                  value:
+                    type: https://menta.dance/problems/video_library_unavailable
+                    title: Service Unavailable
+                    status: 503
+                    detail: La biblioteca de videos no está disponible en este momento. Intentá de nuevo en unos minutos.
+                    code: VIDEO_LIBRARY_UNAVAILABLE
+
+  /api/v1/admin/virtual/videos/{videoId}:
+    put:
+      tags: [Biblioteca de videos]
+      summary: Renombrar un video de la biblioteca
+      description: |
+        Cambia el título de un video en la biblioteca de Bunny Stream (ADR-0049, #841) y devuelve el video con su
+        nuevo título y las lecciones que lo usan.
+
+        - **ADMIN** renombra cualquier video de la biblioteca, lo use o no una lección.
+        - **PROFESOR** sólo los videos que usa alguna lección de sus propios cursos; en otro caso (también si
+          ninguna lección lo usa) responde `403 VIDEO_NOT_OWNED`. La pertenencia sale de los cursos, nunca de
+          la biblioteca, y en `lessons` sólo aparecen sus propias lecciones.
+        - `title` no puede estar en blanco ni superar 255 caracteres; los espacios de los extremos se quitan.
+          Un `videoId` que no es un identificador simple (letras, dígitos, `-` y `_`, hasta 128) responde
+          `400 INVALID_REQUEST`.
+        - Un video que la biblioteca no tiene responde `404 VIDEO_NOT_FOUND` (el ADMIN siempre; el PROFESOR sólo
+          si una lección suya lo usa).
+        - Si la biblioteca no responde responde `503 VIDEO_LIBRARY_UNAVAILABLE`; el detalle no incluye nada de lo
+          que dijo Bunny.
+        - Queda una fila de auditoría `RENAME_VIDEO` con el título anterior y el nuevo. Sólo cambia el título en
+          Bunny: las lecciones guardan el `videoId`, no el título.
+      operationId: renameVirtualVideo
+      parameters:
+        - $ref: '#/components/parameters/VideoId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RenameVirtualVideoRequest'
+      responses:
+        '200':
+          description: El video con su nuevo título.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualVideoResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          description: >-
+            Un PROFESOR intenta renombrar un video que no usa ninguna lección de sus cursos
+            (`VIDEO_NOT_OWNED`), o el rol no puede gestionar videos (`ACCESS_DENIED`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                video_ajeno:
+                  value:
+                    type: https://menta.dance/problems/video_not_owned
+                    title: Forbidden
+                    status: 403
+                    detail: No tenés permiso sobre este video.
+                    code: VIDEO_NOT_OWNED
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '503':
+          $ref: '#/components/responses/VideoLibraryUnavailable'
+
+    delete:
+      tags: [Biblioteca de videos]
+      summary: Borrar un video de la biblioteca
+      description: |
+        Borra un video de la biblioteca de Bunny Stream (ADR-0049, #841). **Sólo ADMIN**: un PROFESOR recibe
+        siempre `403` (decisión de #832).
+
+        - Sólo se borra un video que **ninguna lección** usa, de ningún curso y en ningún estado (borrador o
+          publicado). Si alguna lo usa responde `409 VIDEO_IN_USE` con la lista `lessons` (curso, módulo y
+          lección de cada una, la misma forma que el listado); no se llama a Bunny, no queda auditoría y nunca se
+          desasocia el video de una lección: hay que cambiar el video de esas lecciones antes.
+        - Borrar un video que la biblioteca ya no tiene (o repetir el pedido) también responde `204`: para Bunny
+          un `404` al borrar significa "ya no existe". No está documentado por Bunny si borrar dos veces es
+          idempotente; este supuesto no se probó contra una biblioteca real (ver ADR-0049).
+        - Bunny oculta el video de sus consultas enseguida, pero la reproducción puede seguir un tiempo.
+        - Queda una fila de auditoría `DELETE_VIDEO` con el id y el título.
+        - Si la biblioteca no responde responde `503 VIDEO_LIBRARY_UNAVAILABLE`; el detalle no incluye nada de lo
+          que dijo Bunny.
+      operationId: deleteVirtualVideo
+      parameters:
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '204':
+          description: Video borrado (o ya inexistente); sin cuerpo.
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '409':
+          description: >-
+            Alguna lección usa el video (`VIDEO_IN_USE`). `lessons` lista las lecciones que lo usan, en orden de
+            curso, módulo y lección; no incluye nada de lo que dijo Bunny.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/VideoInUseProblem'
+              examples:
+                video_en_uso:
+                  value:
+                    type: https://menta.dance/problems/video_in_use
+                    title: Conflict
+                    status: 409
+                    detail: >-
+                      El video no se puede borrar porque está en uso en una o más lecciones. Cambiá el video de
+                      esas lecciones antes de borrarlo.
+                    code: VIDEO_IN_USE
+                    lessons:
+                      - courseId: 6f1c0a52-8d0e-4c7e-9a43-0d6f6a1b2c01
+                        courseTitle: Tango desde cero
+                        moduleId: 0b9a7c1e-52a4-4e47-a0f8-4a2f5f3b6d02
+                        moduleTitle: Primeros pasos
+                        lessonId: 9d3e2f10-77a1-4b8c-8e55-1c0f2b7a3d03
+                        lessonTitle: El abrazo
+        '503':
+          $ref: '#/components/responses/VideoLibraryUnavailable'
+
+  /api/v1/admin/virtual/videos/{videoId}/stream:
+    get:
+      tags: [Biblioteca de videos]
+      summary: Emitir una URL temporal de reproducción de un video de la biblioteca (vista previa)
+      description: |
+        Para que el personal vea un video antes de asignarlo a una lección (ADR-0049, #864). Devuelve una URL
+        firmada con el mismo servicio de firma y la misma vida útil (4 horas) que el streaming del alumno
+        (`GET /api/v1/virtual/lessons/{lessonId}/stream`); hoy apunta a un archivo MP4.
+
+        - **ADMIN** y **PROFESOR** pueden previsualizar **cualquier** video de la biblioteca: no hace falta que
+          una lección lo use ni importa de quién es (desde #861 el PROFESOR ve toda la biblioteca).
+        - Un `videoId` que no es un identificador simple (letras, dígitos, `-` y `_`, hasta 128) responde
+          `400 INVALID_REQUEST`. Un video que la biblioteca no tiene responde `404 VIDEO_NOT_FOUND`.
+        - Sólo se reproduce un video que la biblioteca terminó de procesar (`status: FINISHED`) **y** que tiene
+          copia MP4 (`hasMp4Fallback`, decisión 8 del ADR-0049). Si no, responde `409 VIDEO_NOT_PLAYABLE`
+          y el `detail` dice en palabras simples por qué (procesando, sin archivo, con error, sin MP4 o estado
+          desconocido); nunca incluye nada de lo que dijo Bunny. Cuando el motivo es transitorio (procesando) el
+          cliente puede reintentar más tarde.
+        - Si la biblioteca no responde responde `503 VIDEO_LIBRARY_UNAVAILABLE`; el detalle no incluye nada de lo
+          que dijo Bunny.
+        - La URL lleva el token de la CDN: no se registra en logs ni se guarda. Emitirla no deja fila de
+          auditoría (es una lectura; renombrar y borrar sí se auditan).
+      operationId: getVirtualVideoPreviewStream
+      parameters:
+        - $ref: '#/components/parameters/VideoId'
+      responses:
+        '200':
+          description: >-
+            URL firmada temporalmente (Token Authentication de la CDN). Mismo bloque `stream` que el del alumno
+            (`stream.type` conserva el valor constante `HLS` por compatibilidad del contrato), sin `qualities`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LibraryVideoStreamResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/VideoNotFound'
+        '409':
+          description: >-
+            La biblioteca tiene el video pero hoy no se puede reproducir (`VIDEO_NOT_PLAYABLE`). El `detail` explica
+            el motivo; los clientes deben discriminar por `code`, no por el texto.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                procesando:
+                  value:
+                    type: https://menta.dance/problems/video_not_playable
+                    title: Conflict
+                    status: 409
+                    detail: El video todavía se está procesando. Probá de nuevo en unos minutos.
+                    code: VIDEO_NOT_PLAYABLE
+                sin_archivo:
+                  value:
+                    type: https://menta.dance/problems/video_not_playable
+                    title: Conflict
+                    status: 409
+                    detail: El video todavía no tiene un archivo subido.
+                    code: VIDEO_NOT_PLAYABLE
+                con_error:
+                  value:
+                    type: https://menta.dance/problems/video_not_playable
+                    title: Conflict
+                    status: 409
+                    detail: El video falló al subirse o al procesarse y no se puede reproducir.
+                    code: VIDEO_NOT_PLAYABLE
+                sin_mp4:
+                  value:
+                    type: https://menta.dance/problems/video_not_playable
+                    title: Conflict
+                    status: 409
+                    detail: >-
+                      El video no tiene copia MP4, que es la que sirve el CDN: no se puede reproducir con la
+                      configuración actual.
+                    code: VIDEO_NOT_PLAYABLE
+                estado_desconocido:
+                  value:
+                    type: https://menta.dance/problems/video_not_playable
+                    title: Conflict
+                    status: 409
+                    detail: El video está en un estado que no se reconoce y no se puede reproducir ahora.
+                    code: VIDEO_NOT_PLAYABLE
+        '503':
+          $ref: '#/components/responses/VideoLibraryUnavailable'
+
   /api/v1/admin/virtual/lessons/{lessonId}:
     put:
       tags: [Gestión de lecciones]
@@ -884,7 +1221,77 @@ components:
         type: string
         format: uuid
 
+    VideoId:
+      name: videoId
+      in: path
+      required: true
+      description: Identificador (guid) del video en la biblioteca; es el `videoId` de las lecciones.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,128}$'
+        maxLength: 128
+    VideoPage:
+      name: page
+      in: query
+      description: Índice de página, desde 0.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    VideoPageSize:
+      name: size
+      in: query
+      description: Tamaño de página; fuera de rango responde 400, no se recorta.
+      schema:
+        type: integer
+        minimum: 10
+        maximum: 100
+        default: 20
+    VideoSearch:
+      name: search
+      in: query
+      description: Texto que debe contener el título del video (sin distinguir mayúsculas); en blanco no filtra.
+      schema:
+        type: string
+        maxLength: 100
+    VideoOrderBy:
+      name: orderBy
+      in: query
+      description: '`date` (más nuevo primero, por defecto) o `title` (A-Z).'
+      schema:
+        type: string
+        enum: [date, title]
+        default: date
+
   responses:
+    VideoNotFound:
+      description: La biblioteca no tiene un video con ese id (`VIDEO_NOT_FOUND`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            video_inexistente:
+              value:
+                type: https://menta.dance/problems/video_not_found
+                title: Not Found
+                status: 404
+                detail: El video no existe en la biblioteca.
+                code: VIDEO_NOT_FOUND
+    VideoLibraryUnavailable:
+      description: La biblioteca de videos no respondió (`VIDEO_LIBRARY_UNAVAILABLE`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            biblioteca_no_disponible:
+              value:
+                type: https://menta.dance/problems/video_library_unavailable
+                title: Service Unavailable
+                status: 503
+                detail: La biblioteca de videos no está disponible en este momento. Intentá de nuevo en unos minutos.
+                code: VIDEO_LIBRARY_UNAVAILABLE
     InvalidRequest:
       description: >-
         Un id del path no es un UUID, un valor de enum (`level`) no existe, un número es negativo,
@@ -1020,7 +1427,7 @@ components:
                 code: LESSON_FORBIDDEN_SUBSCRIPTION_REQUIRED
 
     LessonNotFound:
-      description: Lección inexistente o con id inválido (no se distinguen).
+      description: Lección inexistente, con id inválido o sin video (no se distinguen).
       content:
         application/problem+json:
           schema:
@@ -1257,6 +1664,35 @@ components:
             duration:
               type: string
 
+    LibraryVideoStreamResponse:
+      type: object
+      description: >-
+        URL de vista previa de un video de la biblioteca (#864). El bloque `stream` es el del alumno
+        (`PublicLessonStreamResponse`) sin `qualities`; `video` identifica el video en lugar de la lección.
+      required: [stream, video]
+      properties:
+        stream:
+          type: object
+          required: [url, type, expiresAt]
+          properties:
+            url:
+              type: string
+              format: uri
+            type:
+              type: string
+              enum: [HLS]
+            expiresAt:
+              type: string
+              format: date-time
+        video:
+          type: object
+          required: [videoId, title]
+          properties:
+            videoId:
+              type: string
+            title:
+              type: string
+
     CreateVirtualCourseRequest:
       type: object
       required: [title, shortDescription, description, imageUrl, category, level]
@@ -1479,6 +1915,111 @@ components:
           type: boolean
         order:
           type: integer
+
+    VirtualVideoLesson:
+      type: object
+      description: Una lección que usa un video, con su curso y su módulo.
+      required: [courseId, courseTitle, moduleId, moduleTitle, lessonId, lessonTitle]
+      properties:
+        courseId:
+          type: string
+          format: uuid
+        courseTitle:
+          type: string
+        moduleId:
+          type: string
+          format: uuid
+        moduleTitle:
+          type: string
+        lessonId:
+          type: string
+          format: uuid
+        lessonTitle:
+          type: string
+
+    VirtualVideoResponse:
+      type: object
+      required: [videoId, title, status, durationSeconds, thumbnailUrl, hasMp4Fallback,
+                 availableResolutions, missingInLibrary, lessons]
+      properties:
+        videoId:
+          type: string
+          description: Identificador (guid) del video en la biblioteca; es el `videoId` de las lecciones.
+        title:
+          type: [string, 'null']
+        status:
+          type: [string, 'null']
+          enum: [CREATED, UPLOADED, PROCESSING, TRANSCODING, FINISHED, ERROR, UPLOAD_FAILED, JIT_SEGMENTING,
+                 JIT_PLAYLISTS_CREATED, UNKNOWN, null]
+        durationSeconds:
+          type: [integer, 'null']
+        thumbnailUrl:
+          type: [string, 'null']
+          description: |
+            URL **firmada y temporal** de la miniatura, en el host del CDN configurado (vale alrededor de 1 hora;
+            cada respuesta trae una nueva). `null` cuando el video no tiene una miniatura utilizable (la biblioteca
+            no informa ninguna, la URL que informa no se puede interpretar o no se pudo firmar) y cuando
+            `missingInLibrary` es `true`. No se debe guardar ni cachear por más tiempo que ese: al vencer, el CDN
+            responde `403` y hay que volver a pedir el listado.
+        hasMp4Fallback:
+          type: boolean
+          description: Sin MP4 de respaldo el video no se reproduce con la configuración actual del CDN.
+        availableResolutions:
+          type: array
+          items:
+            type: string
+          description: Etiquetas de resolución ya codificadas, por ejemplo `360p`.
+        missingInLibrary:
+          type: boolean
+          description: Una lección usa este `videoId` pero la biblioteca no tiene ese video.
+        lessons:
+          type: array
+          items:
+            $ref: '#/components/schemas/VirtualVideoLesson'
+
+    VirtualVideoPageResponse:
+      type: object
+      required: [items, page, size, totalElements, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VirtualVideoResponse'
+        page:
+          type: integer
+          description: Índice de página, desde 0.
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    RenameVirtualVideoRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          pattern: '\S'
+          maxLength: 255
+          description: >-
+            Nuevo título. No puede estar en blanco ni superar 255 caracteres (`400 INVALID_REQUEST`); los
+            espacios de los extremos se quitan.
+
+    VideoInUseProblem:
+      description: >-
+        El problema `VIDEO_IN_USE`, un `Problem` con las lecciones que usan el video.
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [lessons]
+          properties:
+            lessons:
+              type: array
+              items:
+                $ref: '#/components/schemas/VirtualVideoLesson'
 
     SaveLessonProgressRequest:
       type: object

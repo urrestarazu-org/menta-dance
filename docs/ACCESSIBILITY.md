@@ -258,7 +258,9 @@ El reproductor de lecciones (`lesson.html`) **no** ofrece pistas de subtítulos
 archivos de subtítulos ni su idioma. Es el principal hueco accesible del
 producto y afecta a personas sordas o con dificultad auditiva (criterio 1.2.2).
 No se resuelve en este slice porque requiere cambios de contrato y de carga de
-contenido; no se declara conformidad con ese criterio.
+contenido; no se declara conformidad con ese criterio. Lo mismo vale para la vista previa de videos de la biblioteca
+(#865, `ver.html`): tampoco tiene `<track>`, porque la API de la biblioteca no expone subtítulos; queda atada a la misma
+tarea de seguimiento (#568).
 
 ### Tarea de seguimiento propuesta
 
@@ -305,6 +307,209 @@ Notas: el CSP no se modificó porque ni el BFF ni el NGINX del repositorio enví
 código en línea), así que también cumple `script-src 'self'`. Como NGINX cachea
 `*.js` 30 días como inmutable, el script se sirve con hash de contenido
 (`/js/error-summary-<hash>.js`), igual que la hoja de estilos.
+
+## Estructura del curso virtual y componentes de administración (#849)
+
+Rediseño de `/gestion/cursos-virtuales/{id}/estructura` y de las pestañas de gestión según la referencia de
+`docs/design/admin/estructura-curso/`. Sin colores nuevos: se usan los tokens de siempre, así que cada par se midió
+con la fórmula de WCAG 2.1 (script descartable; `StylesheetContrastTest` repite los pares clave sobre el CSS compilado).
+La referencia usa gris claro para textos secundarios y amarillo para advertencias, que no llegan a 4,5:1; se reemplazaron.
+
+### Texto (mínimo 4,5:1)
+
+| Par | Razón |
+|---|---|
+| Texto secundario `.text-muted` (`brand-deep` al 80 %) sobre blanco / sobre `#EEF2E3` (página) | 6,65 / 6,05 |
+| (descartado) `brand-deep` al 70 % sobre blanco / sobre `#EEF2E3` | 4,90 / 4,59 (justo; se subió a 80 %) |
+| Pestaña activa `.admin-tab-active`: `#EEF2E3` sobre `#043F2E`; pestaña inactiva y su hover: `#043F2E` sobre blanco / `#EEF2E3` | 10,51; 11,96 / 10,51 |
+| Número del módulo seleccionado: blanco sobre `#043F2E`; no seleccionado: `#043F2E` sobre `#EEF2E3` | 11,96; 10,51 |
+| "Borrar" `.btn-ghost-danger`: `#9B1C1C` sobre blanco; en hover, sobre `#FEF2F2` | 8,15; 7,45 |
+| "Editar" / "Editar módulo" `.btn-ghost`: `#043F2E` sobre blanco; hover (`brand-deep` al 10 %) / sobre el pie de la tarjeta de detalle | 11,96; 10,00 / 9,39 |
+| "Agregar lección" `.btn-light`: `#043F2E` sobre `#C8F169`; hover sobre `#78C51C` | 9,25; 5,58 |
+| "Crear nuevo módulo" `.btn-dashed`: `#2A6F2B` sobre `#EEF2E3`; hover sobre blanco | 5,41; 6,16 |
+| "Subir" / "Bajar" / "Editar módulo" `.btn-secondary`: `#043F2E` sobre blanco | 11,96 |
+| Etiqueta "Gratuita", "Con video", "Seleccionado" (`badge-success`) / "Sin video" (`badge-warning`) / "Con suscripción", "Vista previa" (`badge-neutral`) | 10,27 / 8,15 / 10,51 |
+| Ícono de lección con video `#2A6F2B` sobre `#E2F5BE` (ícono, texto no) / sin video `#78350F` sobre `#FEF3C7` | 5,29 / 8,15 |
+| Título enlazado `.link-title` `#043F2E` sobre blanco; hover `#2A6F2B` | 11,96; 6,16 |
+| Aviso con ícono: mismos pares que `alert-*` (éxito 10,27, error 7,45, info 11,96); el ícono usa el color del texto | 10,27 / 7,45 / 11,96 |
+
+### No textual (mínimo 3:1)
+
+| Par | Razón |
+|---|---|
+| Borde del módulo seleccionado (borde y anillo `#043F2E`) sobre la tarjeta blanca | 11,96 |
+| Borde punteado de "Crear nuevo módulo" `#2A6F2B` sobre `#EEF2E3` | 5,41 |
+| Foco global `#2A6F2B` sobre blanco / `#EEF2E3` (pestañas, botones y enlaces nuevos: ninguno está sobre fondo oscuro) | 6,16 / 5,41 |
+| Borde de las tarjetas (`brand-deep` al 20 %) y anillo del número del módulo (30 %), decorativos | 1,45 / 1,76 (no exigido: cada elemento se identifica por su texto) |
+
+### Revisión de código
+
+- El módulo seleccionado se marca con `aria-current="true"` en el enlace, borde marcado **y** el texto "Seleccionado".
+- "Sin video" es una etiqueta con ícono **y** texto; "Con video", "Gratuita" y el estado del curso llevan el texto,
+  y el estado tiene además el prefijo `sr-only` "Estado: ". El punto de color es decorativo.
+- Todos los SVG son `aria-hidden="true"` y `focusable="false"` (lo comprueba una prueba de integración) y ninguno es el
+  único contenido de un enlace o botón. Se conservan los textos `sr-only` de #831 ("Subir la lección X", "Editar
+  módulo X", ", lección del módulo Y", "Agregar lección al módulo X").
+- Jerarquía de encabezados: `h1` (curso), `h2` ("Módulos"), `h3` (módulos), `h4` (lecciones). Orden de lectura: vínculo
+  "Volver", cabecera, aviso, lista de módulos, detalle del seleccionado. La lista de módulos precede al detalle en el DOM.
+- Botones de acción de fila (`.btn-sm`): alto de 32 px (`py-1.5` más texto de 14 px), separados al menos 4 px.
+- Foco visible: el global `:focus-visible` (2 px `#2A6F2B`, con separación) cubre los elementos nuevos.
+- El selector de módulo funciona sin JavaScript (enlaces `?modulo=`).
+
+### Qué se verificó y qué no
+
+- **Verificado**: pruebas de integración (selección, marcas, nombres accesibles, SVG decorativos, escape de títulos,
+  sin `th:utext` ni `/api/v1`), cálculo de contraste de la tabla y `StylesheetContrastTest`. Además, una **corrida
+  local de axe-core 4.13.0** (tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) y capturas en Chrome a 1280, 1024 y
+  390 px sobre el HTML que renderizan las pruebas con el CSS compilado (servido en un puerto aparte, sin levantar el
+  BFF ni la API): 0 violaciones y 0 *incomplete* en cinco variantes (módulo por defecto, `?modulo=`, módulo sin
+  lecciones, con aviso y curso vacío). **No es** el job `accessibility` de CI, que levanta el stack con `dev.sh`
+  (puertos 8080 y 8081) y no corre estas pantallas de gestión (sus recorridos no incluyen `/gestion`).
+- **No verificado**: lector de pantalla (VoiceOver, NVDA) sobre las pantallas nuevas, el orden de tabulación real con
+  teclado, zoom al 200 % y reflujo a 320 px, otros navegadores, el modo de alto contraste, y el recorrido manual como
+  administrador con la API y el BFF reales. Las pestañas de gestión restyleadas afectan a **todas** las pantallas de
+  gestión: solo se miró esta.
+
+## Videos de la biblioteca (#842)
+
+Pantallas `/gestion/videos` (listado con búsqueda, renombrar y borrar). Sin colores nuevos: los recuadros de la vista
+previa usan pares ya medidos (ver más arriba), y la etiqueta de estado es la de siempre (`dotBadge`).
+
+### Texto (mínimo 4,5:1)
+
+| Par | Razón |
+|---|---|
+| Recuadro neutro "Sin miniatura" `.preview-box-neutral`: `#043F2E` sobre `#EEF2E3` | 10,51 |
+| Recuadro de advertencia `.preview-box-warning`: `#78350F` sobre `#FEF3C7` (lo usa #843 para "Esta lección no tiene video asociado por el momento.") | 8,15 |
+| Recuadro "Este video ya no existe en la biblioteca." `.preview-box-danger`: `#9B1C1C` sobre `#FEF2F2` | 7,45 |
+| Estado: "Con MP4" (`badge-success`) / "Sin MP4", "Procesando" (`badge-warning`) / "Con error", "Ya no existe" (`badge-danger`) / "Esperando el archivo", "Sin dato" (`badge-neutral`) | 10,27 / 8,15 / 7,45 / 10,51 |
+| Enlace "Borrar" `text-feedback-error` sobre blanco | 8,15 |
+
+Son los valores de las tablas de #849; no se volvieron a medir con un script para esta pantalla.
+
+### No textual (mínimo 3:1)
+
+El borde punteado de los recuadros es decorativo (cada recuadro se entiende por su texto), igual que el de las tarjetas.
+La imagen de la miniatura no lleva información que no esté en el texto de la fila: `alt=""`.
+
+### Revisión de código
+
+- El estado es siempre texto ("Con MP4", "Sin MP4" con la nota "No se va a reproducir con la configuración actual del CDN.",
+  "Procesando", "Con error", "Ya no existe", "Esperando el archivo", "Sin dato"); el punto de color solo lo refuerza.
+- Un video que ya no existe lleva un aviso de texto en el lugar de la miniatura, el estado "Ya no existe", su
+  identificador en texto y las lecciones que lo usan como enlaces; un video sin miniatura, el texto "Sin miniatura". Ningún
+  recuadro vacío.
+- Tabla con `<caption>`, `<th scope="col">`, título como `<th scope="row">`, contenedor con `role="region"`, `aria-label`
+  y `tabindex="0"` (para el desplazamiento horizontal con teclado). Los enlaces "Renombrar" y "Borrar" llevan el título
+  del video en un texto `sr-only`; los de las lecciones dicen "Curso › Módulo › Lección".
+- Búsqueda con `role="search"`, etiqueta visible y botón; paginación en `<nav aria-label>` con `aria-current` en la página
+  actual y "Anterior"/"Siguiente" deshabilitados con `aria-disabled`. Los avisos usan `role="status"` (éxito) y
+  `role="alert"` (error). El formulario de renombrar usa el resumen de errores y `aria-invalid`/`aria-describedby` de
+  `fragments/components`.
+- Los SVG son decorativos (`aria-hidden`, `focusable="false"`) y ninguno es el único contenido de un enlace o botón.
+- Foco visible: el global `:focus-visible`.
+
+### Qué se verificó y qué no
+
+- **Verificado**: pruebas de integración (MockMvc y WireMock) de que el HTML trae el texto de cada estado, la estructura de
+  la tabla, los enlaces con nombre accesible, el aviso de "ya no existe", el recuadro "Sin miniatura", que solo se renderiza
+  una miniatura `https`, el escape de todo texto de la API, y que no aparece `/api/v1` ni el `detail` de la API.
+- **No verificado**: axe (ni local ni el job `accessibility` de CI, que no recorre `/gestion`), lector de pantalla
+  (VoiceOver, NVDA), orden de tabulación real, zoom al 200 % y reflujo a 320 px, otros navegadores, alto contraste, que
+  los recuadros nuevos se vean bien (no se miró la pantalla renderizada ni el CSS compilado de `.preview-*`), el contraste
+  medido con script sobre este CSS (se tomaron los valores de #849), y el recorrido manual como administrador con la API y el
+  BFF reales.
+
+## Selector de video de la lección (#843)
+
+Formulario de alta y edición de lección (`leccion-form.html`): `<select>` con la biblioteca, vista previa, aviso y el
+identificador pegado en un `<details>`. Colores: `.alert-warning` usa el mismo par que `.preview-box-warning`.
+
+### Texto (mínimo 4,5:1) y no textual (3:1)
+
+| Par | Razón |
+|---|---|
+| Aviso `.alert-warning` y recuadro `.preview-box-warning`: `#78350F` sobre `#FEF3C7` | 8,15 |
+| Recuadro "Sin miniatura" `.preview-box-neutral` y "ya no existe" `.preview-box-danger` | 10,51 / 7,45 |
+
+`StylesheetContrastTest` ahora mide `.alert-warning` y los tres `.preview-box-*` sobre la hoja compilada (antes los recuadros
+de #842 no estaban en ella: faltaban en el `safelist` de Tailwind). Se usó la hoja compilada real en la captura de abajo.
+
+### Revisión de código
+
+- Etiqueta visible "Video de la lección (opcional)" ligada con `for`/`id` al `<select>`; el `<select>` apunta con
+  `aria-describedby` a su ayuda (`videoId-help`) y al panel de estado (`videoId-status`); `aria-invalid` si tiene error. El
+  campo pegado tiene su propia etiqueta, ayuda y errores (`fragments/components`), y su enlace en el resumen de errores.
+- El estado y si hay MP4 están **en el texto de cada opción** ("Listo, sin MP4 (no se va a reproducir)"): nunca solo color. Los
+  avisos son texto con ícono decorativo (`aria-hidden`) y `role="status"` (`alert('warning', ...)`); la miniatura lleva `alt=""`
+  porque el título está al lado; un video sin miniatura o inexistente dice el motivo en un recuadro con texto.
+- Si la biblioteca no responde, el aviso explica qué hacer ("pegá el identificador ... o dejalo vacío"), el `<select>` no se
+  renderiza y el `<details>` queda abierto, con el campo de texto prellenado en la edición.
+- "Pegar un identificador" es un `<details>/<summary>` nativo: funciona con teclado (Enter/Espacio) y sin JavaScript.
+- **Sin JavaScript**: todo el formulario guarda sin JavaScript y no se agregó ningún script. Consecuencia conocida: el panel de
+  vista previa y el aviso reflejan el video seleccionado **al cargar la página**, no cambian al elegir otra opción
+  (el texto de cada opción ya trae el estado).
+- Sin búsqueda por texto en el selector: un `<select>` nativo salta por la inicial al tipear. Más de 100 videos: el aviso del
+  formulario lo dice y queda el identificador pegado (ver `docs/31-BFF-TAILWIND.md`).
+- Foco visible: el global `:focus-visible`.
+
+### Qué se verificó y qué no
+
+- **Verificado**: pruebas de integración (MockMvc y WireMock) del HTML (opciones, avisos, `role="status"`, `aria-describedby`,
+  `<details>` cerrado/abierto, escape de títulos, sin `/api/v1`); medición de contraste de la hoja compilada; y una
+  **corrida local de axe-core 4.13.0** (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) más una captura en Chrome (1280 px) sobre el
+  HTML renderizado por las pruebas con el CSS compilado, servido en un puerto aparte (sin levantar el BFF ni la API), en dos
+  variantes: edición con un video sin MP4 y edición con la API de videos caída: 0 violaciones y 0 *incomplete*.
+- **No verificado**: recorrido manual real como administrador e instructor con la API y el BFF levantados; lector de pantalla
+  (VoiceOver, NVDA) con el `<select>`, el panel de estado y el `<details>`; orden de tabulación real; zoom al 200 % y reflujo a
+  320 px; otros navegadores; alto contraste; el job `accessibility` de CI (no recorre `/gestion`); alta con errores, el aviso con
+  un video inexistente o con más de 100 videos en un navegador.
+
+## Vista previa de un video (#865)
+
+Página `ver.html` (`GET /gestion/videos/{videoId}/ver`, `ADMIN` e `INSTRUCTOR`), el enlace "Ver" de cada fila reproducible de
+`/gestion/videos` y el enlace "Ver el video elegido" del formulario de lección. No se agregó ningún color, clase ni script: se
+reutilizan las clases del reproductor del alumno (`lesson.html`) y los enlaces comunes, por lo que no hay pares de contraste
+nuevos que medir.
+
+### Revisión de código
+
+- **Reproductor**: `<video controls preload="metadata">` nativo, con los controles del navegador (accesibles con teclado y con
+  lector de pantalla según cada navegador), dentro del mismo contenedor `aspect-video` que el del alumno. `aria-label="Video:
+  {título}"` (título escapado) y un texto de respaldo dentro del `<video>` para quien no puede reproducirlo. **Sin
+  `autoplay`**: el video no arranca ni suena solo (WCAG 1.4.2); lo prueba `ManagementVideoPreviewIntegrationTest`.
+- **Estructura**: un `<h1>` con el título del video, el reproductor y el enlace "Volver a los videos". Los avisos (video que
+  no se puede reproducir, no encontrado, biblioteca caída, sin permiso) usan el mismo componente de aviso que el resto de la
+  gestión y llevan siempre el enlace de vuelta; no hay ningún reproductor en esas páginas.
+- **Foco**: no hay controles propios, así que el foco visible es el global `:focus-visible` de los enlaces y el que dibuja
+  el navegador en los controles del `<video>`.
+- **Enlace "Ver" de la lista**: va antes de "Renombrar" y lleva el título del video en un texto `sr-only` ("Ver el video
+  Abrazo"), como "Renombrar" y "Borrar", para que no haya varios enlaces "Ver" iguales. Solo aparece en las filas que se
+  reproducen; las demás no tienen botón y su estado ya está escrito en texto en la fila.
+- **Enlace del formulario de lección**: "Ver el video elegido (se abre en una pestaña nueva)", con `target="_blank"` y
+  `rel="noopener"`; el aviso de la pestaña nueva está en el texto del propio enlace (no solo en un ícono) y debajo dice "Lo que
+  escribiste en este formulario no se pierde.". El enlace no envía ni recarga el formulario (no se probó en un navegador cómo se mueve el foco al abrir la pestaña). Solo se ofrece si
+  el video seleccionado se reproduce, y refleja el video seleccionado **al cargar la página** (la misma limitación del panel
+  `#videoId-status`; sin JavaScript no cambia al elegir otra opción). Guardar el formulario funciona sin tocar el enlace y sin
+  JavaScript.
+- **Sin subtítulos (hueco conocido)**: la API de la biblioteca no expone subtítulos y no hay `<track>`; afecta a personas sordas
+  o con dificultad auditiva (WCAG 1.2.2) y sigue atado a #568. No se declara conformidad con ese criterio.
+- **CSP**: ni el BFF ni el NGINX del repositorio envían `Content-Security-Policy` hoy (el ejemplo de producción lo tiene
+  comentado), así que no se configuró nada. Cuando se active (#844) debe permitir el host de la pull zone en `media-src`, igual
+  que para el reproductor del alumno; con `default-src 'self'` la vista previa no reproduciría.
+
+### Qué se verificó y qué no
+
+- **Verificado**: pruebas de integración (MockMvc y WireMock) del HTML: `<video controls preload="metadata">` con la URL como
+  `src` y `aria-label` con el título escapado; sin `autoplay` ni `<track>`; `Cache-Control: no-store`; la URL firmada aparece una
+  sola vez en toda la página; el enlace "Ver" solo en filas reproducibles y con el texto `sr-only`; el enlace del formulario solo
+  para un video seleccionado que se reproduce, con `target="_blank"` y `rel="noopener"`; los avisos por cada `code` de la API; y
+  que el token de la URL no llega a los registros.
+- **No verificado**: no se hizo ningún recorrido manual ni se reprodujo un video real (ni con una biblioteca de Bunny ni con
+  una pull zone reales); no se miró en un navegador ni se corrió axe sobre la página nueva; tampoco se probó con lector de
+  pantalla (VoiceOver, NVDA), con el teclado ni con zoom al 200 % y reflujo a 320 px, ni en otros navegadores; el job
+  `accessibility` de CI no recorre `/gestion`. Los controles nativos de `<video>` dependen de cada navegador y no se
+  comprobaron.
 
 ## Procedimiento de prueba manual
 

@@ -51,6 +51,30 @@ public final class LocalBunnyNetSignatureService implements BunnyNetSignatureSer
         );
     }
 
+    /**
+     * Local-only shape, {@code <pullZoneHostname>/<videoLibraryId>/<videoId>/<fileName>?exp=..&sig=..}, with
+     * {@code sig = SHA-256("menta-local-e2e|" + videoLibraryId + "|" + videoId + "|" + fileName + "|" + exp)}.
+     * Like {@link #generateSignedUrl}, it is not the real adapter's shape and carries no credential.
+     */
+    @Override
+    public String generateSignedFileUrl(String videoId, String fileName, long expirationTimeInSeconds) {
+        if (fileName == null || fileName.isBlank() || fileName.contains("/") || fileName.contains("\\")
+            || fileName.contains("..")) {
+            throw new IllegalArgumentException("fileName must be a non-blank single safe path segment");
+        }
+        String signature = sign(properties.getVideoLibraryId(), videoId + "|" + fileName, expirationTimeInSeconds);
+        return String.format(
+            Locale.ROOT,
+            "%s/%s/%s/%s?exp=%d&sig=%s",
+            properties.getPullZoneHostname(),
+            properties.getVideoLibraryId(),
+            videoId,
+            fileName,
+            expirationTimeInSeconds,
+            signature
+        );
+    }
+
     private static String sign(String videoLibraryId, String videoId, long expiration) {
         String payload = SALT + "|" + videoLibraryId + "|" + videoId + "|" + expiration;
         try {

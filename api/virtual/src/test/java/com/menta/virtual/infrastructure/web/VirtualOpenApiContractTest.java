@@ -2,6 +2,12 @@ package com.menta.virtual.infrastructure.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.menta.virtual.application.dto.LibraryVideoOrder;
+import com.menta.virtual.application.dto.LibraryVideoStatus;
+import com.menta.virtual.application.dto.VideoLibraryQuery;
+import com.menta.virtual.application.exception.VideoNotPlayableException;
+import com.menta.virtual.application.port.in.ListLibraryVideosUseCase;
+import com.menta.virtual.application.port.in.RenameLibraryVideoUseCase;
 import com.menta.virtual.domain.model.CourseLevel;
 import com.menta.virtual.domain.model.CourseStatus;
 import com.menta.virtual.infrastructure.web.dto.CourseProgressResponse;
@@ -10,6 +16,7 @@ import com.menta.virtual.infrastructure.web.dto.CreateVirtualLessonRequest;
 import com.menta.virtual.infrastructure.web.dto.CreateVirtualModuleRequest;
 import com.menta.virtual.infrastructure.web.dto.InProgressCourseResponse;
 import com.menta.virtual.infrastructure.web.dto.LessonProgressResponse;
+import com.menta.virtual.infrastructure.web.dto.LibraryVideoStreamResponse;
 import com.menta.virtual.infrastructure.web.dto.PublicCourseDto;
 import com.menta.virtual.infrastructure.web.dto.PublicLessonAccessMetadataDto;
 import com.menta.virtual.infrastructure.web.dto.PublicLessonDetailDto;
@@ -21,6 +28,7 @@ import com.menta.virtual.infrastructure.web.dto.PublicLessonSubscriptionPromptDt
 import com.menta.virtual.infrastructure.web.dto.PublicLessonSummaryRefDto;
 import com.menta.virtual.infrastructure.web.dto.PublicModuleDto;
 import com.menta.virtual.infrastructure.web.dto.PublicStreamQualityDto;
+import com.menta.virtual.infrastructure.web.dto.RenameVirtualVideoRequest;
 import com.menta.virtual.infrastructure.web.dto.ReorderVirtualModulesRequest;
 import com.menta.virtual.infrastructure.web.dto.SaveLessonProgressRequest;
 import com.menta.virtual.infrastructure.web.dto.UpdateVirtualCourseRequest;
@@ -32,6 +40,8 @@ import com.menta.virtual.infrastructure.web.dto.VirtualCourseManagementResponse;
 import com.menta.virtual.infrastructure.web.dto.VirtualLessonManagementResponse;
 import com.menta.virtual.infrastructure.web.dto.VirtualModuleManagementListResponse;
 import com.menta.virtual.infrastructure.web.dto.VirtualModuleManagementResponse;
+import com.menta.virtual.infrastructure.web.dto.VirtualVideoPageResponse;
+import com.menta.virtual.infrastructure.web.dto.VirtualVideoResponse;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.io.IOException;
@@ -73,6 +83,8 @@ class VirtualOpenApiContractTest {
     private static final String MODULE = "/api/v1/admin/virtual/modules/{moduleId}";
     private static final String ADMIN_LESSON = "/api/v1/admin/virtual/lessons/{lessonId}";
     private static final String LESSON = "/api/v1/virtual/lessons/{lessonId}";
+    private static final String VIDEOS = "/api/v1/admin/virtual/videos";
+    private static final String VIDEO = VIDEOS + "/{videoId}";
     private static final Set<String> VALIDATION_REQUIRED = Set.of("NotNull", "NotBlank", "NotEmpty");
 
     private static Map<String, Object> spec;
@@ -276,6 +288,17 @@ class VirtualOpenApiContractTest {
         expected.put("POST " + MODULE + "/lessons", new TreeSet<>(Set.of("201", "400", "401", "403", "404")));
         expected.put("PUT " + ADMIN_LESSON, new TreeSet<>(Set.of("200", "400", "401", "403", "404")));
         expected.put("DELETE " + ADMIN_LESSON, new TreeSet<>(Set.of("204", "400", "401", "403", "404")));
+        // Video listing (#840): 400 from a bad page/size/orderBy, 503 when the video library cannot answer.
+        expected.put("GET " + VIDEOS, new TreeSet<>(Set.of("200", "400", "401", "403", "503")));
+        // Video rename and delete (#841): 400 from a body that fails validation or an id that is not plain, 403
+        // VIDEO_NOT_OWNED (rename) or ACCESS_DENIED, 404 VIDEO_NOT_FOUND only on the rename (a delete of a video the
+        // library no longer has is a 204), 409 VIDEO_IN_USE only on the delete, 503 when the library cannot answer.
+        expected.put("PUT " + VIDEO, new TreeSet<>(Set.of("200", "400", "401", "403", "404", "503")));
+        expected.put("DELETE " + VIDEO, new TreeSet<>(Set.of("204", "400", "401", "403", "409", "503")));
+        // Video preview (#864): 400 from an id that is not plain, 404 VIDEO_NOT_FOUND, 409 VIDEO_NOT_PLAYABLE, 503
+        // when the library cannot answer; 401/403 from SecurityConfig (ADMIN or INSTRUCTOR).
+        expected.put("GET " + VIDEO + "/stream",
+            new TreeSet<>(Set.of("200", "400", "401", "403", "404", "409", "503")));
         // Public reads: the token is optional, so there is no 401; a malformed id collapses into the 404.
         expected.put("GET " + LESSON, new TreeSet<>(Set.of("200", "403", "404")));
         expected.put("GET " + LESSON + "/stream", new TreeSet<>(Set.of("200", "403", "404")));
@@ -342,6 +365,30 @@ class VirtualOpenApiContractTest {
     }
 
     @Test
+    void the_course_delete_documents_its_three_409_problems_including_student_progress_and_billing_references() {
+        Map<String, Object> conflict = map(map(operation("DELETE " + COURSE), "responses"), "409");
+        Map<String, Object> examples = map(map(map(conflict, "content"), "application/problem+json"), "examples");
+
+        assertThat(examples.values()).extracting(example -> map(example, "value").get("code"))
+            .containsExactlyInAnyOrder("COURSE_NOT_DRAFT", "COURSE_HAS_PROGRESS", "COURSE_IN_USE");
+        assertThat(String.valueOf(conflict.get("description"))).contains("COURSE_HAS_PROGRESS", "COURSE_IN_USE");
+    }
+
+    @Test
+    void the_routes_that_address_a_lesson_by_id_document_that_a_lesson_without_video_is_a_404_lesson_not_found() {
+        // #851: a lesson without video does not exist for students; there is no dedicated error code.
+        for (String route : List.of("GET " + LESSON, "GET " + LESSON + "/stream")) {
+            Map<String, Object> notFound = resolveResponse(map(map(operation(route), "responses"), "404"));
+            assertThat(String.valueOf(notFound.get("description"))).as(route).contains("sin video");
+            Map<String, Object> examples = map(map(map(notFound, "content"), "application/problem+json"), "examples");
+            assertThat(examples.values()).extracting(example -> map(example, "value").get("code"))
+                .as(route).containsExactly("LESSON_NOT_FOUND");
+        }
+        assertThat(String.valueOf(map(map(spec, "components"), "responses").get("LessonNotFound")))
+            .contains("sin video");
+    }
+
+    @Test
     void only_the_two_public_lesson_reads_make_the_token_optional() {
         assertThat(list(spec.get("security"))).isEqualTo(List.of(Map.of("bearerAuth", List.of())));
         for (String route : List.of("GET " + LESSON, "GET " + LESSON + "/stream")) {
@@ -373,6 +420,15 @@ class VirtualOpenApiContractTest {
             new Object[] {VirtualCourseAdminDetailResponse.AdminLessonDetail.class, "videoId"});
         responses.put("VirtualCourseAdminDetailResponse/stats",
             new Object[] {VirtualCourseAdminDetailResponse.AdminStats.class});
+        responses.put("VirtualVideoPageResponse", new Object[] {VirtualVideoPageResponse.class});
+        responses.put("VirtualVideoPageResponse/items/[]",
+            new Object[] {VirtualVideoResponse.class, "title", "status", "durationSeconds", "thumbnailUrl"});
+        responses.put("VirtualVideoResponse",
+            new Object[] {VirtualVideoResponse.class, "title", "status", "durationSeconds", "thumbnailUrl"});
+        responses.put("VirtualVideoResponse/lessons/[]", new Object[] {VirtualVideoResponse.VideoLessonResponse.class});
+        responses.put("VideoInUseProblem/lessons/[]", new Object[] {VirtualVideoResponse.VideoLessonResponse.class});
+        responses.put("VirtualVideoPageResponse/items/[]/lessons/[]",
+            new Object[] {VirtualVideoResponse.VideoLessonResponse.class});
         responses.put("LessonProgressResponse", new Object[] {LessonProgressResponse.class, "completedAt"});
         responses.put("CourseProgressResponse", new Object[] {CourseProgressResponse.class, "resumeLesson"});
         responses.put("CourseProgressResponse/resumeLesson",
@@ -395,6 +451,9 @@ class VirtualOpenApiContractTest {
         responses.put("PublicLessonEntitledResponse/navigation/nextLesson",
             new Object[] {PublicLessonSummaryRefDto.class});
         responses.put("PublicLessonEntitledResponse/access", new Object[] {PublicLessonAccessMetadataDto.class});
+        responses.put("LibraryVideoStreamResponse", new Object[] {LibraryVideoStreamResponse.class});
+        responses.put("LibraryVideoStreamResponse/stream", new Object[] {LibraryVideoStreamResponse.StreamBlock.class});
+        responses.put("LibraryVideoStreamResponse/video", new Object[] {LibraryVideoStreamResponse.VideoRef.class});
         responses.put("PublicLessonStreamResponse", new Object[] {PublicLessonStreamResponse.class});
         responses.put("PublicLessonStreamResponse/stream", new Object[] {PublicLessonStreamResponse.StreamBlock.class});
         responses.put("PublicLessonStreamResponse/stream/qualities/[]", new Object[] {PublicStreamQualityDto.class});
@@ -433,6 +492,7 @@ class VirtualOpenApiContractTest {
         requests.put("CreateVirtualLessonRequest", CreateVirtualLessonRequest.class);
         requests.put("UpdateVirtualLessonRequest", UpdateVirtualLessonRequest.class);
         requests.put("SaveLessonProgressRequest", SaveLessonProgressRequest.class);
+        requests.put("RenameVirtualVideoRequest", RenameVirtualVideoRequest.class);
 
         List<String> drift = new ArrayList<>();
         requests.forEach((name, type) -> {
@@ -512,6 +572,83 @@ class VirtualOpenApiContractTest {
             "VirtualCourseAdminDetailResponse/status")) {
             assertThat(at(path).get("enum")).as(path).isEqualTo(names(CourseStatus.class));
         }
+    }
+
+    @Test
+    void the_video_listing_documents_the_statuses_the_orders_and_the_size_bounds_the_code_accepts() {
+        List<Object> documentedStatuses =
+            new ArrayList<>(list(at("VirtualVideoPageResponse/items/[]/status").get("enum")));
+        assertThat(documentedStatuses.remove(null)).isTrue();
+        assertThat(documentedStatuses).isEqualTo(List.copyOf(names(LibraryVideoStatus.class)));
+
+        Map<String, Object> parameters = map(map(spec, "components"), "parameters");
+        assertThat(map(map(parameters, "VideoOrderBy"), "schema").get("enum"))
+            .isEqualTo(Arrays.stream(LibraryVideoOrder.values()).map(LibraryVideoOrder::wireValue).toList());
+        Map<String, Object> size = map(map(parameters, "VideoPageSize"), "schema");
+        assertThat(size.get("minimum")).isEqualTo(VideoLibraryQuery.MIN_PAGE_SIZE);
+        assertThat(size.get("maximum")).isEqualTo(ListLibraryVideosUseCase.MAX_PAGE_SIZE);
+        assertThat(size.get("default")).isEqualTo(ListLibraryVideosUseCase.DEFAULT_PAGE_SIZE);
+        assertThat(map(map(parameters, "VideoSearch"), "schema").get("maxLength"))
+            .isEqualTo(VideoLibraryQuery.MAX_SEARCH_LENGTH);
+        List<String> declared = list(operation("GET " + VIDEOS).get("parameters")).stream()
+            .map(parameter -> String.valueOf(asMap(parameter).get("$ref")))
+            .toList();
+        assertThat(declared).containsExactly(
+            "#/components/parameters/VideoPage", "#/components/parameters/VideoPageSize",
+            "#/components/parameters/VideoSearch", "#/components/parameters/VideoOrderBy"
+        );
+    }
+
+    @Test
+    void the_video_preview_documents_the_stream_of_the_student_player_and_the_not_playable_problem() {
+        Map<String, Object> responses = map(operation("GET " + VIDEO + "/stream"), "responses");
+        assertThat(map(map(map(map(responses, "200"), "content"), "application/json"), "schema").get("$ref"))
+            .isEqualTo("#/components/schemas/LibraryVideoStreamResponse");
+
+        // Same stream block as the student player (minus the qualities ladder, which a preview does not use).
+        Map<String, Object> preview = map(at("LibraryVideoStreamResponse/stream"), "properties");
+        Map<String, Object> student = map(at("PublicLessonStreamResponse/stream"), "properties");
+        assertThat(preview.keySet()).containsExactlyInAnyOrder("url", "type", "expiresAt");
+        assertThat(student.keySet()).containsAll(preview.keySet());
+        preview.forEach((name, definition) -> assertThat(definition).as(name).isEqualTo(student.get(name)));
+
+        Map<String, Object> notPlayable = map(map(map(map(responses, "409"), "content"), "application/problem+json"),
+            "examples");
+        assertThat(notPlayable.values()).extracting(example -> map(example, "value").get("code"))
+            .containsOnly("VIDEO_NOT_PLAYABLE")
+            .hasSize(VideoNotPlayableException.Reason.values().length);
+        assertThat(notPlayable.values()).extracting(example -> map(example, "value").get("status"))
+            .containsOnly(409);
+        assertThat(resolveResponse(map(responses, "404")).toString()).contains("VIDEO_NOT_FOUND");
+        assertThat(resolveResponse(map(responses, "503")).toString()).contains("VIDEO_LIBRARY_UNAVAILABLE");
+    }
+
+    @Test
+    void the_video_rename_and_delete_document_their_problems_and_the_title_bounds() {
+        Map<String, Object> rename = map(operation("PUT " + VIDEO), "responses");
+        Map<String, Object> notOwned = map(map(map(map(rename, "403"), "content"), "application/problem+json"),
+            "examples");
+        assertThat(notOwned.values()).extracting(example -> map(example, "value").get("code"))
+            .containsExactly("VIDEO_NOT_OWNED");
+        Map<String, Object> notFound = map(map(map(resolveResponse(map(rename, "404")), "content"),
+            "application/problem+json"), "examples");
+        assertThat(notFound.values()).extracting(example -> map(example, "value").get("code"))
+            .containsExactly("VIDEO_NOT_FOUND");
+
+        Map<String, Object> delete = map(operation("DELETE " + VIDEO), "responses");
+        assertThat(map(delete, "204")).doesNotContainKey("content");
+        Map<String, Object> inUse = map(map(map(map(delete, "409"), "content"), "application/problem+json"),
+            "examples");
+        Map<String, Object> value = map(map(inUse, "video_en_uso"), "value");
+        assertThat(value.get("code")).isEqualTo("VIDEO_IN_USE");
+        assertThat(list(value.get("lessons"))).hasSize(1);
+        assertThat(asMap(list(value.get("lessons")).get(0)).keySet()).containsExactlyInAnyOrder(
+            Arrays.stream(VirtualVideoResponse.VideoLessonResponse.class.getRecordComponents())
+                .map(RecordComponent::getName).toArray(String[]::new));
+
+        Map<String, Object> title = at("RenameVirtualVideoRequest/title");
+        assertThat(title.get("maxLength")).isEqualTo(RenameLibraryVideoUseCase.MAX_TITLE_LENGTH);
+        assertThat(requiredNames(at("VideoInUseProblem"))).contains("lessons");
     }
 
     @Test

@@ -9,7 +9,11 @@ plugins {
 
 android {
     namespace = "com.menta.android"
-    compileSdk = 37
+    // Compose 1.13 libraries require compiling against Android API 37.1 or later,
+    // so the minor API level is declared explicitly.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.menta.android"

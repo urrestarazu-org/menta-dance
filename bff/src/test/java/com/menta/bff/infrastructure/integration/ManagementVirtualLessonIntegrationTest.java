@@ -55,6 +55,8 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
     private static final String COURSE_API = "/api/v1/admin/virtual/courses/" + ID;
     private static final String LESSONS_API = "/api/v1/admin/virtual/modules/" + M1 + "/lessons";
     private static final String LESSON_API = "/api/v1/admin/virtual/lessons/" + L1;
+    /** Whatever the form saves or reads of the course; the list of videos (#843) is a different API. */
+    private static final String COURSE_APIS = "/api/v1/admin/virtual/(courses|modules|lessons)/.*";
     private static final String SECRET = "secret-detail";
     private static final String VIDEO = "video-0001";
     private static final String READ_FAILED = "No pudimos cargar el curso en este momento. Intentá nuevamente en unos "
@@ -149,12 +151,16 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
     void structureLinks() throws Exception {
         stubCourse();
 
-        String main = render(get(STRUCTURE).cookie(logIn("INSTRUCTOR")));
+        Cookie session = logIn("INSTRUCTOR");
+        String main = render(get(STRUCTURE).cookie(session));
+        String second = render(get(STRUCTURE + "?modulo=" + M2).cookie(session));
 
-        assertThat(main).containsPattern("<a[^>]*href=\"" + CREATE + "/nueva\">Agregar lección<span class=\"sr-only\">"
-                        + "\\s*al módulo Pasos básicos</span></a>")
-                .containsPattern("<a[^>]*href=\"/gestion/cursos-virtuales/" + ID + "/modulos/" + M2
-                        + "/lecciones/nueva\">Agregar lección<span class=\"sr-only\">\\s*al módulo Giros</span></a>")
+        // The detail shows the lessons of the selected module only (#849): the first one by default, then ?modulo=.
+        assertThat(second).containsPattern("<a[^>]*href=\"/gestion/cursos-virtuales/" + ID + "/modulos/" + M2
+                + "/lecciones/nueva\">[\\s\\S]*?</svg>Agregar lección<span class=\"sr-only\">"
+                + "\\s*al módulo Giros</span></a>");
+        assertThat(main).containsPattern("<a[^>]*href=\"" + CREATE + "/nueva\">[\\s\\S]*?</svg>Agregar lección"
+                        + "<span class=\"sr-only\">\\s*al módulo Pasos básicos</span></a>")
                 .containsPattern("<a[^>]*href=\"" + EDIT + "\">Editar<span class=\"sr-only\">\\s*lección Primer paso"
                         + "</span></a>")
                 .containsPattern("<a[^>]*href=\"" + CREATE + "/" + L2 + "/editar\">Editar<span class=\"sr-only\">"
@@ -175,7 +181,7 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
                 .containsPattern("name=\"durationMinutes\"[^>]*value=\"0\"")
                 .containsPattern("<a[^>]*href=\"" + STRUCTURE + "\">Cancelar").doesNotContain("name=\"order\"")
                 .doesNotContain("Si lo dejás vacío");
-        WIRE_MOCK_SERVER.verify(0, anyRequestedFor(urlPathMatching("/api/v1/admin/.*")));
+        WIRE_MOCK_SERVER.verify(0, anyRequestedFor(urlPathMatching(COURSE_APIS)));
     }
 
     static Stream<Arguments> creations() {
@@ -198,7 +204,8 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
             request.param("free", free);
         }
 
-        mockMvc.perform(request).andExpect(status().is3xxRedirection()).andExpect(redirectedUrl(STRUCTURE))
+        mockMvc.perform(request).andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl(STRUCTURE + "?modulo=" + M1))
                 .andExpect(flash().attribute("structureAlert", "Lección creada."))
                 .andExpect(flash().attribute("structureAlertKind", "success"));
 
@@ -221,7 +228,7 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
 
     @ParameterizedTest(name = "{0} = {2}")
     @MethodSource("invalidFields")
-    @DisplayName("an invalid field is reported in the summary and next to it, on both forms, without the API")
+    @DisplayName("an invalid field is reported in the summary and next to it, on both forms, without saving")
     void invalidField(String field, String value, String message) throws Exception {
         Cookie session = logIn("ADMIN");
 
@@ -229,7 +236,7 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
             assertThat(render(send(url, session, true, fields(field, value)))).contains(message,
                     "Hay 1 error en el formulario", "href=\"#" + field + "\"");
         }
-        WIRE_MOCK_SERVER.verify(0, anyRequestedFor(urlPathMatching("/api/v1/admin/.*")));
+        WIRE_MOCK_SERVER.verify(0, anyRequestedFor(urlPathMatching(COURSE_APIS)));
     }
 
     // ---- edit ----
@@ -276,7 +283,7 @@ class ManagementVirtualLessonIntegrationTest extends BaseIntegrationTest {
         String sent = video.isEmpty() ? "" : "\"videoId\":\"" + video + "\",";
 
         mockMvc.perform(send(EDIT, logIn("ADMIN"), true, fields("videoId", video))
-                        .param("free", "on")).andExpect(redirectedUrl(STRUCTURE))
+                        .param("free", "on")).andExpect(redirectedUrl(STRUCTURE + "?modulo=" + M1))
                 .andExpect(flash().attribute("structureAlert", "Lección actualizada."));
 
         WIRE_MOCK_SERVER.verify(1, putRequestedFor(urlEqualTo(LESSON_API)).withRequestBody(equalToJson(

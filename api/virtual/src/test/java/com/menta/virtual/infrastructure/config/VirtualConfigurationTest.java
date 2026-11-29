@@ -3,9 +3,15 @@ package com.menta.virtual.infrastructure.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import com.menta.shared.billing.VirtualCourseEntitlementPort;
+import com.menta.shared.billing.VirtualCourseReferencePort;
+import com.menta.virtual.application.dto.LibraryVideo;
+import com.menta.virtual.application.dto.LibraryVideoOrder;
+import com.menta.virtual.application.dto.LibraryVideoStatus;
+import com.menta.virtual.application.dto.VideoLibraryQuery;
 import com.menta.virtual.application.port.in.CompleteLessonUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualCourseUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualLessonUseCase;
@@ -14,11 +20,14 @@ import com.menta.virtual.application.port.in.DeleteVirtualCourseUseCase;
 import com.menta.virtual.application.port.in.DeleteVirtualLessonUseCase;
 import com.menta.virtual.application.port.in.GetCourseProgressUseCase;
 import com.menta.virtual.application.port.in.GetLessonProgressUseCase;
+import com.menta.virtual.application.port.in.GetLibraryVideoStreamUseCase;
 import com.menta.virtual.application.port.in.GetPublicLessonStreamUseCase;
 import com.menta.virtual.application.port.in.GetPublicLessonUseCase;
 import com.menta.virtual.application.port.in.ListInProgressCoursesUseCase;
+import com.menta.virtual.application.port.in.ListLibraryVideosUseCase;
 import com.menta.virtual.application.port.in.ListManagedVirtualCoursesUseCase;
 import com.menta.virtual.application.port.in.PublishVirtualCourseUseCase;
+import com.menta.virtual.application.port.in.RenameLibraryVideoUseCase;
 import com.menta.virtual.application.port.in.ReorderVirtualModulesUseCase;
 import com.menta.virtual.application.port.in.SaveLessonProgressUseCase;
 import com.menta.virtual.application.port.in.UnpublishVirtualCourseUseCase;
@@ -29,22 +38,29 @@ import com.menta.virtual.application.port.in.VirtualCourseCatalogPort;
 import com.menta.virtual.application.port.out.BunnyNetSignatureService;
 import com.menta.virtual.application.port.out.Clock;
 import com.menta.virtual.application.port.out.LessonProgressRepository;
+import com.menta.virtual.application.port.out.VideoLibraryPort;
 import com.menta.virtual.application.port.out.VirtualCourseAuditRepository;
 import com.menta.virtual.application.port.out.VirtualCourseRepository;
 import com.menta.virtual.application.port.out.VirtualLessonRepository;
 import com.menta.virtual.application.port.out.VirtualModuleRepository;
+import com.menta.virtual.application.port.out.VirtualVideoAuditRepository;
 import com.menta.virtual.application.usecase.CourseProgressAccessPolicy;
 import com.menta.virtual.application.usecase.GetCourseProgressUseCaseImpl;
 import com.menta.virtual.application.usecase.GetLessonProgressUseCaseImpl;
+import com.menta.virtual.application.usecase.GetLibraryVideoStreamUseCaseImpl;
 import com.menta.virtual.application.usecase.GetPublicLessonStreamUseCaseImpl;
 import com.menta.virtual.application.usecase.GetPublicLessonUseCaseImpl;
 import com.menta.virtual.application.usecase.LessonAccessPolicy;
 import com.menta.virtual.application.usecase.ListInProgressCoursesUseCaseImpl;
+import com.menta.virtual.application.usecase.ListLibraryVideosUseCaseImpl;
+import com.menta.virtual.application.usecase.RenameLibraryVideoUseCaseImpl;
 import com.menta.virtual.application.usecase.VirtualCourseCatalogPortImpl;
 import com.menta.virtual.infrastructure.cdn.BunnyNetProperties;
+import com.menta.virtual.infrastructure.cdn.BunnyStreamVideoLibrary;
 import com.menta.virtual.infrastructure.cdn.CapturedLogs;
 import com.menta.virtual.infrastructure.cdn.ProbingBunnyNetSignatureService;
 import com.menta.virtual.infrastructure.cdn.TokenAuthBunnyNetSignatureService;
+import com.menta.virtual.infrastructure.cdn.local.InMemoryVideoLibrary;
 import com.menta.virtual.infrastructure.cdn.local.LocalBunnyNetSignatureService;
 import com.menta.virtual.infrastructure.transaction.RetryOnDuplicateKeyCompleteLessonUseCase;
 import com.menta.virtual.infrastructure.transaction.RetryOnDuplicateKeySaveLessonProgressUseCase;
@@ -59,8 +75,11 @@ import com.menta.virtual.infrastructure.transaction.TransactionalUnpublishVirtua
 import com.menta.virtual.infrastructure.transaction.TransactionalUpdateVirtualCourseUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalUpdateVirtualLessonUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalUpdateVirtualModuleUseCase;
+import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -119,7 +138,8 @@ class VirtualConfigurationTest {
     @Test
     void wires_the_delete_course_use_case_bean_transactionally() {
         DeleteVirtualCourseUseCase useCase = configuration.deleteVirtualCourseUseCase(
-            courseRepository, moduleRepository, lessonRepository, auditRepository
+            courseRepository, moduleRepository, lessonRepository, mock(LessonProgressRepository.class),
+            mock(VirtualCourseReferencePort.class), auditRepository
         );
 
         assertThat(useCase).isInstanceOf(TransactionalDeleteVirtualCourseUseCase.class);
@@ -237,6 +257,23 @@ class VirtualConfigurationTest {
             .startsWith("https://vz-test.b-cdn.net/vid/play_720p.mp4?token=HS256-");
     }
 
+    /** #864: the preview bean is a plain read: the library, the signer and the clock, no transactional decorator. */
+    @Test
+    void wires_the_get_library_video_stream_use_case_bean_without_a_transactional_decorator() {
+        InMemoryVideoLibrary library = new InMemoryVideoLibrary();
+        library.add(new LibraryVideo("v-1", "Tango", LibraryVideoStatus.FINISHED, 10, null, true, List.of()));
+
+        BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+        when(signer.generateSignedUrl("v-1", 14_400L)).thenReturn("https://cdn/v-1?expires=14400");
+
+        GetLibraryVideoStreamUseCase useCase = configuration.getLibraryVideoStreamUseCase(
+            library, signer, () -> Instant.EPOCH
+        );
+
+        assertThat(useCase).isInstanceOf(GetLibraryVideoStreamUseCaseImpl.class);
+        assertThat(useCase.get("v-1").streamUrl()).isEqualTo("https://cdn/v-1?expires=14400");
+    }
+
     @Test
     void clock_bean_point_in_time_produces_a_non_null_instant() {
         Clock clock = configuration.clock();
@@ -320,12 +357,14 @@ class VirtualConfigurationTest {
     class BunnyNetAdapterProfileSelection {
 
         private static final String SECURITY_KEY = "test-security-key";
+        private static final String API_KEY = "test-library-api-key";
 
         /** Fake, obviously non-real values; the real pull zone, library and key come from the local environment. */
         private static final Map<String, Object> REAL_CDN = Map.of(
             "app.cdn.bunny-net.pull-zone-hostname", "vz-example.b-cdn.net",
             "app.cdn.bunny-net.video-library-id", "123456",
-            "app.cdn.bunny-net.security-key", SECURITY_KEY
+            "app.cdn.bunny-net.security-key", SECURITY_KEY,
+            "app.cdn.bunny-net.api-key", API_KEY
         );
 
         private AnnotationConfigApplicationContext context;
@@ -604,6 +643,137 @@ class VirtualConfigurationTest {
                 .hasStackTraceContaining("SECURITY");
         }
 
+        // --- video library selection (ADR-0049, #840) ---------------------------------------------------
+
+        @ParameterizedTest
+        @ValueSource(strings = {"e2e-bunny-net", "e2e-catalog-content", "test", "integration-test"})
+        void the_in_memory_library_is_selected_by_the_e2e_and_test_profiles_even_with_an_api_key(String profile) {
+            context = bootContext(REAL_CDN, profile);
+
+            assertThat(context.getBeanNamesForType(VideoLibraryPort.class)).hasSize(1);
+            assertThat(context.getBean(VideoLibraryPort.class)).isInstanceOf(InMemoryVideoLibrary.class);
+        }
+
+        @Test
+        void demo_without_an_api_key_resolves_to_the_in_memory_library() {
+            context = bootContext("demo");
+
+            assertThat(context.getBean(VideoLibraryPort.class)).isInstanceOf(InMemoryVideoLibrary.class);
+        }
+
+        @Test
+        void demo_with_an_api_key_resolves_to_the_real_library_client() {
+            context = bootContext(REAL_CDN, "demo");
+
+            assertThat(context.getBean(VideoLibraryPort.class)).isInstanceOf(BunnyStreamVideoLibrary.class);
+        }
+
+        @Test
+        void default_profiles_resolve_to_the_real_library_client_when_configured() {
+            context = bootContext(REAL_CDN);
+
+            assertThat(context.getBean(VideoLibraryPort.class)).isInstanceOf(BunnyStreamVideoLibrary.class);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"prod", "production", "staging"})
+        void production_like_profiles_resolve_to_the_real_library_client_when_configured(String profile) {
+            context = bootContext(REAL_CDN, profile);
+
+            assertThat(context.getBean(VideoLibraryPort.class)).isInstanceOf(BunnyStreamVideoLibrary.class);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"prod", "production", "staging"})
+        void production_like_profiles_fail_closed_without_the_api_key_and_never_echo_any_secret(String profile) {
+            Map<String, Object> withoutApiKey = new HashMap<>(REAL_CDN);
+            withoutApiKey.remove("app.cdn.bunny-net.api-key");
+
+            assertThatThrownBy(() -> bootContext(withoutApiKey, profile))
+                .isInstanceOf(BeanCreationException.class)
+                .hasStackTraceContaining("app.cdn.bunny-net.api-key")
+                .hasStackTraceContaining("APP_CDN_BUNNYNET_APIKEY")
+                .satisfies(failure -> assertThat(stackTrace(failure)).doesNotContain(SECURITY_KEY));
+        }
+
+        @Test
+        void default_profiles_fail_closed_when_the_api_key_equals_the_security_key() {
+            Map<String, Object> reused = new HashMap<>(REAL_CDN);
+            reused.put("app.cdn.bunny-net.api-key", SECURITY_KEY);
+
+            assertThatThrownBy(() -> bootContext(reused))
+                .isInstanceOf(BeanCreationException.class)
+                .hasStackTraceContaining("app.cdn.bunny-net.api-key")
+                .satisfies(failure -> assertThat(stackTrace(failure)).doesNotContain(SECURITY_KEY + "\""));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"prod", "staging"})
+        void the_in_memory_library_cannot_run_alongside_a_production_like_profile(String profile) {
+            assertThatThrownBy(() -> bootContext(REAL_CDN, "test", profile))
+                .isInstanceOf(BeanCreationException.class)
+                .hasStackTraceContaining("SECURITY");
+        }
+
+        @Test
+        void the_real_library_client_logs_a_summary_without_the_api_key() {
+            try (CapturedLogs logs = CapturedLogs.of(VirtualConfiguration.class)) {
+                context = bootContext(REAL_CDN);
+
+                assertThat(logs.messages(Level.INFO))
+                    .contains("Bunny.net video library adapter: management API (real library)")
+                    .anyMatch(message -> message.startsWith("Bunny.net library configuration:")
+                        && message.contains("apiKey=configured") && !message.contains(API_KEY));
+            }
+        }
+
+        @Test
+        void the_in_memory_library_logs_that_no_real_library_is_contacted() {
+            try (CapturedLogs logs = CapturedLogs.of(VirtualConfiguration.class)) {
+                context = bootContext("e2e-bunny-net");
+
+                assertThat(logs.messages(Level.INFO))
+                    .contains("Bunny.net video library adapter: in-memory (no real library is contacted)");
+            }
+        }
+
+        @Test
+        void wires_the_list_library_videos_use_case_bean_with_the_signer_and_the_clock() {
+            InMemoryVideoLibrary library = new InMemoryVideoLibrary();
+            library.add(new LibraryVideo(
+                "v-1", "Tango", LibraryVideoStatus.FINISHED, 10, "https://bunny/v-1/thumbnail.jpg", true, List.of()
+            ));
+            BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+            when(signer.generateSignedFileUrl("v-1", "thumbnail.jpg", 3_600L)).thenReturn("https://signed/v-1");
+
+            ListLibraryVideosUseCase useCase = configuration.listLibraryVideosUseCase(
+                library, courseRepository, moduleRepository, lessonRepository, signer, () -> Instant.EPOCH
+            );
+
+            assertThat(useCase).isInstanceOf(ListLibraryVideosUseCaseImpl.class);
+            assertThat(useCase.list(new VideoLibraryQuery(0, 10, null, LibraryVideoOrder.DATE), UUID.randomUUID(), true)
+                .items().get(0).video().thumbnailUrl()).isEqualTo("https://signed/v-1");
+        }
+
+        @Test
+        void wires_the_rename_library_video_use_case_bean_with_the_signer_and_the_clock() {
+            InMemoryVideoLibrary library = new InMemoryVideoLibrary();
+            library.add(new LibraryVideo(
+                "v-1", "Tango", LibraryVideoStatus.FINISHED, 10, "https://bunny/v-1/thumbnail.jpg", true, List.of()
+            ));
+            BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+            when(signer.generateSignedFileUrl("v-1", "thumbnail.jpg", 3_600L)).thenReturn("https://signed/v-1");
+
+            RenameLibraryVideoUseCase useCase = configuration.renameLibraryVideoUseCase(
+                library, courseRepository, moduleRepository, lessonRepository,
+                mock(VirtualVideoAuditRepository.class), signer, () -> Instant.EPOCH
+            );
+
+            assertThat(useCase).isInstanceOf(RenameLibraryVideoUseCaseImpl.class);
+            assertThat(useCase.rename("v-1", "Nuevo", UUID.randomUUID(), true).video().thumbnailUrl())
+                .isEqualTo("https://signed/v-1");
+        }
+
         private static String stackTrace(Throwable failure) {
             return org.assertj.core.util.Throwables.getStackTrace(failure);
         }
@@ -645,6 +815,11 @@ class VirtualConfigurationTest {
             }
 
             @Bean
+            VirtualVideoAuditRepository virtualVideoAuditRepository() {
+                return mock(VirtualVideoAuditRepository.class);
+            }
+
+            @Bean
             VirtualCourseEntitlementPort virtualCourseEntitlementPort() {
                 return mock(VirtualCourseEntitlementPort.class);
             }
@@ -652,6 +827,11 @@ class VirtualConfigurationTest {
             @Bean
             LessonProgressRepository lessonProgressRepository() {
                 return mock(LessonProgressRepository.class);
+            }
+
+            @Bean
+            VirtualCourseReferencePort virtualCourseReferencePort() {
+                return mock(VirtualCourseReferencePort.class);
             }
         }
     }
