@@ -23,6 +23,7 @@ import com.menta.virtual.infrastructure.persistence.repository.VirtualCourseJpaR
 import com.menta.virtual.infrastructure.persistence.repository.VirtualLessonJpaRepository;
 import com.menta.virtual.infrastructure.persistence.repository.VirtualModuleJpaRepository;
 import com.menta.virtual.infrastructure.persistence.repository.VirtualVideoAuditJpaRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -162,6 +163,27 @@ class VirtualVideoManagementIntegrationTest extends CatalogAccessMocksIntegratio
             assertThat(row.getNewValue()).isEqualTo("title=Nuevo");
             assertThat(row.getCreatedAt()).isNotNull();
         });
+    }
+
+    @Test
+    void the_renamed_video_comes_back_with_a_thumbnail_signed_for_about_an_hour() {
+        library.add(video("v-free", "Viejo"));
+        UUID adminId = seedUser(Role.ADMIN);
+        Instant before = Instant.now();
+
+        ResponseEntity<Map> response = rename("v-free", "Nuevo", headersFor(adminId, Role.ADMIN));
+
+        Instant after = Instant.now();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String thumbnail = (String) response.getBody().get("thumbnailUrl");
+        assertThat(thumbnail).startsWith("https://vz-test.b-cdn.net/v-free/v-free.jpg?token=HS256-")
+            .contains("&expires=");
+        long expires = Long.parseLong(thumbnail.substring(thumbnail.indexOf("&expires=") + "&expires=".length()));
+        assertThat(Instant.ofEpochSecond(expires)).isBetween(
+            before.plus(Duration.ofHours(1)).minusSeconds(1), after.plus(Duration.ofHours(1)).plusSeconds(1));
+        // The library keeps its own raw value; only the response is signed.
+        assertThat(library.find("v-free")).get().extracting(LibraryVideo::thumbnailUrl)
+            .isEqualTo("https://cdn/v-free.jpg");
     }
 
     @Test

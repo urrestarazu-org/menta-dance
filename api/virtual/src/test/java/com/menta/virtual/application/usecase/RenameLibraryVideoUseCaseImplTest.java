@@ -3,6 +3,8 @@ package com.menta.virtual.application.usecase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -16,6 +18,8 @@ import com.menta.virtual.application.dto.LibraryVideo;
 import com.menta.virtual.application.dto.LibraryVideoStatus;
 import com.menta.virtual.application.dto.ManagedVideo;
 import com.menta.virtual.application.dto.VideoLessonUsage;
+import com.menta.virtual.application.port.out.BunnyNetSignatureService;
+import com.menta.virtual.application.port.out.Clock;
 import com.menta.virtual.application.port.out.VideoLibraryPort;
 import com.menta.virtual.application.port.out.VirtualCourseRepository;
 import com.menta.virtual.application.port.out.VirtualLessonRepository;
@@ -29,23 +33,38 @@ import com.menta.virtual.domain.model.CourseLevel;
 import com.menta.virtual.domain.model.VirtualCourse;
 import com.menta.virtual.domain.model.VirtualLesson;
 import com.menta.virtual.domain.model.VirtualModule;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class RenameLibraryVideoUseCaseImplTest {
 
+    private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
+    private static final long EXPIRES = NOW.plusSeconds(3600).getEpochSecond();
+
     private final VideoLibraryPort library = mock(VideoLibraryPort.class);
     private final VirtualCourseRepository courseRepository = mock(VirtualCourseRepository.class);
     private final VirtualModuleRepository moduleRepository = mock(VirtualModuleRepository.class);
     private final VirtualLessonRepository lessonRepository = mock(VirtualLessonRepository.class);
     private final VirtualVideoAuditRepository auditRepository = mock(VirtualVideoAuditRepository.class);
+    private final BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+    private final Clock clock = () -> NOW;
     private final RenameLibraryVideoUseCaseImpl useCase = new RenameLibraryVideoUseCaseImpl(
-        library, courseRepository, moduleRepository, lessonRepository, auditRepository
+        library, courseRepository, moduleRepository, lessonRepository, auditRepository, signer, clock
     );
+
+    /** The signer double echoes what it was asked to sign, so each test can read it back from the response. */
+    @BeforeEach
+    void signerEchoesItsArguments() {
+        when(signer.generateSignedFileUrl(anyString(), anyString(), anyLong())).thenAnswer(invocation ->
+            "https://signed/" + invocation.getArgument(0) + "/" + invocation.getArgument(1)
+                + "?expires=" + invocation.getArgument(2));
+    }
 
     private final UUID adminId = UUID.randomUUID();
     private final UUID instructorId = UUID.randomUUID();
@@ -99,7 +118,9 @@ class RenameLibraryVideoUseCaseImplTest {
         ManagedVideo result = useCase.rename("v-1", "Nuevo", adminId, true);
 
         assertThat(result.videoId()).isEqualTo("v-1");
-        assertThat(result.video()).isEqualTo(video("v-1", "Nuevo"));
+        assertThat(result.video()).isEqualTo(new LibraryVideo(
+            "v-1", "Nuevo", LibraryVideoStatus.FINISHED, 60, "https://signed/v-1/v-1.jpg?expires=" + EXPIRES, true,
+            List.of("720p")));
         assertThat(result.lessons()).isEmpty();
         var order = inOrder(library, auditRepository);
         order.verify(library).rename("v-1", "Nuevo");
@@ -281,5 +302,58 @@ class RenameLibraryVideoUseCaseImplTest {
             .isInstanceOf(VideoLibraryUnavailableException.class);
 
         verifyNoInteractions(auditRepository);
+    }
+
+    // --- signed thumbnail (#868) ----------------------------------------------------------------------------
+
+    @Test
+    void the_returned_video_carries_a_thumbnail_signed_for_one_hour() {
+        when(lessonRepository.findByVideoId("v-1")).thenReturn(List.of());
+        when(library.find("v-1")).thenReturn(Optional.of(video("v-1", "Viejo")));
+        when(library.rename("v-1", "Nuevo")).thenReturn(true);
+
+        ManagedVideo result = useCase.rename("v-1", "Nuevo", adminId, true);
+
+        assertThat(result.video().thumbnailUrl()).isEqualTo("https://signed/v-1/v-1.jpg?expires=" + EXPIRES);
+        verify(signer).generateSignedFileUrl("v-1", "v-1.jpg", EXPIRES);
+    }
+
+    @Test
+    void a_video_without_a_thumbnail_is_renamed_with_a_null_thumbnail_and_nothing_is_signed() {
+        when(lessonRepository.findByVideoId("v-1")).thenReturn(List.of());
+        when(library.find("v-1")).thenReturn(Optional.of(new LibraryVideo(
+            "v-1", "Viejo", LibraryVideoStatus.CREATED, 0, null, false, List.of())));
+        when(library.rename("v-1", "Nuevo")).thenReturn(true);
+
+        ManagedVideo result = useCase.rename("v-1", "Nuevo", adminId, true);
+
+        assertThat(result.video().thumbnailUrl()).isNull();
+        verifyNoInteractions(signer);
+    }
+
+    @Test
+    void a_signer_failure_leaves_a_null_thumbnail_but_the_rename_and_its_audit_still_happen() {
+        when(lessonRepository.findByVideoId("v-1")).thenReturn(List.of());
+        when(library.find("v-1")).thenReturn(Optional.of(video("v-1", "Viejo")));
+        when(library.rename("v-1", "Nuevo")).thenReturn(true);
+        when(signer.generateSignedFileUrl(anyString(), anyString(), anyLong()))
+            .thenThrow(new IllegalStateException("app.cdn.bunny-net.security-key is not configured"));
+
+        ManagedVideo result = useCase.rename("v-1", "Nuevo", adminId, true);
+
+        assertThat(result.video().title()).isEqualTo("Nuevo");
+        assertThat(result.video().thumbnailUrl()).isNull();
+        verify(auditRepository).append("v-1", adminId, "RENAME_VIDEO", "title=Viejo", "title=Nuevo");
+    }
+
+    @Test
+    void nothing_is_signed_when_the_rename_fails() {
+        when(lessonRepository.findByVideoId("v-1")).thenReturn(List.of());
+        when(library.find("v-1")).thenReturn(Optional.of(video("v-1", "Viejo")));
+        when(library.rename("v-1", "Nuevo")).thenReturn(false);
+
+        assertThatThrownBy(() -> useCase.rename("v-1", "Nuevo", adminId, true))
+            .isInstanceOf(VideoNotFoundException.class);
+        verifyNoInteractions(signer);
     }
 }

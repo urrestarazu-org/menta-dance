@@ -236,9 +236,12 @@ public class VirtualConfiguration {
     @Bean
     public ListLibraryVideosUseCase listLibraryVideosUseCase(
         VideoLibraryPort videoLibraryPort, VirtualCourseRepository courseRepository,
-        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository
+        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
+        BunnyNetSignatureService bunnyNetSignatureService, Clock clock
     ) {
-        return new ListLibraryVideosUseCaseImpl(videoLibraryPort, courseRepository, moduleRepository, lessonRepository);
+        return new ListLibraryVideosUseCaseImpl(
+            videoLibraryPort, courseRepository, moduleRepository, lessonRepository, bunnyNetSignatureService, clock
+        );
     }
 
     /**
@@ -250,10 +253,12 @@ public class VirtualConfiguration {
     public RenameLibraryVideoUseCase renameLibraryVideoUseCase(
         VideoLibraryPort videoLibraryPort, VirtualCourseRepository courseRepository,
         VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
-        VirtualVideoAuditRepository videoAuditRepository
+        VirtualVideoAuditRepository videoAuditRepository, BunnyNetSignatureService bunnyNetSignatureService,
+        Clock clock
     ) {
         return new RenameLibraryVideoUseCaseImpl(
-            videoLibraryPort, courseRepository, moduleRepository, lessonRepository, videoAuditRepository
+            videoLibraryPort, courseRepository, moduleRepository, lessonRepository, videoAuditRepository,
+            bunnyNetSignatureService, clock
         );
     }
 

@@ -3,8 +3,12 @@ package com.menta.virtual.application.usecase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -17,6 +21,8 @@ import com.menta.virtual.application.dto.ManagedVideo;
 import com.menta.virtual.application.dto.ManagedVideoPage;
 import com.menta.virtual.application.dto.VideoLessonUsage;
 import com.menta.virtual.application.dto.VideoLibraryQuery;
+import com.menta.virtual.application.port.out.BunnyNetSignatureService;
+import com.menta.virtual.application.port.out.Clock;
 import com.menta.virtual.application.port.out.VideoLibraryPort;
 import com.menta.virtual.application.port.out.VirtualCourseRepository;
 import com.menta.virtual.application.port.out.VirtualLessonRepository;
@@ -28,20 +34,36 @@ import com.menta.virtual.domain.model.CourseLevel;
 import com.menta.virtual.domain.model.VirtualCourse;
 import com.menta.virtual.domain.model.VirtualLesson;
 import com.menta.virtual.domain.model.VirtualModule;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class ListLibraryVideosUseCaseImplTest {
+
+    private static final Instant NOW = Instant.parse("2026-11-29T12:00:00Z");
+    private static final long EXPIRES = NOW.plusSeconds(3600).getEpochSecond();
 
     private final VideoLibraryPort library = mock(VideoLibraryPort.class);
     private final VirtualCourseRepository courseRepository = mock(VirtualCourseRepository.class);
     private final VirtualModuleRepository moduleRepository = mock(VirtualModuleRepository.class);
     private final VirtualLessonRepository lessonRepository = mock(VirtualLessonRepository.class);
+    private final BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+    private final Clock clock = () -> NOW;
     private final ListLibraryVideosUseCaseImpl useCase = new ListLibraryVideosUseCaseImpl(
-        library, courseRepository, moduleRepository, lessonRepository
+        library, courseRepository, moduleRepository, lessonRepository, signer, clock
     );
+
+    /** The signer double echoes what it was asked to sign, so each test can read it back from the response. */
+    @BeforeEach
+    void signerEchoesItsArguments() {
+        when(signer.generateSignedFileUrl(anyString(), anyString(), anyLong())).thenAnswer(invocation ->
+            "https://signed/" + invocation.getArgument(0) + "/" + invocation.getArgument(1)
+                + "?expires=" + invocation.getArgument(2));
+    }
 
     private final UUID instructorId = UUID.randomUUID();
     private final UUID adminId = UUID.randomUUID();
@@ -195,7 +217,7 @@ class ListLibraryVideosUseCaseImplTest {
         ManagedVideoPage page = useCase.list(query(100, 20, null), adminId, true);
 
         assertThat(page.totalItems()).isEqualTo(1001);
-        verify(library, org.mockito.Mockito.times(2)).list(any());
+        verify(library, times(2)).list(any());
     }
 
     @Test
@@ -209,7 +231,7 @@ class ListLibraryVideosUseCaseImplTest {
 
         assertThatThrownBy(() -> useCase.list(query(0, 20, null), adminId, true))
             .isInstanceOf(VideoLibraryUnavailableException.class);
-        verify(library, org.mockito.Mockito.times(ListLibraryVideosUseCaseImpl.MAX_WALK_PAGES)).list(any());
+        verify(library, times(ListLibraryVideosUseCaseImpl.MAX_WALK_PAGES)).list(any());
     }
 
     @Test
@@ -231,6 +253,125 @@ class ListLibraryVideosUseCaseImplTest {
 
         assertThatThrownBy(() -> useCase.list(tooBig, adminId, true)).isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(library);
+    }
+
+    // --- signed thumbnails (#868) ----------------------------------------------------------------------------
+
+    private static LibraryVideo withThumbnail(String id, String thumbnailUrl) {
+        return new LibraryVideo(id, "T", LibraryVideoStatus.FINISHED, 60, thumbnailUrl, true, List.of("720p"));
+    }
+
+    @Test
+    void the_admin_gets_each_returned_thumbnail_signed_for_one_hour_with_the_file_bunny_reported() {
+        when(lessonRepository.findAllWithVideo()).thenReturn(List.of());
+        when(library.list(any())).thenReturn(libraryPage(0, 1000, 1, video("v-1", "Uno")));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), adminId, true);
+
+        assertThat(page.items().get(0).video().thumbnailUrl())
+            .isEqualTo("https://signed/v-1/v-1.jpg?expires=" + EXPIRES);
+        verify(signer).generateSignedFileUrl("v-1", "v-1.jpg", NOW.plus(Duration.ofHours(1)).getEpochSecond());
+    }
+
+    @Test
+    void the_instructor_gets_the_thumbnails_signed_too_and_the_rest_of_the_row_is_untouched() {
+        Seed seed = seedInstructor("Tango", "mine");
+        when(library.list(any())).thenReturn(libraryPage(0, 1000, 2, video("mine", "Mío"), video("free", "Suelto")));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), instructorId, false);
+
+        assertThat(page.items()).extracting(item -> item.video().thumbnailUrl())
+            .containsExactly("https://signed/mine/mine.jpg?expires=" + EXPIRES,
+                "https://signed/free/free.jpg?expires=" + EXPIRES);
+        assertThat(page.items().get(0).video().title()).isEqualTo("Mío");
+        assertThat(page.items().get(0).lessons()).extracting(VideoLessonUsage::lessonTitle)
+            .containsExactly(seed.lessons().get(0).getTitle());
+    }
+
+    @Test
+    void only_the_returned_slice_is_signed_never_the_walk_of_the_whole_library() {
+        when(lessonRepository.findAllWithVideo()).thenReturn(List.of());
+        List<LibraryVideo> firstChunk = new ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+            firstChunk.add(video("v" + i, "T" + i));
+        }
+        when(library.list(new VideoLibraryQuery(0, 1000, null, LibraryVideoOrder.DATE)))
+            .thenReturn(new LibraryVideoPage(firstChunk, 0, 1000, 1001));
+        when(library.list(new VideoLibraryQuery(1, 1000, null, LibraryVideoOrder.DATE)))
+            .thenReturn(libraryPage(1, 1000, 1001, video("z", "Z")));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), adminId, true);
+
+        assertThat(page.items()).hasSize(20);
+        verify(signer, times(20)).generateSignedFileUrl(anyString(), anyString(), anyLong());
+        verify(signer, never()).generateSignedFileUrl(eq("z"), anyString(), anyLong());
+        verify(signer, never()).generateSignedFileUrl(eq("v20"), anyString(), anyLong());
+    }
+
+    @Test
+    void a_page_past_the_end_signs_nothing() {
+        when(lessonRepository.findAllWithVideo()).thenReturn(List.of());
+        when(library.list(any())).thenReturn(libraryPage(0, 1000, 1, video("v1", "Uno")));
+
+        assertThat(useCase.list(query(5, 10, null), adminId, true).items()).isEmpty();
+        verifyNoInteractions(signer);
+    }
+
+    @Test
+    void a_lesson_video_missing_from_the_library_is_left_untouched_and_not_signed() {
+        stubAdminDatabase(seedAdmin(instructorId, "Tango", "gone"));
+        when(library.list(any())).thenReturn(libraryPage(0, 1000, 1, video("here", "Acá")));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), adminId, true);
+
+        ManagedVideo gone = page.items().get(1);
+        assertThat(gone.missingInLibrary()).isTrue();
+        assertThat(gone.video()).isNull();
+        verify(signer, times(1)).generateSignedFileUrl(anyString(), anyString(), anyLong());
+        verify(signer, never()).generateSignedFileUrl(eq("gone"), anyString(), anyLong());
+    }
+
+    @Test
+    void a_video_without_a_thumbnail_stays_null_and_the_others_are_still_signed() {
+        when(lessonRepository.findAllWithVideo()).thenReturn(List.of());
+        when(library.list(any())).thenReturn(
+            libraryPage(0, 1000, 3, withThumbnail("a", null), withThumbnail("b", " "), video("c", "Tres")));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), adminId, true);
+
+        assertThat(page.items()).extracting(item -> item.video().thumbnailUrl())
+            .containsExactly(null, null, "https://signed/c/c.jpg?expires=" + EXPIRES);
+    }
+
+    @Test
+    void a_foreign_host_or_garbage_thumbnail_never_reaches_the_response() {
+        when(lessonRepository.findAllWithVideo()).thenReturn(List.of());
+        when(library.list(any())).thenReturn(libraryPage(0, 1000, 3,
+            withThumbnail("a", "https://evil.example/other/a-thumb.jpg"),
+            withThumbnail("b", "javascript:alert(1)"),
+            withThumbnail("c", "https://cdn/c/..%2F..%2Fsecret")));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), adminId, true);
+
+        assertThat(page.items()).extracting(item -> item.video().thumbnailUrl())
+            .containsExactly("https://signed/a/a-thumb.jpg?expires=" + EXPIRES, null, null);
+    }
+
+    @Test
+    void a_signer_failure_on_one_thumbnail_nulls_it_and_the_page_is_still_returned() {
+        when(lessonRepository.findAllWithVideo()).thenReturn(List.of());
+        when(library.list(any())).thenReturn(
+            libraryPage(0, 1000, 3, video("a", "A"), video("b", "B"), video("c", "C")));
+        when(signer.generateSignedFileUrl(eq("b"), anyString(), anyLong()))
+            .thenThrow(new IllegalStateException("app.cdn.bunny-net.security-key is not configured"));
+
+        ManagedVideoPage page = useCase.list(query(0, 20, null), adminId, true);
+
+        assertThat(page.items()).extracting(ManagedVideo::videoId).containsExactly("a", "b", "c");
+        assertThat(page.items()).extracting(item -> item.video().thumbnailUrl())
+            .containsExactly("https://signed/a/a.jpg?expires=" + EXPIRES, null,
+                "https://signed/c/c.jpg?expires=" + EXPIRES);
+        assertThat(page.totalItems()).isEqualTo(3);
     }
 
     // --- INSTRUCTOR -------------------------------------------------------
@@ -431,7 +572,7 @@ class ListLibraryVideosUseCaseImplTest {
         ManagedVideoPage page = useCase.list(query(100, 20, null), instructorId, false);
 
         assertThat(page.totalItems()).isEqualTo(1001);
-        verify(library, org.mockito.Mockito.times(2)).list(any());
+        verify(library, times(2)).list(any());
         verify(library, never()).list(new VideoLibraryQuery(2, 1000, null, LibraryVideoOrder.DATE));
     }
 
@@ -446,7 +587,7 @@ class ListLibraryVideosUseCaseImplTest {
 
         assertThatThrownBy(() -> useCase.list(query(0, 20, null), instructorId, false))
             .isInstanceOf(VideoLibraryUnavailableException.class);
-        verify(library, org.mockito.Mockito.times(ListLibraryVideosUseCaseImpl.MAX_WALK_PAGES)).list(any());
+        verify(library, times(ListLibraryVideosUseCaseImpl.MAX_WALK_PAGES)).list(any());
     }
 
     @Test

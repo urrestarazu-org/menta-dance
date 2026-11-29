@@ -205,6 +205,117 @@ class TokenAuthBunnyNetSignatureServiceTest {
         }
     }
 
+    // --- generateSignedFileUrl (per-file signing, #868) --------------------------------------------------------
+
+    @Test
+    void signs_one_file_of_the_video_with_the_token_of_its_own_path() {
+        String url = service("vz-example.b-cdn.net").generateSignedFileUrl("vid-1", "thumbnail.jpg", EXPIRES);
+
+        assertThat(url).isEqualTo("https://vz-example.b-cdn.net/vid-1/thumbnail.jpg?token="
+            + TokenAuthBunnyNetSignatureService.token(KEY, "/vid-1/thumbnail.jpg", EXPIRES)
+            + "&expires=1700000000");
+    }
+
+    @Test
+    void a_file_token_is_bound_to_its_file_and_does_not_open_another_one() {
+        TokenAuthBunnyNetSignatureService service = service("vz-example.b-cdn.net");
+
+        String thumbnail = service.generateSignedFileUrl("vid-1", "thumbnail.jpg", EXPIRES);
+        String other = service.generateSignedFileUrl("vid-1", "preview.webp", EXPIRES);
+        String mp4 = service.generateSignedUrl("vid-1", EXPIRES);
+
+        assertThat(tokenOf(thumbnail)).isNotEqualTo(tokenOf(other)).isNotEqualTo(tokenOf(mp4));
+    }
+
+    @Test
+    void file_names_with_odd_characters_are_encoded_in_the_url_but_signed_decoded() {
+        String url = service("vz-example.b-cdn.net").generateSignedFileUrl("ñ a", "thumb (1).jpg", EXPIRES);
+
+        assertThat(url).isEqualTo("https://vz-example.b-cdn.net/%C3%B1%20a/thumb%20%281%29.jpg?token="
+            + TokenAuthBunnyNetSignatureService.token(KEY, "/ñ a/thumb (1).jpg", EXPIRES)
+            + "&expires=1700000000");
+    }
+
+    @Test
+    void the_mp4_method_signs_through_the_same_path_with_the_configured_file_name() {
+        TokenAuthBunnyNetSignatureService service = service("vz-example.b-cdn.net");
+
+        assertThat(service.generateSignedUrl("vid-1", EXPIRES))
+            .isEqualTo(service.generateSignedFileUrl("vid-1", "play_720p.mp4", EXPIRES));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "a/b", "/a", "a\\b", ".", "..", "a..b", "a\tb", "a\nb", "a\u0000b", "a\u007fb"})
+    void a_file_name_that_is_not_a_single_safe_segment_is_rejected(String fileName) {
+        assertThatThrownBy(() -> service("vz-example.b-cdn.net").generateSignedFileUrl("vid-1", fileName, EXPIRES))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("fileName");
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" ", "/", "a/b"})
+    void the_file_method_rejects_a_blank_or_multi_segment_video_id(String videoId) {
+        assertThatThrownBy(
+            () -> service("vz-example.b-cdn.net").generateSignedFileUrl(videoId, "thumbnail.jpg", EXPIRES))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("videoId");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, -1L})
+    void the_file_method_rejects_a_non_positive_expiry(long expiry) {
+        assertThatThrownBy(
+            () -> service("vz-example.b-cdn.net").generateSignedFileUrl("vid-1", "thumbnail.jpg", expiry))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("expirationTimeInSeconds");
+    }
+
+    @Test
+    void the_file_method_fails_on_a_blank_security_key_without_echoing_anything_secret() {
+        BunnyNetProperties properties = properties("vz-example.b-cdn.net");
+        properties.setSecurityKey(" ");
+
+        assertThatThrownBy(() -> new TokenAuthBunnyNetSignatureService(properties)
+            .generateSignedFileUrl("vid-1", "thumbnail.jpg", EXPIRES))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("security-key");
+    }
+
+    @Test
+    void signing_a_file_logs_nothing_at_all() {
+        try (CapturedLogs logs = CapturedLogs.of(TokenAuthBunnyNetSignatureService.class)) {
+            service("vz-example.b-cdn.net").generateSignedFileUrl("vid-1", "thumbnail.jpg", EXPIRES);
+
+            assertThat(logs.events()).isEmpty();
+        }
+    }
+
+    @Test
+    void a_rejected_file_signing_warns_without_the_file_name_the_key_or_a_token() {
+        try (CapturedLogs logs = CapturedLogs.of(TokenAuthBunnyNetSignatureService.class)) {
+            assertThatThrownBy(() -> service("vz-example.b-cdn.net")
+                .generateSignedFileUrl("vid-1", "../secret.jpg", EXPIRES))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageNotContaining("secret.jpg");
+
+            assertThat(logs.messages(Level.INFO)).isEmpty();
+            assertThat(logs.messages(Level.WARN)).containsExactly(
+                "Bunny.net URL signing rejected: fileName is blank or not a single safe path segment");
+            assertThat(logs.text()).doesNotContain(KEY).doesNotContain("secret.jpg").doesNotContain("HS256");
+        }
+    }
+
+    @Test
+    void the_mp4_method_keeps_logging_its_single_info_line() {
+        try (CapturedLogs logs = CapturedLogs.of(TokenAuthBunnyNetSignatureService.class)) {
+            service("vz-example.b-cdn.net").generateSignedUrl("vid-1", EXPIRES);
+
+            assertThat(logs.messages(Level.INFO)).hasSize(1);
+        }
+    }
+
     private static String tokenOf(String url) {
         String afterToken = url.substring(url.indexOf("token=") + "token=".length());
         return afterToken.substring(0, afterToken.indexOf('&'));

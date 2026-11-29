@@ -275,3 +275,52 @@ Sin supuestos nuevos sobre Bunny: usa el mismo `GET /library/{id}/videos/{videoI
 `hasMP4Fallback`) de las notas de #840 y #841. Sigue pendiente probar contra una biblioteca de pruebas que un video
 `FINISHED` con `hasMP4Fallback` realmente sirva `play_720p.mp4` con el token (el firmador ya se probó contra el vector
 publicado por Bunny, #751), y que `status` pase a `FINISHED` recién cuando termina la copia MP4.
+
+## Nota de seguimiento de #868: miniaturas firmadas
+
+Fecha: 2026-11-29. Qué: `thumbnailUrl` de `GET /api/v1/admin/virtual/videos` y del renombrado deja de ser la URL que
+informa Bunny y pasa a ser una URL **firmada y temporal** para el host del CDN configurado. Por qué: con la
+autenticación por token del CDN activa, la miniatura que `BunnyStreamVideoLibrary` copiaba tal cual
+(`https://<pullzone>/<videoId>/thumbnail.jpg`) no lleva token y el CDN responde `403`, así que todas las miniaturas de
+`/gestion/videos` y del selector del formulario de lección eran imágenes rotas; el MP4 sí funcionaba porque lo firma
+`BunnyNetSignatureService`. El BFF sólo reenvía `thumbnailUrl`, de modo que el arreglo está en la API.
+
+Decisiones:
+
+- **Se firma un token por archivo, no por directorio.** El puerto `BunnyNetSignatureService` suma
+  `generateSignedFileUrl(videoId, fileName, expiración)`, que firma exactamente `/<videoId>/<fileName>` con el mismo
+  esquema HS256 que el MP4. No se usa `token_path`: el repositorio no lo documenta ni lo verifica, y un token de
+  directorio abriría también el MP4 y cualquier otro archivo del video. `generateSignedUrl` (el MP4) sigue igual y
+  delega en el nuevo con el nombre de archivo configurado.
+- **Se firma en el caso de uso, después de paginar.** `ListLibraryVideosUseCaseImpl` firma sólo las miniaturas de la
+  página que devuelve (a lo sumo 100), nunca las del recorrido de la biblioteca completa, y `RenameLibraryVideoUseCaseImpl`
+  la del video que devuelve. `BunnyStreamVideoLibrary` y `VideoLibraryPort` siguen siendo una lectura cruda. Un video que
+  una lección usa y la biblioteca ya no tiene (`missingInLibrary`) queda como estaba. El "ahora" sale del puerto `Clock`
+  (ADR-0048).
+- **El host es siempre el de la pull zone configurada; el nombre de archivo sale de la URL de Bunny.** Se toma el último
+  segmento de la ruta de la URL que informa Bunny, decodificado y validado contra `[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}`;
+  se ignoran su host y su prefijo de ruta. El `videoId` es el del propio video. Así un host ajeno o una ruta con `..` en
+  esa URL nunca llega al navegador. Si no hay URL, no se puede interpretar o el nombre no pasa la validación, la
+  miniatura es `null`.
+- **Vigencia de 1 hora**, más corta que las 4 horas del video: la miniatura se carga apenas se dibuja la pantalla, un
+  listado firma hasta 100 por pedido y cada recarga trae un token nuevo, así que una vida larga sólo ampliaría el tiempo
+  en que sirve una URL copiada. Es la constante `VideoThumbnails.THUMBNAIL_TTL`.
+- **Una miniatura que no se puede firmar es `null`, nunca un error.** Si el firmador rechaza una (`IllegalArgumentException`
+  o `IllegalStateException`), esa miniatura queda `null` y el listado se devuelve igual: una imagen rota no debe romper la
+  pantalla. Ningún mensaje, log ni excepción lleva la URL, el token ni la clave.
+- **Sin sonda y sin log por miniatura.** `ProbingBunnyNetSignatureService` delega el método nuevo **sin** el `HEAD` de
+  diagnóstico (la sonda verifica el MP4, y cien `HEAD` por página serían ruido y carga saliente). El método nuevo no
+  registra nada a nivel INFO, a diferencia del MP4, que deja una línea por URL: un listado firma hasta 100 por pedido.
+  El firmador local (`e2e-bunny-net`, `demo` sin clave) agrega el archivo a su URL de forma claramente local
+  (`<host>/<biblioteca>/<videoId>/<archivo>?exp=..&sig=..`), sin credenciales.
+
+Limitaciones y supuestos:
+
+- **Cada pedido genera un token nuevo**, así que la caché del navegador no ayuda entre recargas del listado: la URL
+  cambia aunque la imagen sea la misma. Si más adelante pesa, se puede firmar con una vigencia redondeada (por ejemplo
+  al borde de la hora) para que la URL se repita dentro de ese tramo; hoy no se justifica.
+- **Una pestaña abierta más de una hora** deja de cargar sus miniaturas (el CDN responde `403`) hasta que se la recarga.
+- **La forma real de la miniatura de Bunny sigue verificada sólo por el recorrido manual del 2026-11-29**, en el que
+  Bunny envió `https://<pullzone>/<id>/thumbnail.jpg` sin firmar y el CDN respondió `403`. El arreglo no se pudo probar
+  contra el CDN real en el desarrollo (no hay claves): las pruebas automáticas usan el vector de Bunny, un servidor HTTP
+  falso y el firmador real, y la comprobación contra la biblioteca real queda para el recorrido en el navegador.

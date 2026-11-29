@@ -1955,6 +1955,12 @@ components:
           type: [integer, 'null']
         thumbnailUrl:
           type: [string, 'null']
+          description: |
+            URL **firmada y temporal** de la miniatura, en el host del CDN configurado (vale alrededor de 1 hora;
+            cada respuesta trae una nueva). `null` cuando el video no tiene una miniatura utilizable (la biblioteca
+            no informa ninguna, la URL que informa no se puede interpretar o no se pudo firmar) y cuando
+            `missingInLibrary` es `true`. No se debe guardar ni cachear por más tiempo que ese: al vencer, el CDN
+            responde `403` y hay que volver a pedir el listado.
         hasMp4Fallback:
           type: boolean
           description: Sin MP4 de respaldo el video no se reproduce con la configuración actual del CDN.

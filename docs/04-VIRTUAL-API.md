@@ -146,6 +146,12 @@ prefijo sigue siendo de `ADMIN`.
   `JIT_PLAYLISTS_CREATED`, `UNKNOWN`), `durationSeconds`, `thumbnailUrl`, `hasMp4Fallback` (sin MP4 de respaldo el
   video no se reproduce con la configuración actual del CDN), `availableResolutions`, `missingInLibrary` y
   `lessons` (curso, módulo y lección que lo usan, con sus ids y títulos).
+- **`thumbnailUrl` es una URL firmada y temporal (#868):** con la autenticación por token del CDN activa, la URL sin
+  firmar que informa Bunny responde `403`, así que la API la reemplaza por una firmada para el host del CDN
+  configurado, con vigencia de alrededor de 1 hora (no es la de 4 horas del video). Se firma sólo la página que se
+  devuelve, y cada respuesta trae una URL nueva. Es `null` cuando el video no tiene una miniatura utilizable o no
+  se pudo firmar (el listado igual se devuelve). No hay que guardarla ni cachearla por más de esa hora; al vencer,
+  se vuelve a pedir el listado. El mismo criterio vale para el video que devuelve el renombrado.
 - **Visibilidad:** el `ADMIN` ve todo lo que sabe la base de datos más toda la biblioteca: cada video de la
   biblioteca (con o sin lecciones, en el orden de Bunny) y, al final, cada `videoId` que usa alguna lección de
   cualquier curso y que la biblioteca ya no tiene. El `INSTRUCTOR` también ve toda la biblioteca (#861, decisión
