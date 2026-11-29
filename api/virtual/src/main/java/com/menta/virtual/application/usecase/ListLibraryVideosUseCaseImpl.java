@@ -7,6 +7,8 @@ import com.menta.virtual.application.dto.ManagedVideoPage;
 import com.menta.virtual.application.dto.VideoLessonUsage;
 import com.menta.virtual.application.dto.VideoLibraryQuery;
 import com.menta.virtual.application.port.in.ListLibraryVideosUseCase;
+import com.menta.virtual.application.port.out.BunnyNetSignatureService;
+import com.menta.virtual.application.port.out.Clock;
 import com.menta.virtual.application.port.out.VideoLibraryPort;
 import com.menta.virtual.application.port.out.VirtualCourseRepository;
 import com.menta.virtual.application.port.out.VirtualLessonRepository;
@@ -38,6 +40,9 @@ import java.util.UUID;
  * courses; a video used only by someone else's lessons is listed without lessons. This is a temporary decision
  * (ADR-0049, #861): the per-instructor restriction of the listing will be revisited. In both cases a missing video
  * is only reported when no text filter is active (then not matching is not the same as not existing).</p>
+ *
+ * <p>The thumbnail of each returned video is replaced by a signed URL (#868, {@link VideoThumbnails}), after paging:
+ * at most one page is signed, never the walk.</p>
  */
 public class ListLibraryVideosUseCaseImpl implements ListLibraryVideosUseCase {
 
@@ -48,15 +53,18 @@ public class ListLibraryVideosUseCaseImpl implements ListLibraryVideosUseCase {
     private final VirtualCourseRepository courseRepository;
     private final VirtualModuleRepository moduleRepository;
     private final VirtualLessonRepository lessonRepository;
+    private final VideoThumbnails thumbnails;
 
     public ListLibraryVideosUseCaseImpl(
         VideoLibraryPort library, VirtualCourseRepository courseRepository,
-        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository
+        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
+        BunnyNetSignatureService signatureService, Clock clock
     ) {
         this.library = library;
         this.courseRepository = courseRepository;
         this.moduleRepository = moduleRepository;
         this.lessonRepository = lessonRepository;
+        this.thumbnails = new VideoThumbnails(signatureService, clock);
     }
 
     @Override
@@ -107,7 +115,7 @@ public class ListLibraryVideosUseCaseImpl implements ListLibraryVideosUseCase {
      * Joins the walked library videos with the lessons that use them, appends the used ids the library does not
      * have (only without a text filter) and cuts the requested page. Every library video is listed, used or not.
      */
-    private static ManagedVideoPage pageOf(
+    private ManagedVideoPage pageOf(
         VideoLibraryQuery query, Map<String, List<VideoLessonUsage>> usages, Map<String, LibraryVideo> found
     ) {
         List<ManagedVideo> all = new ArrayList<>();
@@ -122,7 +130,20 @@ public class ListLibraryVideosUseCaseImpl implements ListLibraryVideosUseCase {
         long from = (long) query.page() * query.size();
         int start = (int) Math.min(from, all.size());
         int end = (int) Math.min(from + query.size(), all.size());
-        return new ManagedVideoPage(all.subList(start, end), query.page(), query.size(), all.size());
+        return new ManagedVideoPage(
+            withSignedThumbnails(all.subList(start, end)), query.page(), query.size(), all.size()
+        );
+    }
+
+    /**
+     * Signs the thumbnail of the videos of the returned slice only (at most one page), never of the
+     * walked library. A video the library no longer has has no thumbnail and is left as it is.
+     */
+    private List<ManagedVideo> withSignedThumbnails(List<ManagedVideo> slice) {
+        return slice.stream()
+            .map(item -> item.missingInLibrary() ? item
+                : new ManagedVideo(item.videoId(), thumbnails.sign(item.video()), item.lessons()))
+            .toList();
     }
 
     /** Walks the library's pages in its order, keeping every video, until the library is exhausted. */

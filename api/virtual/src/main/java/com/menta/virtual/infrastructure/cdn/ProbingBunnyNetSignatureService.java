@@ -72,6 +72,15 @@ public final class ProbingBunnyNetSignatureService implements BunnyNetSignatureS
         return signedUrl;
     }
 
+    /**
+     * Delegates WITHOUT the probe: the probe checks the MP4 file, and a listing signs up to a hundred thumbnails
+     * per request, so one HEAD each would be noise and outbound load.
+     */
+    @Override
+    public String generateSignedFileUrl(String videoId, String fileName, long expirationTimeInSeconds) {
+        return delegate.generateSignedFileUrl(videoId, fileName, expirationTimeInSeconds);
+    }
+
     private void probe(String videoId, String signedUrl) {
         long startedAt = System.nanoTime();
         try {

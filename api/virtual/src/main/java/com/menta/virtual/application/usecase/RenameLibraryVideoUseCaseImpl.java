@@ -4,6 +4,8 @@ import com.menta.virtual.application.dto.LibraryVideo;
 import com.menta.virtual.application.dto.ManagedVideo;
 import com.menta.virtual.application.dto.VideoLessonUsage;
 import com.menta.virtual.application.port.in.RenameLibraryVideoUseCase;
+import com.menta.virtual.application.port.out.BunnyNetSignatureService;
+import com.menta.virtual.application.port.out.Clock;
 import com.menta.virtual.application.port.out.VideoLibraryPort;
 import com.menta.virtual.application.port.out.VirtualCourseRepository;
 import com.menta.virtual.application.port.out.VirtualLessonRepository;
@@ -18,7 +20,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 
 /**
  * Default {@link RenameLibraryVideoUseCase}. Deliberately NOT wrapped in a transaction: the work is one call to the
@@ -30,8 +31,10 @@ import lombok.RequiredArgsConstructor;
  * written after the rename, so a failed rename leaves no trace of something that did not happen; if the audit
  * insert itself fails the rename stands and the error is returned, and renaming again to the same title repairs
  * the trail.</p>
+ *
+ * <p>The video it returns carries a signed thumbnail (#868, {@link VideoThumbnails}), like every listing row; a
+ * thumbnail that cannot be signed is {@code null} and never fails the rename.</p>
  */
-@RequiredArgsConstructor
 public class RenameLibraryVideoUseCaseImpl implements RenameLibraryVideoUseCase {
 
     static final String ACTION = "RENAME_VIDEO";
@@ -41,6 +44,20 @@ public class RenameLibraryVideoUseCaseImpl implements RenameLibraryVideoUseCase 
     private final VirtualModuleRepository moduleRepository;
     private final VirtualLessonRepository lessonRepository;
     private final VirtualVideoAuditRepository auditRepository;
+    private final VideoThumbnails thumbnails;
+
+    public RenameLibraryVideoUseCaseImpl(
+        VideoLibraryPort library, VirtualCourseRepository courseRepository,
+        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
+        VirtualVideoAuditRepository auditRepository, BunnyNetSignatureService signatureService, Clock clock
+    ) {
+        this.library = library;
+        this.courseRepository = courseRepository;
+        this.moduleRepository = moduleRepository;
+        this.lessonRepository = lessonRepository;
+        this.auditRepository = auditRepository;
+        this.thumbnails = new VideoThumbnails(signatureService, clock);
+    }
 
     @Override
     public ManagedVideo rename(String videoId, String title, UUID actingUserId, boolean actingAsAdmin) {
@@ -62,7 +79,7 @@ public class RenameLibraryVideoUseCaseImpl implements RenameLibraryVideoUseCase 
         }
         auditRepository.append(videoId, actingUserId, ACTION, "title=" + current.title(), "title=" + newTitle);
         List<VideoLessonUsage> usages = VideoUsages.of(lessons, courseRepository, moduleRepository);
-        return new ManagedVideo(videoId, withTitle(current, newTitle), usages);
+        return new ManagedVideo(videoId, thumbnails.sign(withTitle(current, newTitle)), usages);
     }
 
     private List<VirtualLesson> ownLessons(List<VirtualLesson> lessons, UUID instructorId) {

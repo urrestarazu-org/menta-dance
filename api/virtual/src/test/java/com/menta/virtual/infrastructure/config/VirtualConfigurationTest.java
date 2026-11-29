@@ -3,12 +3,15 @@ package com.menta.virtual.infrastructure.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import com.menta.shared.billing.VirtualCourseEntitlementPort;
 import com.menta.shared.billing.VirtualCourseReferencePort;
 import com.menta.virtual.application.dto.LibraryVideo;
+import com.menta.virtual.application.dto.LibraryVideoOrder;
 import com.menta.virtual.application.dto.LibraryVideoStatus;
+import com.menta.virtual.application.dto.VideoLibraryQuery;
 import com.menta.virtual.application.port.in.CompleteLessonUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualCourseUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualLessonUseCase;
@@ -24,6 +27,7 @@ import com.menta.virtual.application.port.in.ListInProgressCoursesUseCase;
 import com.menta.virtual.application.port.in.ListLibraryVideosUseCase;
 import com.menta.virtual.application.port.in.ListManagedVirtualCoursesUseCase;
 import com.menta.virtual.application.port.in.PublishVirtualCourseUseCase;
+import com.menta.virtual.application.port.in.RenameLibraryVideoUseCase;
 import com.menta.virtual.application.port.in.ReorderVirtualModulesUseCase;
 import com.menta.virtual.application.port.in.SaveLessonProgressUseCase;
 import com.menta.virtual.application.port.in.UnpublishVirtualCourseUseCase;
@@ -49,6 +53,7 @@ import com.menta.virtual.application.usecase.GetPublicLessonUseCaseImpl;
 import com.menta.virtual.application.usecase.LessonAccessPolicy;
 import com.menta.virtual.application.usecase.ListInProgressCoursesUseCaseImpl;
 import com.menta.virtual.application.usecase.ListLibraryVideosUseCaseImpl;
+import com.menta.virtual.application.usecase.RenameLibraryVideoUseCaseImpl;
 import com.menta.virtual.application.usecase.VirtualCourseCatalogPortImpl;
 import com.menta.virtual.infrastructure.cdn.BunnyNetProperties;
 import com.menta.virtual.infrastructure.cdn.BunnyStreamVideoLibrary;
@@ -74,6 +79,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -257,8 +263,11 @@ class VirtualConfigurationTest {
         InMemoryVideoLibrary library = new InMemoryVideoLibrary();
         library.add(new LibraryVideo("v-1", "Tango", LibraryVideoStatus.FINISHED, 10, null, true, List.of()));
 
+        BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+        when(signer.generateSignedUrl("v-1", 14_400L)).thenReturn("https://cdn/v-1?expires=14400");
+
         GetLibraryVideoStreamUseCase useCase = configuration.getLibraryVideoStreamUseCase(
-            library, (videoId, expires) -> "https://cdn/" + videoId + "?expires=" + expires, () -> Instant.EPOCH
+            library, signer, () -> Instant.EPOCH
         );
 
         assertThat(useCase).isInstanceOf(GetLibraryVideoStreamUseCaseImpl.class);
@@ -729,12 +738,40 @@ class VirtualConfigurationTest {
         }
 
         @Test
-        void wires_the_list_library_videos_use_case_bean() {
+        void wires_the_list_library_videos_use_case_bean_with_the_signer_and_the_clock() {
+            InMemoryVideoLibrary library = new InMemoryVideoLibrary();
+            library.add(new LibraryVideo(
+                "v-1", "Tango", LibraryVideoStatus.FINISHED, 10, "https://bunny/v-1/thumbnail.jpg", true, List.of()
+            ));
+            BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+            when(signer.generateSignedFileUrl("v-1", "thumbnail.jpg", 3_600L)).thenReturn("https://signed/v-1");
+
             ListLibraryVideosUseCase useCase = configuration.listLibraryVideosUseCase(
-                new InMemoryVideoLibrary(), courseRepository, moduleRepository, lessonRepository
+                library, courseRepository, moduleRepository, lessonRepository, signer, () -> Instant.EPOCH
             );
 
             assertThat(useCase).isInstanceOf(ListLibraryVideosUseCaseImpl.class);
+            assertThat(useCase.list(new VideoLibraryQuery(0, 10, null, LibraryVideoOrder.DATE), UUID.randomUUID(), true)
+                .items().get(0).video().thumbnailUrl()).isEqualTo("https://signed/v-1");
+        }
+
+        @Test
+        void wires_the_rename_library_video_use_case_bean_with_the_signer_and_the_clock() {
+            InMemoryVideoLibrary library = new InMemoryVideoLibrary();
+            library.add(new LibraryVideo(
+                "v-1", "Tango", LibraryVideoStatus.FINISHED, 10, "https://bunny/v-1/thumbnail.jpg", true, List.of()
+            ));
+            BunnyNetSignatureService signer = mock(BunnyNetSignatureService.class);
+            when(signer.generateSignedFileUrl("v-1", "thumbnail.jpg", 3_600L)).thenReturn("https://signed/v-1");
+
+            RenameLibraryVideoUseCase useCase = configuration.renameLibraryVideoUseCase(
+                library, courseRepository, moduleRepository, lessonRepository,
+                mock(VirtualVideoAuditRepository.class), signer, () -> Instant.EPOCH
+            );
+
+            assertThat(useCase).isInstanceOf(RenameLibraryVideoUseCaseImpl.class);
+            assertThat(useCase.rename("v-1", "Nuevo", UUID.randomUUID(), true).video().thumbnailUrl())
+                .isEqualTo("https://signed/v-1");
         }
 
         private static String stackTrace(Throwable failure) {

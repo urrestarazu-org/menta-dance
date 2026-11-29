@@ -58,15 +58,46 @@ public final class TokenAuthBunnyNetSignatureService implements BunnyNetSignatur
     /**
      * {@inheritDoc}
      *
+     * <p>Signs the configured MP4 file ({@code app.cdn.bunny-net.file-name}) and logs one INFO line per call.</p>
+     *
      * @throws IllegalArgumentException if {@code videoId} is blank or contains {@code /}, or
      *     {@code expirationTimeInSeconds} is not positive.
      * @throws IllegalStateException if the security key is not configured.
      */
     @Override
     public String generateSignedUrl(String videoId, long expirationTimeInSeconds) {
+        String fileName = properties.getFileName();
+        String signedUrl = sign(videoId, fileName, expirationTimeInSeconds);
+        LOG.info("Bunny.net signed URL: videoId={} host={} file={} expiresAt={}",
+            videoId, properties.pullZoneHost(), fileName, isoInstant(expirationTimeInSeconds));
+        return signedUrl;
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>Signs exactly {@code /<videoId>/<fileName>}: the token of one file never opens another, and no
+     * {@code token_path} is used. Unlike {@link #generateSignedUrl(String, long)} it logs nothing on success: a
+     * listing signs up to a hundred thumbnails per request. Rejections are logged at WARN without the file name.</p>
+     *
+     * @throws IllegalArgumentException if {@code videoId} is blank or contains {@code /}, {@code fileName} is not a
+     *     single safe path segment (blank, {@code /}, backslash, {@code ..}, control characters), or
+     *     {@code expirationTimeInSeconds} is not positive.
+     * @throws IllegalStateException if the security key is not configured.
+     */
+    @Override
+    public String generateSignedFileUrl(String videoId, String fileName, long expirationTimeInSeconds) {
+        return sign(videoId, fileName, expirationTimeInSeconds);
+    }
+
+    private String sign(String videoId, String fileName, long expirationTimeInSeconds) {
         if (videoId == null || videoId.isBlank() || videoId.contains("/")) {
             LOG.warn("Bunny.net URL signing rejected: videoId is blank or not a single path segment");
             throw new IllegalArgumentException("videoId must be a non-blank single path segment");
+        }
+        if (!isSafeSegment(fileName)) {
+            LOG.warn("Bunny.net URL signing rejected: fileName is blank or not a single safe path segment");
+            throw new IllegalArgumentException("fileName must be a non-blank single safe path segment");
         }
         if (expirationTimeInSeconds <= 0) {
             LOG.warn("Bunny.net URL signing rejected: expirationTimeInSeconds is not a positive epoch-second instant");
@@ -77,10 +108,7 @@ public final class TokenAuthBunnyNetSignatureService implements BunnyNetSignatur
             LOG.warn("Bunny.net URL signing rejected: app.cdn.bunny-net.security-key is not configured");
             throw new IllegalStateException("app.cdn.bunny-net.security-key is not configured");
         }
-        String fileName = properties.getFileName();
         String signedPath = "/" + videoId + "/" + fileName;
-        LOG.info("Bunny.net signed URL: videoId={} host={} file={} expiresAt={}",
-            videoId, properties.pullZoneHost(), fileName, isoInstant(expirationTimeInSeconds));
         return String.format(
             Locale.ROOT,
             "%s/%s/%s?token=%s&expires=%d",
@@ -90,6 +118,15 @@ public final class TokenAuthBunnyNetSignatureService implements BunnyNetSignatur
             token(securityKey, signedPath, expirationTimeInSeconds),
             expirationTimeInSeconds
         );
+    }
+
+    /** A file name is safe when it is one non-blank segment: no separators, no {@code ..}, no control characters. */
+    private static boolean isSafeSegment(String fileName) {
+        if (fileName == null || fileName.isBlank() || fileName.equals(".") || fileName.contains("..")
+            || fileName.indexOf('/') >= 0 || fileName.indexOf('\\') >= 0) {
+            return false;
+        }
+        return fileName.chars().noneMatch(Character::isISOControl);
     }
 
     /**

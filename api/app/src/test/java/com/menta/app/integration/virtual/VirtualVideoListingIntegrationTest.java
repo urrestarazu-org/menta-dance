@@ -21,6 +21,7 @@ import com.menta.virtual.infrastructure.persistence.entity.VirtualModuleJpaEntit
 import com.menta.virtual.infrastructure.persistence.repository.VirtualCourseJpaRepository;
 import com.menta.virtual.infrastructure.persistence.repository.VirtualLessonJpaRepository;
 import com.menta.virtual.infrastructure.persistence.repository.VirtualModuleJpaRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -128,6 +129,40 @@ class VirtualVideoListingIntegrationTest extends CatalogAccessMocksIntegrationTe
     }
 
     // --- tests ----------------------------------------------------------
+
+    @Test
+    void each_thumbnail_is_signed_for_the_configured_pull_zone_for_about_an_hour_and_a_video_without_one_has_null() {
+        library.add(video("v-1", "Uno"));
+        library.add(new LibraryVideo("v-2", "Dos", LibraryVideoStatus.CREATED, 0, null, false, List.of()));
+        UUID adminId = seedUser(Role.ADMIN);
+        Instant before = Instant.now();
+
+        ResponseEntity<Map> response = get("", headersFor(adminId, Role.ADMIN));
+
+        Instant after = Instant.now();
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Map<String, Object>> byId = new java.util.HashMap<>();
+        items(response).forEach(item -> byId.put((String) item.get("videoId"), item));
+        String thumbnail = (String) byId.get("v-1").get("thumbnailUrl");
+        // The fixture's "https://cdn/v-1.jpg" is never returned verbatim: only its file name survives.
+        assertThat(thumbnail).startsWith("https://vz-test.b-cdn.net/v-1/v-1.jpg?token=HS256-").contains("&expires=");
+        long expires = Long.parseLong(thumbnail.substring(thumbnail.indexOf("&expires=") + "&expires=".length()));
+        assertThat(Instant.ofEpochSecond(expires)).isBetween(
+            before.plus(Duration.ofHours(1)).minusSeconds(1), after.plus(Duration.ofHours(1)).plusSeconds(1));
+        assertThat(byId.get("v-2").get("thumbnailUrl")).isNull();
+    }
+
+    @Test
+    void the_instructor_gets_signed_thumbnails_too() {
+        UUID instructorId = seedUser(Role.INSTRUCTOR);
+        library.add(video("v-1", "Uno"));
+
+        ResponseEntity<Map> response = get("", headersFor(instructorId, Role.INSTRUCTOR));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat((String) items(response).get(0).get("thumbnailUrl"))
+            .startsWith("https://vz-test.b-cdn.net/v-1/v-1.jpg?token=HS256-");
+    }
 
     @Test
     void the_admin_sees_the_whole_library_with_the_lessons_that_use_each_video() {

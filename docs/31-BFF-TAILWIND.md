@@ -71,7 +71,8 @@ No se usa Google Fonts ni ningún CDN: la CSP de producción es `default-src 'se
 (`infra/docker/nginx/conf/nginx.production.conf.example`) y un CDN rompería la política. Hoy esa línea del ejemplo está
 **comentada** y ni el BFF ni el NGINX del repositorio envían `Content-Security-Policy`; cuando se active (#844, ADR-0049
 decisión 9) hará falta permitir el host de la pull zone en `media-src` (reproductor del alumno y vista previa de #865) y en
-`img-src` (miniaturas de #842), porque `default-src 'self'` los bloquearía.
+`img-src` (miniaturas de #842, que desde #868 son URLs firmadas del mismo host de la pull zone), porque `default-src 'self'`
+los bloquearía.
 
 - Dependencia: `@fontsource/poppins` (versión exacta, solo `devDependency`).
 - `npm run build` ejecuta Tailwind y luego `src/main/frontend/scripts/copy-fonts.js`, que copia
@@ -726,7 +727,7 @@ token de la sesión. `ManagementVirtualModuleController` atiende la estructura y
     preseleccionado, y un envío con el campo vacío sigue sin mandar `videoId` (no cambia el video). El video actual se
     muestra seleccionado aunque no esté entre los 100 (no hay `GET` de un video): como opción "Video {id} — no está en la
     lista (no sabemos si se reproduce)".
-  - **Avisos**: debajo del selector, un panel `#videoId-status` (referido por `aria-describedby`) con la miniatura `https` o
+  - **Avisos**: debajo del selector, un panel `#videoId-status` (referido por `aria-describedby`) con la miniatura `https` (la URL firmada de la API, #868) o
     el recuadro "Sin miniatura" / "Este video ya no existe en la biblioteca.", el texto "Video elegido: ..." y, si no se va a
     reproducir, un `alert('warning', ...)` con la razón (sin MP4, procesando, esperando el archivo, con error, estado
     desconocido, ya no existe, no está en la lista). El panel lo arma el servidor para el video seleccionado **al mostrar la
@@ -815,7 +816,8 @@ token de la sesión. `ManagementVirtualModuleController` atiende la estructura y
 
 `ADMIN` e `INSTRUCTOR` (sección `videos`, justo después de "Cursos virtuales"). El BFF solo habla con la API
 (`GET`/`PUT`/`DELETE /api/v1/admin/virtual/videos`, ADR-0049): no conoce a Bunny ni su clave, y no arma ninguna URL de
-la biblioteca (la miniatura es la que trae la API). Capas: puerto `VirtualVideoManagementApiClient` (propio, separado del de
+la biblioteca (la miniatura es la URL firmada y temporal que arma la API, #868: vale alrededor de 1 hora y el BFF solo la
+reenvía). Capas: puerto `VirtualVideoManagementApiClient` (propio, separado del de
 cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManagedVideosUseCase`, `RenameVideoUseCase`,
 `DeleteVideoUseCase` y `PreviewVideoUseCase` (#865), y cuatro controllers (`ManagementVideosController`,
 `ManagementVideoRenameController`, `ManagementVideoDeleteController` y `ManagementVideoPreviewController`) con
@@ -866,6 +868,12 @@ cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManaged
   conoce). **Desvío del issue**: `CREATED` (creado, sin archivo todavía) se muestra aparte como "Esperando el archivo" en
   vez de "Procesando", para no mostrar como en proceso a un video que nunca recibió el archivo. La duración es `m:ss` o
   `h:mm:ss` ("Sin dato" si no hay).
+- **Vigencia de la miniatura (#868)**: la URL de la API está firmada y vence en alrededor de 1 hora (cada respuesta de la
+  API trae una nueva); el BFF no la guarda ni la cachea, y las páginas que
+  las muestran (`/gestion/videos`, el renombrado y el formulario de lección) responden `Cache-Control: no-store`, así que
+  no se sirve una página guardada con una URL vencida. Una pestaña que quede abierta más de una hora deja de cargar sus
+  miniaturas hasta que se la recarga. Una miniatura `null` (sin miniatura utilizable o que no se pudo firmar) se ve como
+  "Sin miniatura".
 - **Dónde va la miniatura**: la imagen solo si la URL de la API es `https` absoluta con host (sin espacios ni comillas, hasta
   2048 caracteres; se renderiza con `alt=""` porque el título está al lado); sin miniatura o con una URL que no es `https`,
   un recuadro neutro con el texto "Sin miniatura"; con `missingInLibrary`, un recuadro de aviso con el texto "Este video ya
