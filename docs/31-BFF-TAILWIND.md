@@ -68,7 +68,10 @@ Escala (tokens `fontSize` en `tailwind.config.js`; el resto de las medidas de Ta
 ### Self-hosting de la fuente
 
 No se usa Google Fonts ni ningún CDN: la CSP de producción es `default-src 'self'`
-(`infra/docker/nginx/conf/nginx.production.conf.example`) y un CDN rompería la política.
+(`infra/docker/nginx/conf/nginx.production.conf.example`) y un CDN rompería la política. Hoy esa línea del ejemplo está
+**comentada** y ni el BFF ni el NGINX del repositorio envían `Content-Security-Policy`; cuando se active (#844, ADR-0049
+decisión 9) hará falta permitir el host de la pull zone en `media-src` (reproductor del alumno y vista previa de #865) y en
+`img-src` (miniaturas de #842), porque `default-src 'self'` los bloquearía.
 
 - Dependencia: `@fontsource/poppins` (versión exacta, solo `devDependency`).
 - `npm run build` ejecuta Tailwind y luego `src/main/frontend/scripts/copy-fonts.js`, que copia
@@ -743,6 +746,14 @@ token de la sesión. `ManagementVirtualModuleController` atiende la estructura y
     `previewNotice` arma `preview-box-{kind}` por concatenación, por lo que Tailwind no ve esos nombres: se agregaron al
     `safelist` de `tailwind.config.js`. Los recuadros `.preview-box-neutral|danger` de #842 **no estaban en la hoja
     compilada** (solo `.preview-box`): corregido, con pruebas en `StaticStylesheetIntegrationTest` y `StylesheetContrastTest`.
+  - **Ver el video elegido (#865)**: dentro del panel `#videoId-status`, debajo de "Video elegido: ...", un enlace "Ver el
+    video elegido (se abre en una pestaña nueva)" a `/gestion/videos/{id}/ver` con `target="_blank"` y `rel="noopener"`,
+    y el texto "Lo que escribiste en este formulario no se pierde.". Solo aparece si el video seleccionado **se reproduce**
+    (`VideoOption.plays()`: terminado y con MP4); no aparece sin selección, ni para un video sin MP4, procesando, con error,
+    que ya no existe o que no está en la lista, ni cuando la lista de videos no cargó. Igual que el resto del panel, refleja el
+    video seleccionado **al mostrar la página** (también al volver de un error): sin JavaScript no cambia al elegir otra
+    opción, así que para ver otro video primero hay que guardar. Es un enlace común: guardar sigue funcionando sin
+    JavaScript y sin tocar el enlace.
 - **Acciones sobre cada lección en la estructura** (#831, `ManagementVirtualLessonActionsController`): el título de la
   lección es un enlace a `.../lecciones/{lessonId}/editar` (se conserva "Editar"), y cada lección tiene "Borrar" (enlace a
   la confirmación) y los botones "Subir" y "Bajar" (formularios `POST` con CSRF, sin JavaScript; la primera lección del
@@ -805,9 +816,10 @@ token de la sesión. `ManagementVirtualModuleController` atiende la estructura y
 `ADMIN` e `INSTRUCTOR` (sección `videos`, justo después de "Cursos virtuales"). El BFF solo habla con la API
 (`GET`/`PUT`/`DELETE /api/v1/admin/virtual/videos`, ADR-0049): no conoce a Bunny ni su clave, y no arma ninguna URL de
 la biblioteca (la miniatura es la que trae la API). Capas: puerto `VirtualVideoManagementApiClient` (propio, separado del de
-cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManagedVideosUseCase`, `RenameVideoUseCase` y
-`DeleteVideoUseCase`, y tres controllers (`ManagementVideosController`, `ManagementVideoRenameController`,
-`ManagementVideoDeleteController`) con `VideoScreens` como ayudante común.
+cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManagedVideosUseCase`, `RenameVideoUseCase`,
+`DeleteVideoUseCase` y `PreviewVideoUseCase` (#865), y cuatro controllers (`ManagementVideosController`,
+`ManagementVideoRenameController`, `ManagementVideoDeleteController` y `ManagementVideoPreviewController`) con
+`VideoScreens` como ayudante común.
 
 - **`GET /gestion/videos`** (`q` = texto del título, `page` desde 0; tamaño fijo 20, sin exponer): tabla con `<caption>`
   ("Videos (N en total)"), columnas vista previa, título, estado, duración, lecciones que lo usan y acciones, y paginación
@@ -819,6 +831,35 @@ cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManaged
   propia usa (`lessons` no vacío; `VideoRow.renameableBy`); en los demás la fila dice "Ninguna lección tuya usa este video,
   así que no podés renombrarlo." (la API igual responde `403 VIDEO_NOT_OWNED`). El administrador conserva "Renombrar" en
   todas las filas y "Borrar"; un video que ya no existe sigue sin acciones.
+- **"Ver" en la lista (#865)**: el primer enlace de la columna de acciones, antes de "Renombrar", solo en las filas que se
+  reproducen (`VideoRow.previewable()`: video de la biblioteca, terminado y con MP4: la misma regla que `VideoOption.plays()`, de
+  hecho `VideoOption.playsNow`), con el título en un texto `sr-only` ("Ver el video Abrazo") como los demás. Lo ven los dos
+  roles en esas filas aunque el instructor no use el video en ninguna lección: la API deja previsualizar cualquier video de la
+  biblioteca (#864). Las filas que no se reproducen (sin MP4, procesando, esperando el archivo, con error, estado desconocido) y
+  las que ya no existen **no tienen botón**: su texto de estado ya dice por qué.
+- **Vista previa** (`GET /gestion/videos/{videoId}/ver`, `ManagementVideoPreviewController`, `ver.html`): pide
+  `GET /api/v1/admin/virtual/videos/{videoId}/stream` (#864) con el token del usuario y muestra el título (`<h1>`, siempre
+  escapado) y el reproductor nativo: `<video controls preload="metadata" aria-label="Video: {título}">` dentro del mismo
+  `aspect-video` que `lesson.html`, con un texto de respaldo dentro, **sin `autoplay` y sin `<track>`**, y el enlace "Volver a
+  los videos". Primera línea `Cache-Control: no-store`; un id que no es un identificador simple es `404` sin llamar a la API;
+  `ADMIN` e `INSTRUCTOR` por la regla `/gestion/videos/**` (RECEPTIONIST y STUDENT reciben `403` sin llamar a la API, un
+  anónimo va a `/login`).
+  - **La URL firmada lleva el token de la CDN**: va **solo** en el `src` del `<video>` (una vez en toda la página; el test lo
+    cuenta), nunca en un log, un mensaje de excepción, un `toString` (`VideoPreview` y el registro de lectura del adaptador
+    lo omiten) ni otra página. El adaptador solo la acepta si es `https` absoluta con host, sin espacios ni comillas ni `<>`
+    y de hasta 2048 caracteres (`SafeHttpsUrl`, la misma verificación de las miniaturas); si no, la respuesta cuenta como
+    biblioteca caída y no se renderiza ningún reproductor. El tipo (`HLS`, constante del contrato) y `expiresAt` no se leen.
+  - **Errores, por `code`** (nunca el `detail`; el `409` no trae `reason`): `VIDEO_NOT_FOUND` → `404` "No encontramos el
+    video."; `VIDEO_NOT_PLAYABLE` (`409`) → página de aviso con "Este video todavía no se puede reproducir. Puede estar
+    procesándose, esperando el archivo o tener un problema; probá de nuevo más tarde." y el enlace de vuelta (texto fijo: el
+    BFF no sabe, ni repite, por qué); `ACCESS_DENIED` y `VIDEO_NOT_OWNED` → `403`; `VIDEO_LIBRARY_UNAVAILABLE` y cualquier otra
+    cosa (`INVALID_REQUEST`, `401`, `429`, `5xx`, cuerpo ilegible, conexión cortada, tiempo agotado) → `503` con el texto de
+    "La biblioteca de videos no está disponible en este momento...".
+  - **Desvío del issue**: el issue pide además mostrar el estado del video y las lecciones que lo usan, pero la respuesta de
+    `/stream` solo trae título y URL, y no existe `GET /videos/{id}`. La página muestra título y reproductor; no se agregó
+    una segunda llamada al listado ni el `?titulo=` como parche. Si se agrega la lectura de un video, se completa ahí.
+  - **Sin subtítulos**: no hay `<track>` (los subtítulos son #568). Es un hueco conocido, igual que en el reproductor del
+    alumno; ver "Subtítulos (hueco conocido)" en `docs/ACCESSIBILITY.md`.
 - **Estado, siempre texto** (`VideoRow`), con la etiqueta de color (`dotBadge`) solo como refuerzo: "Con MP4"; "Sin MP4" más
   "No se va a reproducir con la configuración actual del CDN."; "Procesando" (`UPLOADED`, `PROCESSING`, `TRANSCODING`,
   `JIT_*`); "Con error" (`ERROR`, `UPLOAD_FAILED`); "Ya no existe" (`missingInLibrary`); "Sin dato" (estado que el BFF no
@@ -862,6 +903,14 @@ cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManaged
 - **Limitaciones**: después de renombrar o borrar se vuelve a la lista sin la búsqueda ni la página de origen. El orden es el
   de la API (`date`; `orderBy=title` no se expone). El BFF no filtra ni ordena nada: con miles de videos, el costo de
   paginar está en la API (ADR-0049, supuesto 6).
+- **Qué no se verificó (#865)**: solo hay pruebas unitarias y de integración (MockMvc y WireMock, API simulada con una URL
+  de la CDN inventada). No se hizo ningún recorrido manual: no se reprodujo un video de verdad (ni con una biblioteca de Bunny
+  ni con una pull zone reales, ni se probó la expiración de la URL ni que el MP4 cargue en cada navegador), no se miró la página
+  en un navegador, no se corrió axe y no se probó con lector de pantalla, con el teclado ni con zoom. El tiempo agotado de la
+  API se prueba en el adaptador (`VirtualVideoManagementApiAdapterTest`); en las pruebas de integración la caída es una
+  conexión cortada. La página muestra título y reproductor solamente (la API no trae estado ni lecciones del video), sin
+  subtítulos. El enlace del formulario de lección refleja el video seleccionado al cargar la página. Ver "Vista previa de un
+  video (#865)" en `docs/ACCESSIBILITY.md`.
 - **Qué no se verificó (#843)**: solo pruebas unitarias y de integración (MockMvc y WireMock, API simulada). Sí se miró el HTML
   que renderizan las pruebas (edición con video sin MP4, y con la API de videos caída) con el CSS compilado en Chrome, y
   axe-core 4.13.0 (wcag2a/2aa/21a/21aa) dio 0 violaciones y 0 *incomplete* en esas dos variantes. No se hizo el recorrido manual

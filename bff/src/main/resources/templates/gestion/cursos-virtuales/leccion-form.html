@@ -23,6 +23,9 @@
           own when another option is picked: the label of every option already carries the state). The text field
           for a pasted identifier lives in a <details>, collapsed unless the list is down or it has something to
           show, and the pasted identifier wins over the picked one.
+          The link to watch the chosen video (#865) follows the same rule: it is for the video selected when the page
+          is shown, only when it plays, and it opens the preview in a new tab so what was typed is not lost. It is a
+          plain link, so the form saves without JavaScript.
         */-->
         <div class="field">
             <th:block th:if="${videos.available()}">
@@ -49,6 +52,10 @@
                         </th:block>
                         <div class="min-w-[15rem] flex-1 space-y-2">
                             <p><span class="font-medium">Video elegido:</span> <span class="break-words" th:text="${videos.selected().label()}">Abrazo — Listo, con MP4</span></p>
+                            <p th:if="${videos.selected().plays()}">
+                                <a th:href="@{/gestion/videos/{id}/ver(id=${videos.selected().videoId()})}" target="_blank" rel="noopener">Ver el video elegido (se abre en una pestaña nueva)</a><br/>
+                                <span class="text-sm">Lo que escribiste en este formulario no se pierde.</span>
+                            </p>
                             <div th:if="${videos.selected().warning() != null}">
                                 <div th:replace="~{fragments/components :: alert('warning', ${videos.selected().warning()})}"></div>
                             </div>

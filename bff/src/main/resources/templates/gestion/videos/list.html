@@ -8,6 +8,8 @@
   a lesson uses and the library no longer has is listed, with a text notice where its thumbnail would be and the lessons
   that point to it. The state is always text. Renaming and deleting are links to their own pages; deleting is only
   offered to the administrator, and renaming to the instructor only on a video that an own lesson uses (#843).
+  Watching (#865) is offered to both on every video that plays (finished, with an MP4 copy): the other rows have no
+  button and their state text says why.
 -->
 <th:block th:fragment="main-content">
 <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
@@ -81,11 +83,13 @@
                 </ul>
             </td>
             <td class="p-3 whitespace-nowrap">
+                <a th:if="${row.previewable()}" th:href="@{/gestion/videos/{id}/ver(id=${row.videoId()})}">Ver<span class="sr-only" th:text="| el video ${row.title()}|"> el video Abrazo</span></a>
                 <th:block th:if="${row.renameableBy(administrator)}">
+                    <th:block th:if="${row.previewable()}">·</th:block>
                     <a th:href="${row.untitled()} ? @{/gestion/videos/{id}/renombrar(id=${row.videoId()})} : @{/gestion/videos/{id}/renombrar(id=${row.videoId()},titulo=${row.title()})}">Renombrar<span class="sr-only" th:text="| el video ${row.title()}|"> el video Abrazo</span></a>
                 </th:block>
                 <th:block th:if="${row.manageable() and administrator}">
-                    <th:block th:if="${row.renameableBy(administrator)}">·</th:block>
+                    <th:block th:if="${row.previewable() or row.renameableBy(administrator)}">·</th:block>
                     <a class="font-medium text-feedback-error" th:href="${row.untitled()} ? @{/gestion/videos/{id}/borrar(id=${row.videoId()})} : @{/gestion/videos/{id}/borrar(id=${row.videoId()},titulo=${row.title()})}">Borrar<span class="sr-only" th:text="| el video ${row.title()}|"> el video Abrazo</span></a>
                 </th:block>
                 <span th:if="${row.manageable() and !row.renameableBy(administrator)}" class="text-sm whitespace-normal">Ninguna lección tuya usa este video, así que no podés renombrarlo.</span>

@@ -26,6 +26,10 @@ final class VideoApiFixtures {
     static final String LESSON_EDIT = "/gestion/cursos-virtuales/" + COURSE_ID + "/modulos/" + MODULE_ID
             + "/lecciones/" + LESSON_ID + "/editar";
     static final String SECRET = "secret-detail";
+    /** The token a signed preview URL carries; it must reach nothing but the {@code src} of the player. */
+    static final String CDN_TOKEN = "cdn-token-xyz";
+    static final String SIGNED_URL = "https://vz-1.b-cdn.net/" + VIDEO_ID + "/play_720p.mp4?token=" + CDN_TOKEN
+            + "&expires=1796000000";
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -66,6 +70,13 @@ final class VideoApiFixtures {
         return ("{\"videoId\":%s,\"title\":null,\"status\":null,\"durationSeconds\":null,\"thumbnailUrl\":null,"
                 + "\"hasMp4Fallback\":false,\"availableResolutions\":[],\"missingInLibrary\":true,"
                 + "\"lessons\":[%s]}").formatted(json(videoId), String.join(",", lessons));
+    }
+
+    /** The answer of the preview endpoint (#864): the signed stream and the video it belongs to. */
+    static String stream(String url, String title) {
+        return ("{\"stream\":{\"url\":%s,\"type\":\"HLS\",\"expiresAt\":\"2026-11-29T20:00:00Z\"},"
+                + "\"video\":{\"videoId\":\"%s\",\"title\":%s}}").formatted(url == null ? "null" : json(url),
+                VIDEO_ID, title == null ? "null" : json(title));
     }
 
     static String page(int page, int totalPages, long total, String... videos) {

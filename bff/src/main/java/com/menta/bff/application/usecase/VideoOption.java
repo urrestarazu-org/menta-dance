@@ -55,6 +55,14 @@ public record VideoOption(
                 words.warning() == null, words.warning(), row.thumbnailUrl(), statusText, label);
     }
 
+    /**
+     * Whether the video plays as it is now: one the library still has, finished and with an MP4 copy. The list screen
+     * reuses it to offer the preview (#865), so the two screens never disagree.
+     */
+    static boolean playsNow(ManagedVideo video) {
+        return !video.missingInLibrary() && wordsOf(video).warning() == null;
+    }
+
     /** An identifier the list does not have (typed by hand, or older than the page): nothing is known about it. */
     static VideoOption notInList(String videoId) {
         return new VideoOption(videoId, NO_TITLE, false, false, false,

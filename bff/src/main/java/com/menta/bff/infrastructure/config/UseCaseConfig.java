@@ -119,6 +119,8 @@ import com.menta.bff.application.usecase.PayPhysicalPurchaseByTransferUseCase;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseByTransferUseCaseImpl;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseUseCase;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseUseCaseImpl;
+import com.menta.bff.application.usecase.PreviewVideoUseCase;
+import com.menta.bff.application.usecase.PreviewVideoUseCaseImpl;
 import com.menta.bff.application.usecase.PublishVirtualCourseUseCase;
 import com.menta.bff.application.usecase.PublishVirtualCourseUseCaseImpl;
 import com.menta.bff.application.usecase.QuotePhysicalPurchaseUseCase;
@@ -635,5 +637,11 @@ public class UseCaseConfig {
     @Bean
     public DeleteVideoUseCase deleteVideoUseCase(VirtualVideoManagementApiClient videoApiClient) {
         return new DeleteVideoUseCaseImpl(videoApiClient);
+    }
+
+    /** The preview of a video of the library (#865): the signed URL comes from the Virtual API. */
+    @Bean
+    public PreviewVideoUseCase previewVideoUseCase(VirtualVideoManagementApiClient videoApiClient) {
+        return new PreviewVideoUseCaseImpl(videoApiClient);
     }
 }

@@ -104,6 +104,40 @@ class VideoRowTest {
         assertThat(missing.renameableBy(false)).isFalse();
     }
 
+    static Stream<Arguments> previewability() {
+        return Stream.of(
+                Arguments.of(VideoStatus.FINISHED, true, true),
+                Arguments.of(VideoStatus.FINISHED, false, false),
+                Arguments.of(VideoStatus.UPLOADED, true, false),
+                Arguments.of(VideoStatus.PROCESSING, true, false),
+                Arguments.of(VideoStatus.TRANSCODING, true, false),
+                Arguments.of(VideoStatus.JIT_SEGMENTING, true, false),
+                Arguments.of(VideoStatus.JIT_PLAYLISTS_CREATED, true, false),
+                Arguments.of(VideoStatus.CREATED, false, false),
+                Arguments.of(VideoStatus.ERROR, true, false),
+                Arguments.of(VideoStatus.UPLOAD_FAILED, true, false),
+                Arguments.of(VideoStatus.UNKNOWN, true, false));
+    }
+
+    @ParameterizedTest(name = "{0} with MP4={1} is previewable: {2}")
+    @MethodSource("previewability")
+    @DisplayName("only a finished video with an MP4 copy is offered for preview, the same rule as the lesson selector")
+    void previewableFollowsTheSelectorRule(VideoStatus status, boolean mp4, boolean expected) {
+        ManagedVideo video = video(status, mp4, 90, null);
+
+        assertThat(VideoRow.of(video).previewable()).isEqualTo(expected);
+        assertThat(VideoOption.of(video).plays()).isEqualTo(expected);
+    }
+
+    @Test
+    @DisplayName("a video the library no longer has is never offered for preview, whatever the API said about it")
+    void missingIsNotPreviewable() {
+        VideoRow row = VideoRow.of(new ManagedVideo("v-9", null, VideoStatus.FINISHED, null, null, true, List.of(),
+                true, List.of(LESSON)));
+
+        assertThat(row.previewable()).isFalse();
+    }
+
     static Stream<Arguments> durations() {
         return Stream.of(
                 Arguments.of(5, "0:05"),

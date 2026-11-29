@@ -24,6 +24,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import jakarta.servlet.http.Cookie;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -295,6 +297,80 @@ class ManagementVirtualLessonVideoSelectorIntegrationTest extends BaseIntegratio
 
         assertThat(main).containsPattern("<option value=\"" + NO_MP4 + "\"[^>]*selected=\"selected\"")
                 .contains(NO_MP4_WARNING).contains("Ingresá el título de la lección.");
+    }
+
+    // ---- watching the chosen video (#865) ----
+
+    private static final Pattern PREVIEW_LINK =
+            Pattern.compile("<a[^>]*/ver\"[^>]*>");
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    @DisplayName("a playable current video offers a link to watch it, in a new tab, inside the status of the video")
+    void playableCurrentVideoOffersThePreviewLink(String role) throws Exception {
+        stubCourse(CURRENT);
+        stubLibrary();
+
+        String main = render(get(EDIT).cookie(logIn(role)));
+
+        Matcher link = PREVIEW_LINK.matcher(main);
+        assertThat(link.find()).isTrue();
+        assertThat(link.group()).contains("href=\"/gestion/videos/" + CURRENT + "/ver\"")
+                .contains("target=\"_blank\"").contains("rel=\"noopener\"");
+        assertThat(link.find()).isFalse();
+        assertThat(main).contains("Ver el video elegido (se abre en una pestaña nueva)")
+                .contains("Lo que escribiste en este formulario no se pierde.");
+        assertThat(main.indexOf("id=\"videoId-status\"")).isLessThan(main.indexOf("/ver\""));
+        assertThat(main.indexOf("Video elegido:")).isLessThan(main.indexOf("/ver\""));
+        assertThat(main.indexOf("/ver\"")).isLessThan(main.indexOf("Pegar un identificador"));
+    }
+
+    @Test
+    @DisplayName("picking a playable video and failing validation offers the link to the picked one")
+    void previewLinkAfterAFailedSubmit() throws Exception {
+        stubLibrary();
+
+        String main = render(submit(CREATE, logIn("ADMIN"), "title", "", "videoId", READY), 200);
+
+        assertThat(main).contains("/gestion/videos/" + READY + "/ver").contains("Ver el video elegido");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {NO_MP4, PROCESSING, BROKEN, "old-video-77", "gone-9"})
+    @DisplayName("a video that does not play, is missing or is not in the list offers no link to watch it")
+    void unplayableCurrentVideoOffersNoPreviewLink(String videoId) throws Exception {
+        stubCourse(videoId);
+        stubVideos(video(READY, "Abrazo básico", "FINISHED", 65, null, true),
+                video(NO_MP4, "Giro sin copia", "FINISHED", 30, null, false),
+                video(PROCESSING, "Giro nuevo", "PROCESSING", null, null, false),
+                video(BROKEN, "Vals roto", "ERROR", null, null, false), missing("gone-9"));
+
+        String main = render(get(EDIT).cookie(logIn("ADMIN")));
+
+        assertThat(main).doesNotContain("/ver\"").doesNotContain("Ver el video elegido");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {EDIT_WITHOUT_VIDEO, NEW})
+    @DisplayName("a lesson without a video offers no link to watch it")
+    void noVideoOffersNoPreviewLink(String url) throws Exception {
+        stubCourse(CURRENT);
+        stubLibrary();
+
+        String main = render(get(url).cookie(logIn("ADMIN")));
+
+        assertThat(main).doesNotContain("/ver\"").doesNotContain("Ver el video elegido");
+    }
+
+    @Test
+    @DisplayName("without the video API there is no selection, so no link to watch it")
+    void noPreviewLinkWithoutTheVideoApi() throws Exception {
+        stubCourse(CURRENT);
+        stubVideosDown();
+
+        String main = render(get(EDIT).cookie(logIn("ADMIN")));
+
+        assertThat(main).doesNotContain("/ver\"").doesNotContain("Ver el video elegido");
     }
 
     // ---- a lesson without a video ----

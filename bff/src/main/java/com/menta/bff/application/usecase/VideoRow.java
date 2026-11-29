@@ -1,10 +1,9 @@
 package com.menta.bff.application.usecase;
 
 import com.menta.bff.application.dto.ManagedVideo;
+import com.menta.bff.application.dto.SafeHttpsUrl;
 import com.menta.bff.application.dto.VideoLesson;
 import com.menta.bff.application.dto.VideoStatus;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Locale;
 
@@ -27,15 +26,17 @@ import java.util.Locale;
  * @param missingInLibrary whether a lesson uses the video but the library no longer has it
  * @param lessons          the lessons that use the video
  * @param manageable       whether the screen offers to rename or delete it: only a video the library still has
+ * @param previewable      whether the screen offers to watch it (#865): the same rule as {@link VideoOption#plays()},
+ *                         a hint only, the API decides when the preview is asked for
  */
 public record VideoRow(
         String videoId, String title, boolean untitled, String statusLabel, String statusKind, String statusNote,
         String durationLabel,
-        String thumbnailUrl, boolean missingInLibrary, List<VideoLesson> lessons, boolean manageable) {
+        String thumbnailUrl, boolean missingInLibrary, List<VideoLesson> lessons, boolean manageable,
+        boolean previewable) {
 
     private static final String NO_DATA = "Sin dato";
     private static final String NO_TITLE = "Sin título";
-    private static final int MAX_THUMBNAIL_LENGTH = 2048;
     private static final int SECONDS_PER_HOUR = 3600;
     private static final int SECONDS_PER_MINUTE = 60;
 
@@ -47,7 +48,8 @@ public record VideoRow(
                 "Una lección usa este video, pero la biblioteca ya no lo tiene.") : stateOf(video);
         return new VideoRow(video.videoId(), untitled ? NO_TITLE : video.title(), untitled, state.label(),
                 state.kind(), state.note(), durationLabel(video.durationSeconds()),
-                missing ? null : https(video.thumbnailUrl()), missing, List.copyOf(video.lessons()), !missing);
+                missing ? null : SafeHttpsUrl.orNull(video.thumbnailUrl()), missing, List.copyOf(video.lessons()),
+                !missing, VideoOption.playsNow(video));
     }
 
     /** Whether the video has a thumbnail the screen may render. */
@@ -102,24 +104,5 @@ public record VideoRow(
         return hours > 0
                 ? String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, rest)
                 : String.format(Locale.ROOT, "%d:%02d", minutes, rest);
-    }
-
-    private static boolean unsafeInUrl(int character) {
-        return Character.isWhitespace(character) || "\"<>'".indexOf(character) >= 0;
-    }
-
-    /** The URL when it is an absolute {@code https} one with a host, no blanks and a sane length; else {@code null}. */
-    private static String https(String url) {
-        if (url == null || url.isBlank() || url.length() > MAX_THUMBNAIL_LENGTH
-                || url.chars().anyMatch(VideoRow::unsafeInUrl)) {
-            return null;
-        }
-        try {
-            URI uri = new URI(url);
-            boolean secure = "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null;
-            return secure ? url : null;
-        } catch (URISyntaxException e) {
-            return null;
-        }
     }
 }

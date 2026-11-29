@@ -1,9 +1,11 @@
 package com.menta.bff.infrastructure.adapter;
 
 import com.menta.bff.application.dto.ManagedVideo;
+import com.menta.bff.application.dto.SafeHttpsUrl;
 import com.menta.bff.application.dto.VideoLesson;
 import com.menta.bff.application.dto.VideoListQuery;
 import com.menta.bff.application.dto.VideoPage;
+import com.menta.bff.application.dto.VideoPreview;
 import com.menta.bff.application.dto.VideoStatus;
 import com.menta.bff.application.port.out.VirtualVideoManagementApiClient;
 import com.menta.bff.infrastructure.config.VirtualApiProperties;
@@ -66,6 +68,12 @@ public class VirtualVideoManagementApiAdapter implements VirtualVideoManagementA
     @Override
     public void deleteVideo(String accessToken, String videoId) {
         call("delete video", webClient.delete().uri(VIDEO_ENDPOINT, videoId), accessToken, 204, Void.class);
+    }
+
+    @Override
+    public VideoPreview previewVideo(String accessToken, String videoId) {
+        return toPreview(call("preview video", webClient.get().uri(VIDEO_ENDPOINT + "/stream", videoId),
+                accessToken, 200, PreviewWire.class));
     }
 
     /** The search is a variable, so whatever it holds travels as one encoded value. */
@@ -158,6 +166,15 @@ public class VirtualVideoManagementApiAdapter implements VirtualVideoManagementA
                 wire.page(), wire.size(), wire.totalElements(), wire.totalPages());
     }
 
+    /** The signed URL is the whole point of the answer: without a usable {@code https} one nothing is rendered. */
+    private static VideoPreview toPreview(PreviewWire wire) {
+        String url = wire.stream() == null ? null : SafeHttpsUrl.orNull(wire.stream().url());
+        if (url == null) {
+            throw unavailable("preview answered without a usable URL");
+        }
+        return new VideoPreview(wire.video() == null ? null : wire.video().title(), url);
+    }
+
     private static ManagedVideo toVideo(VideoWire item) {
         if (item == null || item.videoId() == null || item.hasMp4Fallback() == null
                 || item.missingInLibrary() == null || item.lessons() == null || !item.lessons().stream()
@@ -193,6 +210,21 @@ public class VirtualVideoManagementApiAdapter implements VirtualVideoManagementA
     private record LessonWire(
             String courseId, String courseTitle, String moduleId, String moduleTitle, String lessonId,
             String lessonTitle) {
+    }
+
+    /** {@code LibraryVideoStreamResponse}: the type and the expiry of the stream are not needed. */
+    private record PreviewWire(StreamWire stream, PreviewVideoWire video) {
+    }
+
+    /** The {@code stream} block; its {@code url} carries the CDN token and is never logged. */
+    private record StreamWire(String url) {
+        @Override
+        public String toString() {
+            return "StreamWire[url=<signed>]";
+        }
+    }
+
+    private record PreviewVideoWire(String title) {
     }
 
     /** {@code RenameVirtualVideoRequest}. */

@@ -23,6 +23,7 @@ import com.menta.bff.application.dto.ManagedVideo;
 import com.menta.bff.application.dto.VideoLesson;
 import com.menta.bff.application.dto.VideoListQuery;
 import com.menta.bff.application.dto.VideoPage;
+import com.menta.bff.application.dto.VideoPreview;
 import com.menta.bff.application.dto.VideoStatus;
 import com.menta.bff.application.port.out.VirtualVideoManagementApiClient.ServiceUnavailableException;
 import com.menta.bff.application.port.out.VirtualVideoManagementApiClient.VideoManagementException;
@@ -71,6 +72,11 @@ class VirtualVideoManagementApiAdapterTest {
     private static final String PAGE_JSON = "{\"items\": [" + VIDEO_JSON + ", " + MISSING_JSON
             + "], \"page\": 0, \"size\": 20, \"totalElements\": 2, \"totalPages\": 1}";
 
+    private static final String SIGNED_URL = "https://vz-1.b-cdn.net/" + "3f2a9c1e-7b4d-4e6a-8c10-2d5e9f0a1b3c"
+            + "/play_720p.mp4?token=cdn-token-xyz&expires=1796000000";
+    private static final String STREAM_JSON = streamJson(SIGNED_URL, "Abrazo");
+    private static final String STREAM_PATH = VIDEO_PATH + "/stream";
+
     private static final VideoLesson LESSON = new VideoLesson("c-1", "Tango", "m-1", "Base", "l-1", "Abrazo");
 
     private VirtualVideoManagementApiAdapter adapter;
@@ -95,6 +101,12 @@ class VirtualVideoManagementApiAdapterTest {
 
     private static String problem(String code) {
         return "{\"status\":400,\"code\":\"%s\",\"detail\":\"%s\"}".formatted(code, SECRET);
+    }
+
+    private static String streamJson(String url, String title) {
+        return ("{\"stream\": {\"url\": %s, \"type\": \"HLS\", \"expiresAt\": \"2026-11-29T20:00:00Z\"},"
+                + " \"video\": {\"videoId\": \"" + VIDEO_ID + "\", \"title\": %s}}")
+                .formatted(url == null ? "null" : "\"" + url + "\"", title == null ? "null" : "\"" + title + "\"");
     }
 
     /** Removes the field from the first object of the JSON, as text. */
@@ -260,6 +272,93 @@ class VirtualVideoManagementApiAdapterTest {
                 });
     }
 
+    // ---- preview ----
+
+    @Test
+    @DisplayName("previewVideo sends GET to the stream of the video with the Bearer and maps title and signed URL")
+    void previewVideo() {
+        stub("GET", STREAM_PATH, 200, STREAM_JSON);
+
+        VideoPreview preview = adapter.previewVideo(TOKEN, VIDEO_ID);
+
+        assertThat(preview.title()).isEqualTo("Abrazo");
+        assertThat(preview.streamUrl()).isEqualTo(SIGNED_URL);
+        verify(1, getRequestedFor(urlEqualTo(STREAM_PATH)).withHeader("Authorization", equalTo("Bearer " + TOKEN)));
+        verify(1, anyRequestedFor(urlPathMatching(".*")));
+    }
+
+    @Test
+    @DisplayName("the preview never prints the signed URL: its toString leaves it out")
+    void previewToStringHidesTheUrl() {
+        stub("GET", STREAM_PATH, 200, STREAM_JSON);
+
+        VideoPreview preview = adapter.previewVideo(TOKEN, VIDEO_ID);
+
+        assertThat(preview.toString()).contains("Abrazo").doesNotContain("cdn-token-xyz").doesNotContain("b-cdn.net");
+    }
+
+    @Test
+    @DisplayName("a preview without a title reads as 'Sin título'")
+    void previewWithoutTitle() {
+        stub("GET", STREAM_PATH, 200, streamJson(SIGNED_URL, null));
+
+        assertThat(adapter.previewVideo(TOKEN, VIDEO_ID).title()).isEqualTo("Sin título");
+    }
+
+    @Test
+    @DisplayName("the 409 VIDEO_NOT_PLAYABLE is typed, and the body (which has no reason) is not kept")
+    void previewNotPlayable() {
+        stub("GET", STREAM_PATH, 409, problem("VIDEO_NOT_PLAYABLE"));
+
+        assertThatThrownBy(() -> adapter.previewVideo(TOKEN, VIDEO_ID)).isInstanceOfSatisfying(
+                VideoManagementException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo(Code.VIDEO_NOT_PLAYABLE);
+                    assertThat(e.getMessage()).doesNotContain(SECRET);
+                });
+    }
+
+    static Stream<Arguments> unusableStreams() {
+        return Stream.of(
+                Arguments.of("no url", streamJson(null, "Abrazo")),
+                Arguments.of("blank url", streamJson("   ", "Abrazo")),
+                Arguments.of("http url", streamJson("http://vz-1.b-cdn.net/a/play_720p.mp4?token=cdn-token-xyz",
+                        "Abrazo")),
+                Arguments.of("relative url", streamJson("/a/play_720p.mp4?token=cdn-token-xyz", "Abrazo")),
+                Arguments.of("javascript url", streamJson("javascript:alert('cdn-token-xyz')", "Abrazo")),
+                Arguments.of("no host", streamJson("https:///a/play_720p.mp4?token=cdn-token-xyz", "Abrazo")),
+                Arguments.of("url with a space", streamJson("https://vz-1.b-cdn.net/a b.mp4?token=cdn-token-xyz",
+                        "Abrazo")),
+                Arguments.of("url with a quote", streamJson("https://vz-1.b-cdn.net/a\\\"b.mp4?token=cdn-token-xyz",
+                        "Abrazo")),
+                Arguments.of("url too long", streamJson("https://vz-1.b-cdn.net/" + "a".repeat(2100)
+                        + "?token=cdn-token-xyz", "Abrazo")),
+                Arguments.of("no stream block", "{\"video\": {\"videoId\": \"x\", \"title\": \"Abrazo\"}}"),
+                Arguments.of("stream is not an object", "{\"stream\": \"https://vz-1.b-cdn.net/a\"}"),
+                Arguments.of("empty object", "{}"),
+                Arguments.of("not json", "not json at all"),
+                Arguments.of("empty body", ""));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unusableStreams")
+    @DisplayName("an answer without a usable absolute https URL is unavailable, and nothing of it reaches the message")
+    void previewWithoutUsableUrlIsUnavailable(String name, String body) {
+        stub("GET", STREAM_PATH, 200, body);
+
+        assertThatThrownBy(() -> adapter.previewVideo(TOKEN, VIDEO_ID)).isInstanceOf(ServiceUnavailableException.class)
+                .hasMessageNotContaining("cdn-token-xyz").hasMessageNotContaining("b-cdn.net")
+                .hasMessageNotContaining(TOKEN);
+    }
+
+    @Test
+    @DisplayName("only a 200 previews: any other 2xx is unavailable")
+    void previewNeedsExactly200() {
+        stub("GET", STREAM_PATH, 202, STREAM_JSON);
+
+        assertThatThrownBy(() -> adapter.previewVideo(TOKEN, VIDEO_ID))
+                .isInstanceOf(ServiceUnavailableException.class);
+    }
+
     // ---- every call ----
 
     private record Operation(String name, String method, String path, int okStatus, String okBody,
@@ -275,7 +374,9 @@ class VirtualVideoManagementApiAdapterTest {
                 new Operation("listVideos", "GET", VIDEOS_PATH, 200, PAGE_JSON, a -> a.listVideos(TOKEN, QUERY)),
                 new Operation("renameVideo", "PUT", VIDEO_PATH, 200, "{}",
                         a -> a.renameVideo(TOKEN, VIDEO_ID, "Título")),
-                new Operation("deleteVideo", "DELETE", VIDEO_PATH, 204, "", a -> a.deleteVideo(TOKEN, VIDEO_ID)));
+                new Operation("deleteVideo", "DELETE", VIDEO_PATH, 204, "", a -> a.deleteVideo(TOKEN, VIDEO_ID)),
+                new Operation("previewVideo", "GET", STREAM_PATH, 200, STREAM_JSON,
+                        a -> a.previewVideo(TOKEN, VIDEO_ID)));
     }
 
     static Stream<Arguments> refusals() {
@@ -354,12 +455,13 @@ class VirtualVideoManagementApiAdapterTest {
     @ValueSource(strings = {"GET", "PUT", "DELETE"})
     @DisplayName("nothing is sent but to the videos endpoints")
     void onlyTheVideosEndpoints(String method) {
-        operations().stream().filter(operation -> operation.method().equals(method)).forEach(operation -> {
+        List<Operation> sent = operations().stream().filter(operation -> operation.method().equals(method)).toList();
+        sent.forEach(operation -> {
             stub(operation.method(), operation.path(), operation.okStatus(), operation.okBody());
             operation.call().accept(adapter);
         });
 
-        verify(anyRequestedFor(urlPathMatching(VIDEOS_PATH + "(/[^/]+)?")));
-        verify(1, anyRequestedFor(urlPathMatching(".*")));
+        verify(anyRequestedFor(urlPathMatching(VIDEOS_PATH + "(/[^/]+(/stream)?)?")));
+        verify(sent.size(), anyRequestedFor(urlPathMatching(".*")));
     }
 }

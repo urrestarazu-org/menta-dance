@@ -3,6 +3,7 @@ package com.menta.bff.application.port.out;
 import com.menta.bff.application.dto.VideoLesson;
 import com.menta.bff.application.dto.VideoListQuery;
 import com.menta.bff.application.dto.VideoPage;
+import com.menta.bff.application.dto.VideoPreview;
 import java.util.List;
 
 /**
@@ -13,7 +14,7 @@ import java.util.List;
  * exception message, and neither are identifiers, titles, search texts or any response body. Every method throws
  * {@link VideoManagementException} when the API refuses with one of the expected codes, and
  * {@link ServiceUnavailableException} for everything else (timeout, 401, 429, 5xx, an unexpected status, code or
- * body). Only the exact success status counts: 200 to list and rename, 204 to delete. Which videos the caller
+ * body). Only the exact success status counts: 200 to list, rename and preview, 204 to delete. Which videos the caller
  * sees or may change is the API's to decide.
  * </p>
  */
@@ -48,6 +49,18 @@ public interface VirtualVideoManagementApiClient {
     void deleteVideo(String accessToken, String videoId);
 
     /**
+     * Asks for the temporary URL to watch a video of the library (#865). The URL carries the CDN token: it is never
+     * logged nor put in an exception message, and an answer without a usable {@code https} URL is unavailable.
+     *
+     * @param accessToken caller's access token
+     * @param videoId     identifier of the video, already checked by the caller
+     * @return the title and the signed URL
+     * @throws VideoManagementException with {@code VIDEO_NOT_PLAYABLE} when the library has the video but it cannot
+     *                                  be played now (processing, no file, error, no MP4)
+     */
+    VideoPreview previewVideo(String accessToken, String videoId);
+
+    /**
      * The API refused the request with a code the screens word: 400, 403, 404, 409 or 503 with one of the
      * {@link Code}s. Its message is for logs only.
      */
@@ -63,6 +76,8 @@ public interface VirtualVideoManagementApiClient {
             VIDEO_NOT_FOUND,
             /** A lesson uses the video, so it cannot be deleted; see {@link #getLessons()}. */
             VIDEO_IN_USE,
+            /** The library has the video but it cannot be played now: processing, no file, an error or no MP4. */
+            VIDEO_NOT_PLAYABLE,
             /** The library did not answer. */
             VIDEO_LIBRARY_UNAVAILABLE
         }
