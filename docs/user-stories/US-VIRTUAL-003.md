@@ -170,7 +170,7 @@
 
 * **Tablas de BD (Schemas):**
   * `virtual_lessons` - Lecciones
-  * `virtual_videos` - Referencias a Bunny.net
+  * `virtual_lessons.video_id` - Identificador del video en Bunny.net (no hay tabla `virtual_videos`; ver [ADR-0049](../adr/0049-gestion-de-videos-bunny-stream.md))
   * `virtual_lesson_materials` - Materiales descargables
 * **Integraciones:**
   * Bunny.net CDN para streaming de video.

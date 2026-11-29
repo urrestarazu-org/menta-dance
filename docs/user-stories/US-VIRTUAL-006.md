@@ -155,7 +155,7 @@
   * `virtual_courses` - Cursos
   * `virtual_modules` - Módulos
   * `virtual_lessons` - Lecciones
-  * `virtual_videos` - Referencias a Bunny.net
+  * `virtual_lessons.video_id` - Identificador del video en Bunny.net (no hay tabla `virtual_videos`; ver [ADR-0049](../adr/0049-gestion-de-videos-bunny-stream.md))
   * `virtual_course_audit` - Auditoría append-only de cambios de gestión
 
 ---

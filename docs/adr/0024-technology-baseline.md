@@ -15,7 +15,6 @@ del baseline inicial:
 | Lombok | 1.18.38 |
 | MapStruct | 1.5.5 |
 | Mercado Pago SDK | 2.5.0 |
-| Bunny SDK | 0.0.14 |
 | Google Calendar API | 2.5.0 |
 | Hashids | 1.0.3 |
 | OpenHTMLtoPDF | 1.0.10 |
@@ -30,6 +29,13 @@ Spring-managed dependencies se resuelven mediante el BOM exacto de Spring Boot
 **Logback JSON**, no Log4j. El stack incluye Gradle, Flyway, Caffeine, Redis,
 JUnit 5, ArchUnit, JaCoCo, SonarCloud, Playwright, Gatling, Trivy, Docker Compose
 y GitHub Actions.
+
+**Corrección (#846):** el baseline inicial listaba también un "Bunny SDK 0.0.14".
+Esa dependencia nunca se adoptó: ningún `build.gradle.kts` ni el catálogo de
+versiones la declaran. La integración con Bunny.net no usa SDK: la firma de URLs
+es local ([ADR-0040](0040-local-bunny-net-signature-adapter.md)) y la gestión de la biblioteca
+de videos es HTTP con `RestClient`
+([ADR-0049](0049-gestion-de-videos-bunny-stream.md)).
 
 Actions de GitHub se fijan por SHA completo y nunca por tags mutables. Cualquier
 actualización de versión exige PR, CI verde y decisión documentada.

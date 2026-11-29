@@ -97,8 +97,17 @@ como valor y se validan mediante puertos; no se crean FKs ni `JOIN`s cruzados.
 
 ## Virtual
 
-- `virtual_courses`, `virtual_modules`, `virtual_lessons`, `virtual_videos`,
-  `virtual_lesson_materials` y `virtual_course_audit`.
+- `virtual_courses`, `virtual_modules`, `virtual_lessons`,
+  `virtual_lesson_materials`, `virtual_course_audit` y `virtual_video_audit`.
+- **No existe una tabla de videos.** La lección guarda solo
+  `virtual_lessons.video_id` (`VARCHAR(128) NULL`, V11, con índice desde V33): el
+  identificador (`guid`) del video en la biblioteca de Bunny Stream. El video
+  mismo (título, estado, duración, miniatura) vive en Bunny y la API lo lee de
+  allí ([ADR-0049](adr/0049-gestion-de-videos-bunny-stream.md)).
+- `virtual_video_audit` (V34) es append-only: una fila por renombrado o borrado
+  de un video de la biblioteca (`RENAME_VIDEO`, `DELETE_VIDEO`), con `video_id`,
+  `actor_id`, valores anterior/nuevo y `created_at`; sin FKs, porque el video
+  vive fuera de la base.
 - `virtual_course_audit` es propiedad de Virtual y append-only. Guarda
   `course_id`, `actor_user_id` (referencia por valor a Auth), acción, motivo
   opcional, versión, valores anterior/nuevo y `created_at`; no tiene FKs ni
