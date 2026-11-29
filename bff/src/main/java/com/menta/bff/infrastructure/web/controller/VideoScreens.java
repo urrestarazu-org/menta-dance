@@ -57,10 +57,14 @@ final class VideoScreens {
             case ACCESS_DENIED -> Optional.of(
                     problem(model, response, HttpStatus.FORBIDDEN, "Sin permiso", ACCESS_DENIED));
             case VIDEO_NOT_FOUND -> Optional.of(notFound(model, response));
-            case VIDEO_LIBRARY_UNAVAILABLE -> Optional.of(
-                    problem(model, response, HttpStatus.SERVICE_UNAVAILABLE, "Videos", LIBRARY_DOWN));
+            case VIDEO_LIBRARY_UNAVAILABLE -> Optional.of(libraryDown(model, response));
             default -> Optional.empty();
         };
+    }
+
+    /** The notice page of a library that does not answer, also what a failure the screen cannot word reads as. */
+    static String libraryDown(Model model, HttpServletResponse response) {
+        return problem(model, response, HttpStatus.SERVICE_UNAVAILABLE, "Videos", LIBRARY_DOWN);
     }
 
     static String notFound(Model model, HttpServletResponse response) {

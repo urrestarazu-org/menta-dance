@@ -258,7 +258,9 @@ El reproductor de lecciones (`lesson.html`) **no** ofrece pistas de subtítulos
 archivos de subtítulos ni su idioma. Es el principal hueco accesible del
 producto y afecta a personas sordas o con dificultad auditiva (criterio 1.2.2).
 No se resuelve en este slice porque requiere cambios de contrato y de carga de
-contenido; no se declara conformidad con ese criterio.
+contenido; no se declara conformidad con ese criterio. Lo mismo vale para la vista previa de videos de la biblioteca
+(#865, `ver.html`): tampoco tiene `<track>`, porque la API de la biblioteca no expone subtítulos; queda atada a la misma
+tarea de seguimiento (#568).
 
 ### Tarea de seguimiento propuesta
 
@@ -462,6 +464,52 @@ de #842 no estaban en ella: faltaban en el `safelist` de Tailwind). Se usó la h
   (VoiceOver, NVDA) con el `<select>`, el panel de estado y el `<details>`; orden de tabulación real; zoom al 200 % y reflujo a
   320 px; otros navegadores; alto contraste; el job `accessibility` de CI (no recorre `/gestion`); alta con errores, el aviso con
   un video inexistente o con más de 100 videos en un navegador.
+
+## Vista previa de un video (#865)
+
+Página `ver.html` (`GET /gestion/videos/{videoId}/ver`, `ADMIN` e `INSTRUCTOR`), el enlace "Ver" de cada fila reproducible de
+`/gestion/videos` y el enlace "Ver el video elegido" del formulario de lección. No se agregó ningún color, clase ni script: se
+reutilizan las clases del reproductor del alumno (`lesson.html`) y los enlaces comunes, por lo que no hay pares de contraste
+nuevos que medir.
+
+### Revisión de código
+
+- **Reproductor**: `<video controls preload="metadata">` nativo, con los controles del navegador (accesibles con teclado y con
+  lector de pantalla según cada navegador), dentro del mismo contenedor `aspect-video` que el del alumno. `aria-label="Video:
+  {título}"` (título escapado) y un texto de respaldo dentro del `<video>` para quien no puede reproducirlo. **Sin
+  `autoplay`**: el video no arranca ni suena solo (WCAG 1.4.2); lo prueba `ManagementVideoPreviewIntegrationTest`.
+- **Estructura**: un `<h1>` con el título del video, el reproductor y el enlace "Volver a los videos". Los avisos (video que
+  no se puede reproducir, no encontrado, biblioteca caída, sin permiso) usan el mismo componente de aviso que el resto de la
+  gestión y llevan siempre el enlace de vuelta; no hay ningún reproductor en esas páginas.
+- **Foco**: no hay controles propios, así que el foco visible es el global `:focus-visible` de los enlaces y el que dibuja
+  el navegador en los controles del `<video>`.
+- **Enlace "Ver" de la lista**: va antes de "Renombrar" y lleva el título del video en un texto `sr-only` ("Ver el video
+  Abrazo"), como "Renombrar" y "Borrar", para que no haya varios enlaces "Ver" iguales. Solo aparece en las filas que se
+  reproducen; las demás no tienen botón y su estado ya está escrito en texto en la fila.
+- **Enlace del formulario de lección**: "Ver el video elegido (se abre en una pestaña nueva)", con `target="_blank"` y
+  `rel="noopener"`; el aviso de la pestaña nueva está en el texto del propio enlace (no solo en un ícono) y debajo dice "Lo que
+  escribiste en este formulario no se pierde.". El enlace no envía ni recarga el formulario (no se probó en un navegador cómo se mueve el foco al abrir la pestaña). Solo se ofrece si
+  el video seleccionado se reproduce, y refleja el video seleccionado **al cargar la página** (la misma limitación del panel
+  `#videoId-status`; sin JavaScript no cambia al elegir otra opción). Guardar el formulario funciona sin tocar el enlace y sin
+  JavaScript.
+- **Sin subtítulos (hueco conocido)**: la API de la biblioteca no expone subtítulos y no hay `<track>`; afecta a personas sordas
+  o con dificultad auditiva (WCAG 1.2.2) y sigue atado a #568. No se declara conformidad con ese criterio.
+- **CSP**: ni el BFF ni el NGINX del repositorio envían `Content-Security-Policy` hoy (el ejemplo de producción lo tiene
+  comentado), así que no se configuró nada. Cuando se active (#844) debe permitir el host de la pull zone en `media-src`, igual
+  que para el reproductor del alumno; con `default-src 'self'` la vista previa no reproduciría.
+
+### Qué se verificó y qué no
+
+- **Verificado**: pruebas de integración (MockMvc y WireMock) del HTML: `<video controls preload="metadata">` con la URL como
+  `src` y `aria-label` con el título escapado; sin `autoplay` ni `<track>`; `Cache-Control: no-store`; la URL firmada aparece una
+  sola vez en toda la página; el enlace "Ver" solo en filas reproducibles y con el texto `sr-only`; el enlace del formulario solo
+  para un video seleccionado que se reproduce, con `target="_blank"` y `rel="noopener"`; los avisos por cada `code` de la API; y
+  que el token de la URL no llega a los registros.
+- **No verificado**: no se hizo ningún recorrido manual ni se reprodujo un video real (ni con una biblioteca de Bunny ni con
+  una pull zone reales); no se miró en un navegador ni se corrió axe sobre la página nueva; tampoco se probó con lector de
+  pantalla (VoiceOver, NVDA), con el teclado ni con zoom al 200 % y reflujo a 320 px, ni en otros navegadores; el job
+  `accessibility` de CI no recorre `/gestion`. Los controles nativos de `<video>` dependen de cada navegador y no se
+  comprobaron.
 
 ## Procedimiento de prueba manual
 

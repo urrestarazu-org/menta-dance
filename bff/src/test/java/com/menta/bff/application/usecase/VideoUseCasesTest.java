@@ -13,6 +13,7 @@ import com.menta.bff.application.dto.ManagedVideo;
 import com.menta.bff.application.dto.VideoLesson;
 import com.menta.bff.application.dto.VideoListQuery;
 import com.menta.bff.application.dto.VideoPage;
+import com.menta.bff.application.dto.VideoPreview;
 import com.menta.bff.application.dto.VideoStatus;
 import com.menta.bff.application.port.out.VirtualVideoManagementApiClient;
 import com.menta.bff.application.port.out.VirtualVideoManagementApiClient.ServiceUnavailableException;
@@ -49,12 +50,14 @@ class VideoUseCasesTest {
     private ListManagedVideosUseCase list;
     private RenameVideoUseCase rename;
     private DeleteVideoUseCase delete;
+    private PreviewVideoUseCase preview;
 
     @BeforeEach
     void setUp() {
         list = new ListManagedVideosUseCaseImpl(client);
         rename = new RenameVideoUseCaseImpl(client);
         delete = new DeleteVideoUseCaseImpl(client);
+        preview = new PreviewVideoUseCaseImpl(client);
     }
 
     private static VideoPage page(int index, int totalPages, long total, ManagedVideo... videos) {
@@ -311,5 +314,52 @@ class VideoUseCasesTest {
                     assertThat(e.getCode()).isEqualTo(Code.VIDEO_IN_USE);
                     assertThat(e.getLessons()).containsExactly(LESSON);
                 });
+    }
+
+    // ---- preview ----
+
+    @Test
+    @DisplayName("previews with the token and the id, and hands back what the API gave")
+    void previews() {
+        VideoPreview expected = new VideoPreview("Abrazo", "https://vz-1.b-cdn.net/x/play_720p.mp4?token=t");
+        when(client.previewVideo(TOKEN, VIDEO_ID)).thenReturn(expected);
+
+        assertThat(preview.execute(TOKEN, VIDEO_ID)).isSameAs(expected);
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidIds")
+    @DisplayName("an id that is not a simple identifier is not a video, and the API is not asked for a preview")
+    void previewInvalidIdIsNotFound(String videoId) {
+        assertThatThrownBy(() -> preview.execute(TOKEN, videoId)).isInstanceOfSatisfying(
+                VideoManagementException.class, e -> assertThat(e.getCode()).isEqualTo(Code.VIDEO_NOT_FOUND));
+        verifyNoInteractions(client);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" "})
+    @DisplayName("without an access token the preview is unavailable and the API is not called")
+    void previewWithoutToken(String token) {
+        assertThatThrownBy(() -> preview.execute(token, VIDEO_ID)).isInstanceOf(ServiceUnavailableException.class);
+        verifyNoInteractions(client);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Code.class)
+    @DisplayName("every refusal while previewing reaches the caller with its code")
+    void previewRefusalPropagates(Code code) {
+        when(client.previewVideo(any(), any())).thenThrow(new VideoManagementException(code));
+
+        assertThatThrownBy(() -> preview.execute(TOKEN, VIDEO_ID)).isInstanceOfSatisfying(
+                VideoManagementException.class, e -> assertThat(e.getCode()).isEqualTo(code));
+    }
+
+    @Test
+    @DisplayName("an unavailable library while previewing reaches the caller")
+    void previewUnavailablePropagates() {
+        when(client.previewVideo(any(), any())).thenThrow(new ServiceUnavailableException("down"));
+
+        assertThatThrownBy(() -> preview.execute(TOKEN, VIDEO_ID)).isInstanceOf(ServiceUnavailableException.class);
     }
 }

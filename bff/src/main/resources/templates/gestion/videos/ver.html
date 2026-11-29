@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Ver video', 'videos', ~{::main-content})}">
+<body>
+<!--
+  Preview of a video of the library (#865), for the administrator and the instructor. Native player: no autoplay and
+  no <track> (the API has no subtitles for the library yet, #568). The signed URL carries the CDN token, so it only
+  appears in the src of the <video> and the page is never cached. The page shows the title and the player only: the
+  API answer has neither the state of the video nor the lessons that use it.
+-->
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-4" th:text="${previewTitle}">Abrazo básico</h1>
+    <div class="aspect-video w-full overflow-hidden rounded-xl bg-brand-deep">
+        <video controls th:src="${streamUrl}" preload="metadata"
+               th:attr="aria-label='Video: ' + ${previewTitle}" class="h-full w-full">
+            No se puede reproducir este video en tu navegador. Probá recargar la página o abrirla en otro navegador.
+        </video>
+    </div>
+    <p class="mt-6"><a th:href="@{/gestion/videos}">Volver a los videos</a></p>
+</div>
+</th:block>
+</body>
+</html>

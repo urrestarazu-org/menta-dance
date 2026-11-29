@@ -217,6 +217,65 @@ class ManagementVideosIntegrationTest extends BaseIntegrationTest {
 ;
     }
 
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    @DisplayName("a playable video offers 'Ver' before 'Renombrar', named after the video, to both roles (#865)")
+    void playableVideoOffersPreview(String role) throws Exception {
+        stubList(page(0, 1, 1, video(VIDEO_ID, "Abrazo & vals", "FINISHED", 30, null, true, lesson())));
+
+        String main = render(open(role));
+
+        assertThat(main).containsPattern("<a[^>]*href=\"/gestion/videos/" + VIDEO_ID + "/ver\""
+                + "[^>]*>Ver<span class=\"sr-only\">\\s*el video Abrazo &amp; vals</span></a>");
+        assertThat(main.indexOf("/gestion/videos/" + VIDEO_ID + "/ver"))
+                .isPositive().isLessThan(main.indexOf("/gestion/videos/" + VIDEO_ID + "/renombrar"));
+    }
+
+    @Test
+    @DisplayName("the instructor can preview a video no own lesson uses: watching is not bound to ownership (#865)")
+    void instructorPreviewsAnyPlayableVideo() throws Exception {
+        stubList(page(0, 1, 1, video(VIDEO_ID, "Ajeno", "FINISHED", 30, null, true)));
+
+        String main = render(open("INSTRUCTOR"));
+
+        assertThat(main).contains("/gestion/videos/" + VIDEO_ID + "/ver")
+                .doesNotContain("/gestion/videos/" + VIDEO_ID + "/renombrar");
+    }
+
+    static Stream<Arguments> notPlayable() {
+        return Stream.of(
+                Arguments.of("FINISHED", false),
+                Arguments.of("PROCESSING", true),
+                Arguments.of("TRANSCODING", true),
+                Arguments.of("UPLOADED", false),
+                Arguments.of("CREATED", false),
+                Arguments.of("ERROR", false),
+                Arguments.of("UPLOAD_FAILED", true),
+                Arguments.of("SOMETHING_NEW", true));
+    }
+
+    @ParameterizedTest(name = "{0} (MP4 {1})")
+    @MethodSource("notPlayable")
+    @DisplayName("a video that does not play offers no 'Ver': its state text says why (#865)")
+    void notPlayableVideoOffersNoPreview(String status, boolean mp4) throws Exception {
+        stubList(page(0, 1, 1, video(VIDEO_ID, "Abrazo", status, 30, null, mp4, lesson())));
+
+        String main = render(open("ADMIN"));
+
+        assertThat(main).doesNotContain("/gestion/videos/" + VIDEO_ID + "/ver").doesNotContainPattern(">Ver<")
+                .contains("/gestion/videos/" + VIDEO_ID + "/renombrar").containsPattern("badge");
+    }
+
+    @Test
+    @DisplayName("a video the library no longer has offers no 'Ver' (#865)")
+    void missingVideoOffersNoPreview() throws Exception {
+        stubList(page(0, 1, 1, missing(VIDEO_ID, lesson())));
+
+        String main = render(open("ADMIN"));
+
+        assertThat(main).doesNotContain("/ver\"").doesNotContainPattern(">Ver<").contains("Ya no existe");
+    }
+
     @Test
     @DisplayName("the instructor can rename a video an own lesson uses but does not see the delete action")
     void instructorActions() throws Exception {
@@ -238,7 +297,7 @@ class ManagementVideosIntegrationTest extends BaseIntegrationTest {
         String main = render(open("INSTRUCTOR"));
 
         assertThat(main).contains("/gestion/videos/" + VIDEO_ID + "/renombrar").contains("Ajeno")
-                .doesNotContain("/gestion/videos/" + other)
+                .doesNotContain("/gestion/videos/" + other + "/renombrar")
                 .contains("Ninguna lección tuya usa este video, así que no podés renombrarlo.");
     }
 
