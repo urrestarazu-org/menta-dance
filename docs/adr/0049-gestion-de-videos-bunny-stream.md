@@ -324,3 +324,29 @@ Limitaciones y supuestos:
   Bunny envió `https://<pullzone>/<id>/thumbnail.jpg` sin firmar y el CDN respondió `403`. El arreglo no se pudo probar
   contra el CDN real en el desarrollo (no hay claves): las pruebas automáticas usan el vector de Bunny, un servidor HTTP
   falso y el firmador real, y la comprobación contra la biblioteca real queda para el recorrido en el navegador.
+
+## Nota de seguimiento de la validación en producción (#878)
+
+Fecha: 2026-11-29. Qué: tras desplegar `v0.4.0`, la vista previa de un video (#864, #865) falló en producción por dos errores
+de configuración del servidor, no del código: `APP_CDN_BUNNYNET_PULLZONEHOSTNAME` con el nombre de la propiedad pegado
+delante del valor y, corregido eso, un hostname que no era el del pull zone de la biblioteca. El detalle, el diagnóstico y
+el arreglo están en el runbook (`docs/32-VPS-DONWEB-RUNBOOK.md`, sección 2.9, «Incidente del 2026-11-29»).
+
+Qué quedó validado contra la biblioteca real, en producción:
+
+- La URL firmada del MP4 que arma `BunnyNetSignatureService` (HS256, un token por archivo) reproduce un video desde
+  `https://mentadance.com`, con la biblioteca en *Block Direct URL File Access* activo, *Allowed domains* `mentadance.com`
+  y *Enable direct play* apagado.
+- La lectura de un video por su `guid` (`GET /videos/{id}`, que usa la vista previa para comprobar que se puede reproducir)
+  respondió con la *API key* de producción: el log de la API no registró ningún error de la biblioteca en esas
+  vistas previas. Es evidencia del log, no una prueba dirigida de los supuestos de las notas de #840 y #841.
+
+Qué sigue sin validarse (las tablas de supuestos de #840 y #841 siguen en «pendiente»): la búsqueda junto con la paginación,
+la demora del listado tras crear un video, el alcance de la clave de solo lectura, el renombrado y el borrado contra la
+biblioteca real, el rol de instructor, la reproducción de una lección por un alumno, y si agregar el dominio a *Allowed
+domains* era necesario (se agregó durante el diagnóstico y no se probó sin él).
+
+Lección: la configuración se cargó el 2026-11-09 y no se comprobó contra Bunny hasta el primer uso real, casi tres semanas
+después. Además, la validación de arranque de la API (`BunnyNetProperties.requireRealCdnConfiguration`) acepta un hostname
+con `=`, que no es válido en un host: la API arrancó, firmó URLs inservibles y el único aviso fue una pantalla de «biblioteca
+no disponible». Endurecer esa validación para que falle al arrancar queda como mejora pendiente, sin implementar.

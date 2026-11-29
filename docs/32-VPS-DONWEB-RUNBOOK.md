@@ -406,7 +406,7 @@ Puntos a tener en cuenta:
 - **Despliegue:** `deploy.sh` con los digests que ya corrían, como en la sección anterior. Backup previo `menta-20261109T231457Z`, los cinco contenedores `Healthy` y "Deploy completado".
 - **Comprobación en el contenedor** (`docker exec menta-api …`, sin mostrar valores): las ocho variables llegaron con valor. Las de SMTP se miran con el nombre que les da el compose, `SPRING_MAIL_USERNAME` y `SPRING_MAIL_PASSWORD`; mirar `SMTP_USERNAME` daría "VACÍA" aunque esté bien cargada.
 - **Salud:** `https://mentadance.com/` y `https://api.mentadance.com/actuator/health` devolvieron 200.
-- **Qué no se comprobó:** que la variable llegue con valor prueba que está cargada, no que sea correcta. No se verificó el CBU ni el alias contra el banco, el pull zone y la librería de video contra Bunny.net, ni que las credenciales de SMTP autentiquen: no se envió ningún correo real. Esa prueba queda pendiente.
+- **Qué no se comprobó:** que la variable llegue con valor prueba que está cargada, no que sea correcta. No se verificó el CBU ni el alias contra el banco, el pull zone y la librería de video contra Bunny.net (el 2026-11-29 resultó que el hostname del pull zone estaba mal cargado: ver «Incidente del 2026-11-29» más abajo), ni que las credenciales de SMTP autentiquen: no se envió ningún correo real. Esa prueba queda pendiente.
 - **Mercado Pago** no cambió en este paso: sigue con las credenciales de pruebas del 2026-10-20. Pasar a cobros reales y el webhook de producción se siguen en #641 y #647.
 
 **Antes del próximo despliegue (#840): clave de API de la biblioteca.** La API lista los videos de la biblioteca con la API de
@@ -425,7 +425,8 @@ variables de arriba, valor sin comillas) **antes** de desplegar una imagen con e
 contenedor. La biblioteca debe tener *CDN token authentication* activada (en esa misma página) y *MP4 Fallback*. Si la biblioteca
 restringe *Allowed domains* o activa *Block Direct URL File Access*, en producción tienen que estar los dominios reales
 del sitio (se comparan con el *hostname* del `Referer`); son ajustes de Bunny.net que decide quien administra la
-biblioteca. Este paso no se ejecutó ni se comprobó contra Bunny.net.
+biblioteca. Las claves de la API y de firma se cargaron el 2026-11-29, antes del deploy de `v0.4.0`; la comprobación contra
+Bunny.net se hizo ese mismo día (ver «Incidente del 2026-11-29»).
 
 **Diagnóstico de video en producción (#751).** Si una lección no reproduce el video, la batería de Bruno
 `bruno/Diagnostics/Video` pregunta, desde un equipo de desarrollo (no hace falta entrar al VPS), qué firma la API y qué
@@ -436,6 +437,61 @@ Usar una cuenta de alumno dedicada al diagnóstico; las credenciales y la URL fi
 pegar capturas de la timeline de Bruno, que muestra la URL con el token). Detalle, tabla de decisión y precauciones en la
 sección "Diagnóstico de video" de [`bruno/README.md`](../bruno/README.md). Este procedimiento no se ejecutó contra
 producción.
+
+**Incidente del 2026-11-29 (#878): el video no se reproducía en producción tras el deploy de `v0.4.0`.** Eran dos errores
+de configuración de `/opt/menta/.env`, cargada el 2026-11-09 (#633) y no comprobada contra Bunny.net hasta el primer uso.
+
+- **Síntoma 1.** `/gestion/videos/{id}/ver` mostraba "la biblioteca de videos no está disponible" (503 del BFF). El log del
+  BFF decía `Virtual API unavailable: preview answered without a usable URL`, y el de la API no tenía ningún WARN de
+  `Bunny Stream library`: la llamada a la biblioteca funcionaba y lo que fallaba era la URL.
+- **Causa 1.** `APP_CDN_BUNNYNET_PULLZONEHOSTNAME` tenía el nombre de la propiedad pegado delante del valor
+  (`bunny.pull-zone-hostname=<host>`). La API firmó `https://bunny.pull-zone-hostname=<host>/…`; en esa URL Java no
+  reconoce un host (`URI.getHost()` da `null`) y el BFF, que exige una URL `https` con host, la descartó. La validación de
+  arranque de la API no lo detecta: rechaza placeholders, barras y espacios, pero no un `=`.
+- **Síntoma 2.** Corregido el prefijo, la página mostraba el reproductor, pero el CDN respondía `403` al pedido del `.mp4`
+  firmado. La clave de firma ya se había descartado como causa (ver abajo).
+- **Causa 2.** El hostname cargado no era el del pull zone de la biblioteca. Su nombre (`menta-virtual-academy`) coincide
+  con el del proyecto anterior del VPS, así que probablemente venía de esa configuración (inferencia, no verificada).
+  Cada pull zone tiene su propia clave de token: firmar con la clave de la biblioteca contra otro pull zone da `403`.
+- **Cómo se diagnosticó**, sin exponer ninguna clave:
+  1. El log de la API, `docker logs menta-api --since 60m 2>&1 | grep "signed URL"`: la línea
+     `Bunny.net signed URL: videoId=… host=… file=…` no lleva el token y muestra el host con el que se firma. Ahí se vio el
+     prefijo sobrante.
+  2. La clave de firma se descartó comparando una huella corta entre el `.env` local, donde funcionaba, y el del VPS:
+     `grep '^APP_CDN_BUNNYNET_SECURITYKEY=' .env | cut -d= -f2- | tr -d '\n' | sha256sum | cut -c1-8` (en macOS,
+     `shasum -a 256`). Las huellas coincidieron, así que la clave era la correcta.
+  3. `curl -sI https://<host>/` devuelve la cabecera `cdn-pullzone`, que identifica el pull zone de un host y no es un
+     secreto. Sirve para comparar el host del VPS con el de un entorno que funciona.
+  4. La pestaña Red del navegador distingue un `403` de Bunny (hay código HTTP) de un error de red (`net::ERR_…`, sin
+     código). La URL firmada del pedido lleva el token: no pegarla en un chat ni en un issue.
+- **Arreglo.** Corregir el valor en `/opt/menta/.env` (con una copia previa, que se borra al terminar) y re-desplegar con los
+  digests que ya corren, como se explica abajo en «Aplicar un cambio de `.env`». El valor correcto es el hostname del pull
+  zone de la biblioteca de Bunny: conviene copiarlo del `.env` de un entorno donde la reproducción ya funcionó y comprobar
+  que su `cdn-pullzone` coincida.
+- **Qué se comprobó.** La vista previa de `/gestion/videos/{id}/ver` reproduce un video en producción, con el valor
+  corregido y la biblioteca con *Allowed domains* `mentadance.com`, *Block Direct URL File Access* activo y *Enable direct
+  play* apagado.
+- **Qué no se comprobó.** Si hacía falta agregar `mentadance.com` a *Allowed domains*: se agregó durante el diagnóstico,
+  antes de dar con la causa, y no se probó sin él. Tampoco la reproducción de una lección por un alumno con suscripción,
+  el rol de instructor, otros navegadores ni dispositivos, ni la carga de las miniaturas del listado en producción.
+
+**Aplicar un cambio de `.env`.** Un cambio en `/opt/menta/.env` no llega al contenedor hasta recrearlo. Se aplica
+re-desplegando con los digests que ya corren, que se leen del propio archivo; como `previous-digests` solo se reescribe
+cuando los digests cambian (`infra/docker/prod/deploy.sh`), el punto de rollback a la versión anterior no se pisa:
+
+```bash
+cp -p /opt/menta/.env /opt/menta/.env.bak        # antes de editar; tiene los mismos secretos
+# ... editar el valor ...
+API_D=$(grep '^API_DIGEST=' /opt/menta/.env | cut -d= -f2-)
+BFF_D=$(grep '^BFF_DIGEST=' /opt/menta/.env | cut -d= -f2-)
+echo "API=${API_D:0:19}…  BFF=${BFF_D:0:19}…"      # si alguno sale vacío, no seguir
+/opt/menta/deploy.sh "$API_D" "$BFF_D"           # backup previo, recreación y health check
+docker exec menta-api printenv APP_CDN_BUNNYNET_PULLZONEHOSTNAME   # el hostname no es secreto
+rm /opt/menta/.env.bak
+```
+
+Para una clave, no imprimir el valor: comparar la huella de 8 caracteres de arriba. Comprobar siempre en el contenedor
+(`docker exec menta-api printenv …`) y no solo en el archivo, porque el archivo cambia sin que la API lo note.
 
 ### 2.10 Despliegue con deploy.sh (#593)
 
@@ -904,7 +960,7 @@ No se usa `/gestion/usuarios/nuevo` (#378): crea solo cuentas de personal (no al
 
 **Limitaciones conocidas.**
 
-- **Videos de las lecciones:** dependen de la clave real y de la configuración de la biblioteca de Bunny.net (2.9), y la firma de #751 no se contrastó contra la biblioteca real. #493 (los videos de las lecciones no se reproducen) sigue abierto.
+- **Videos de las lecciones:** dependen de la clave real y de la configuración de la biblioteca de Bunny.net (2.9). La vista previa del personal (`/gestion/videos/{id}/ver`) se comprobó en producción el 2026-11-29, tras corregir el hostname del pull zone (2.9, «Incidente del 2026-11-29»). La reproducción de una lección por un alumno con suscripción sigue sin probarse en producción. #493 (los videos de las lecciones no se reproducen) probablemente tenía la misma causa (hipótesis, sin verificar); se cierra cuando se pruebe esa lección.
 - **Webhook de Mercado Pago:** con la clave de "Modo de prueba" en el `.env`, la API rechaza los webhooks del vendedor de prueba por firma inválida (2.9, #515); el cambio a "Modo productivo" es #647.
 - **Transferencia:** la pantalla muestra los datos bancarios reales cargados en 2.9. Una compra de demo no mueve dinero, pero la aprueba un admin a mano.
 - **Planes:** se crean por API (`Create Plan` de Bruno, #762) y no tienen pantalla; no hay alta masiva ni edición ni baja, y la creación no queda auditada (solo una línea de log con el id del plan y del admin). Ver "Contenido de demo".
