@@ -121,7 +121,8 @@ class VirtualLessonAccessIntegrationTest extends CatalogAccessMocksIntegrationTe
 
     private UUID seedStudent() {
         User user = User.create(
-            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT
+            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -139,7 +140,7 @@ class VirtualLessonAccessIntegrationTest extends CatalogAccessMocksIntegrationTe
         UUID paymentId = UUID.randomUUID();
         paymentRepository.save(new PaymentJpaEntity(
             paymentId, userId, "mp-" + paymentId, new BigDecimal("100.00"), "ARS",
-            "SUB-" + paymentId, "merchant-1", "VIRTUAL", planId.toString(), "COMPLETED",
+            "SUB-" + paymentId, "merchant-1", "MERCADO_PAGO", "VIRTUAL", planId.toString(), "COMPLETED",
             null, now, now
         ));
         UUID subscriptionId = UUID.randomUUID();
@@ -156,7 +157,7 @@ class VirtualLessonAccessIntegrationTest extends CatalogAccessMocksIntegrationTe
     private HttpHeaders authHeadersFor(UUID userId) {
         User user = new User(
             UserId.of(userId), Email.of("token@example.com"), "hash", Role.STUDENT, UserStatus.ACTIVE,
-            java.time.LocalDateTime.now(), java.time.LocalDateTime.now()
+            java.time.Instant.now(), java.time.Instant.now()
         );
         HttpHeaders headers = new HttpHeaders();
         headers.setBearerAuth(accessTokenIssuer.issue(user).token());

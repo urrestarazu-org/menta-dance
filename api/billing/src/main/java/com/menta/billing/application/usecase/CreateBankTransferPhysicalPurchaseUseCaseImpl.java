@@ -15,6 +15,7 @@ import com.menta.billing.domain.exception.BankTransferRateLimitedException;
 import com.menta.billing.domain.exception.PhysicalCourseQuoteExpiredException;
 import com.menta.billing.domain.model.Payment;
 import com.menta.billing.domain.model.PaymentId;
+import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PaymentTarget;
 import com.menta.billing.domain.model.PhysicalCourseQuote;
 import java.nio.charset.StandardCharsets;
@@ -104,7 +105,7 @@ public class CreateBankTransferPhysicalPurchaseUseCaseImpl implements CreateBank
         PaymentId paymentId = PaymentId.generate();
         Payment payment = paymentRepository.save(Payment.awaitingManualVerification(
             paymentId, command.userId(), quote.getAmount(), externalReference, bankAccountDetails.cbu(),
-            new PaymentTarget.Physical(quote.getId().toString()), now
+            PaymentMethod.BANK_TRANSFER, new PaymentTarget.Physical(quote.getId().toString()), now
         ));
 
         return toResult(payment);

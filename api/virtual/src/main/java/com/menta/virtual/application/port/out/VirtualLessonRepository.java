@@ -19,6 +19,15 @@ public interface VirtualLessonRepository {
     /** Every lesson of a course across all its modules — used for publish-completeness validation. */
     List<VirtualLesson> findByCourseId(CourseId courseId);
 
+    /** Every lesson of every course that has a video (a non-blank {@code videoId}), in one query. */
+    List<VirtualLesson> findAllWithVideo();
+
+    /**
+     * Every lesson, of any course in any status, whose {@code videoId} is the given one (#841). The comparison is
+     * the database's, so it may match ignoring case; callers that need an exact match check it themselves.
+     */
+    List<VirtualLesson> findByVideoId(String videoId);
+
     /** Counts the lessons of a module. */
     int countByModuleId(ModuleId moduleId);
 
@@ -31,4 +40,10 @@ public interface VirtualLessonRepository {
      * first since they also FK-reference {@code virtual_modules}.
      */
     void deleteByCourseId(CourseId courseId);
+
+    /**
+     * Deletes one lesson. Its progress rows must be deleted first: {@code virtual_lesson_progress.lesson_id}
+     * FK-references {@code virtual_lessons} with no {@code ON DELETE CASCADE} (V19).
+     */
+    void delete(LessonId lessonId);
 }

@@ -31,6 +31,7 @@ import com.menta.billing.application.port.out.PaymentProviderPort;
 import com.menta.billing.domain.model.Money;
 import com.menta.billing.domain.model.Payment;
 import com.menta.billing.domain.model.PaymentId;
+import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PaymentTarget;
 import com.menta.billing.domain.model.Purchase;
 import com.menta.billing.infrastructure.persistence.entity.PurchaseJpaEntity;
@@ -45,7 +46,6 @@ import com.menta.shared.domain.vo.Email;
 import com.menta.shared.outbox.OutboxStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -120,7 +120,8 @@ class PurchaseAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegra
 
     private UUID seedAdmin() {
         User user = User.create(
-            Email.of("admin-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.ADMIN
+            Email.of("admin-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.ADMIN,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -129,7 +130,7 @@ class PurchaseAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegra
     private HttpHeaders headersFor(UUID userId, Role role) {
         User user = new User(
             UserId.of(userId), Email.of("token-" + UUID.randomUUID() + "@example.com"), "hash", role,
-            UserStatus.ACTIVE, LocalDateTime.now(), LocalDateTime.now()
+            UserStatus.ACTIVE, Instant.now(), Instant.now()
         );
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -141,7 +142,8 @@ class PurchaseAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegra
         PaymentId paymentId = PaymentId.generate();
         Payment payment = Payment.awaitingManualVerification(
             paymentId, ownerId, Money.of(new BigDecimal("100.00"), "ARS"), "PHY-RES-" + paymentId,
-            "0000003100000000000000", new PaymentTarget.Physical(UUID.randomUUID().toString()), Instant.now()
+            "0000003100000000000000", PaymentMethod.BANK_TRANSFER,
+            new PaymentTarget.Physical(UUID.randomUUID().toString()), Instant.now()
         );
         paymentRepository.save(PaymentJpaMapper.toEntity(payment));
         Purchase purchase = inException

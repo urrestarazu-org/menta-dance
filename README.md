@@ -36,9 +36,9 @@ Las academias de danza suelen operar con herramientas fragmentadas: WhatsApp par
 | Java | 21 (LTS) | Lenguaje principal |
 | Spring Boot | 3.x | Framework de aplicación |
 | Gradle | 8.x (Kotlin DSL) | Build system |
-| MySQL | 8.0 | Base de datos principal |
+| MySQL | 8.4 LTS | Base de datos principal |
 | Redis | 7.x | Cache, locks y blacklist de tokens |
-| Flyway | 10.x | Migraciones de base de datos |
+| Flyway | 11.x | Migraciones de base de datos |
 | JUnit 5 | 5.x | Testing unitario |
 | Testcontainers | 1.x | Testing de integración |
 | ArchUnit | 1.x | Validación de arquitectura |
@@ -142,9 +142,12 @@ JWT_SECRET=your-256-bit-secret-key-here
 MP_ACCESS_TOKEN=TEST-xxx
 MP_PUBLIC_KEY=TEST-xxx
 
-# Bunny CDN
-BUNNY_API_KEY=xxx
-BUNNY_LIBRARY_ID=xxx
+# Bunny CDN (ver docs/26-LOCAL-DEV-SETUP-HOWTO.md para ver un video real en local)
+APP_CDN_BUNNYNET_PULLZONEHOSTNAME=vz-example.b-cdn.net
+APP_CDN_BUNNYNET_VIDEOLIBRARYID=123456
+APP_CDN_BUNNYNET_SECURITYKEY=xxx
+# API key de la biblioteca (distinta de la anterior): solo para listar los videos en gestión; opcional con `demo`
+APP_CDN_BUNNYNET_APIKEY=yyy
 ```
 
 ### 3. Iniciar Servicios
@@ -156,9 +159,12 @@ BUNNY_LIBRARY_ID=xxx
 ```
 
 Esto levanta:
-- **Infraestructura**: MySQL 8, Redis, OpenTelemetry, Loki, Grafana
+- **Infraestructura**: MySQL 8.4, Redis, OpenTelemetry, Loki, Grafana
 - **API**: Spring Boot en puerto `8081`
 - **BFF**: Frontend web en puerto `8080`
+
+La API y el BFF corren desde copias de sus jars en `.dev-run/`, así que recompilar con Gradle no
+afecta a los servicios levantados. Después de cambiar código, ejecutá `./scripts/dev.sh restart`.
 
 Verificar estado:
 ```bash
@@ -299,6 +305,8 @@ menta-dance/
 | Funcionalidad | Descripción |
 |---------------|-------------|
 | **Gestión Completa** | Acceso total a cursos, usuarios y configuración |
+| **Cuentas y roles** | Desde la web (`/gestion/usuarios`): listar y buscar cuentas, dar de alta profesores, recepcionistas y administradores (reciben un correo para activar la cuenta) y cambiar el rol de cualquier cuenta, lo que cierra sus sesiones |
+| **Cursos presenciales** | Desde la web (`/gestion/cursos-presenciales`): listar los cursos (el profesor ve solo los suyos), crearlos eligiendo el profesor (el administrador) y editarlos: título, descripción, día y hora (en la zona de la academia), duración, nivel, cupo y estado. Por curso (`/gestion/cursos-presenciales/{courseId}/sesiones`): listar sus sesiones con cupo ocupado y estado, crear una o varias a la vez (por ejemplo, todos los martes del mes) viendo las fechas que ya existen, y reprogramar o cancelar una sesión con confirmación. Y, por sesión, ver sus alumnos con su asistencia (solo lectura; el check-in es de la recepción) |
 | **Verificar Pagos** | Aprobar transferencias manuales |
 | **Conciliación** | Resolver discrepancias con el procesador de pagos |
 | **Dispositivos QR** | Registrar y administrar lectores de check-in |
@@ -308,7 +316,7 @@ menta-dance/
 
 | Funcionalidad | Descripción |
 |---------------|-------------|
-| **Check-in Manual** | Registrar asistencia cuando el QR falla |
+| **Check-in Manual** | Registrar asistencia cuando el QR falla. Desde la web (`/gestion/recepcion`): ver las sesiones de hoy con su cupo, abrir una para ver quiénes tienen lugar y quiénes ya asistieron, buscar por nombre y registrar la asistencia de cada alumno (si ya estaba registrada, se avisa y no se duplica) |
 | **Consultar Sesiones** | Ver quiénes están inscritos en cada clase |
 
 ---
@@ -316,7 +324,10 @@ menta-dance/
 ## Datos Demo y Credenciales de Prueba
 
 El perfil `demo` siembra, al arrancar la API, usuarios por rol, catálogo, sesiones, planes y una
-suscripción de prueba, para recorrer la aplicación con datos realistas. Solo para desarrollo local:
+suscripción de prueba, para recorrer la aplicación con datos realistas. Es solo para desarrollo local:
+la demo pública ([mentadance.com](https://mentadance.com)) **no** usa este perfil, corre con el perfil `prod` y
+datos cargados a mano (ver la sección 2.15 del [runbook del VPS](docs/32-VPS-DONWEB-RUNBOOK.md)).
+Para levantarlo en local:
 
 ```bash
 ./gradlew :api:app:bootRun --args='--spring.profiles.active=demo'
@@ -329,6 +340,8 @@ suscripción de prueba, para recorrer la aplicación con datos realistas. Solo p
 | Alumno | `alumno@menta.dance` | `Alumno123!` | `DEMO_STUDENT_PASSWORD` |
 | Recepcionista | `recepcion@menta.dance` | `Recep123!` | `DEMO_RECEPTIONIST_PASSWORD` |
 
+El profesor tiene el nombre "Profesor Demo" (se completa también en una base local ya sembrada sin nombre).
+
 Otras variables del perfil (definidas en `api/app/src/main/resources/application-demo.yml`):
 
 - `DEMO_QR_READER_SECRET`: secreto del lector QR demo. Sin valor, el lector no se siembra (se registra un
@@ -337,13 +350,14 @@ Otras variables del perfil (definidas en `api/app/src/main/resources/application
   nunca reutilizarlo en otro entorno.
 
 Datos sembrados: los cursos virtuales "Bachata Sensual" y "Bachata Tradicional" (2 módulos cada uno, con
-lecciones gratuitas y restringidas, servidas por el adaptador local de Bunny.net); los cursos presenciales
-"Bachata Sensual Presencial" (martes y jueves 19:00, cupo 12) y "Bachata Tradicional Presencial" (sábados
-11:00, cupo 15), con sesiones para las próximas 4 semanas y una sesión "rolling" unos 10 minutos en el
+lecciones gratuitas y restringidas, servidas por el adaptador local de Bunny.net salvo que definas
+`APP_CDN_BUNNYNET_SECURITYKEY` y `DEMO_VIRTUAL_FREE_LESSON_VIDEO_ID`, ver `docs/26-LOCAL-DEV-SETUP-HOWTO.md`); los cursos presenciales
+"Bachata Sensual Presencial" (martes y jueves 19:00 hora de Buenos Aires, cupo 12) y "Bachata Tradicional Presencial"
+(sábados 11:00 hora de Buenos Aires, cupo 15), con sesiones para las próximas 4 semanas y una sesión "rolling" unos 10 minutos en el
 futuro; precios presenciales de 25000 y 20000 ARS (recargo individual del 20%); "Plan Virtual"
 (30000 ARS, 30 días, ambos cursos virtuales) y "Plan Completo" (60000 ARS, 30 días, los 4 cursos); y un
 TRIAL de 90 días sobre "Plan Completo" para el alumno, que además tiene cupo confirmado en la próxima
-sesión de Sensual y en la sesión rolling. Los horarios se expresan en UTC.
+sesión de Sensual y en la sesión rolling. Los horarios se guardan en UTC (22:00 y 14:00) y los clientes los muestran en hora de Buenos Aires.
 
 Comportamiento a tener en cuenta:
 
@@ -366,7 +380,7 @@ paso a paso.
 | Recurso | URL |
 |---------|-----|
 | **Repositorio** | [github.com/urrestarazu-org/menta-dance](https://github.com/urrestarazu-org/menta-dance) |
-| **Despliegue** | _Próximamente_ |
+| **Despliegue** | Web: [mentadance.com](https://mentadance.com) · Salud de la API: [api.mentadance.com/actuator/health](https://api.mentadance.com/actuator/health) · Detalle: [runbook del VPS](docs/32-VPS-DONWEB-RUNBOOK.md) y [ADR-0045](docs/adr/0045-despliegue-vps-donweb.md) |
 | **Presentación (Slides)** | _Próximamente_ |
 | **Video Explicativo** | _Próximamente_ |
 | **Documentación Técnica** | [docs/README.md](docs/README.md) |

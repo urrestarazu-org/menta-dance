@@ -6,6 +6,7 @@ import com.menta.auth.application.dto.TokenPair;
 import com.menta.auth.application.port.in.RefreshTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
 import com.menta.auth.application.port.out.AuthDegradedGuard;
+import com.menta.auth.application.port.out.Clock;
 import com.menta.auth.application.port.out.IssuedAccessToken;
 import com.menta.auth.application.port.out.OutboxAppender;
 import com.menta.auth.application.port.out.RefreshTokenRepository;
@@ -19,6 +20,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 
 /**
  * Implementation of the refresh-rotation use case.
@@ -35,6 +37,7 @@ import java.util.UUID;
  *      access token. No outbox event: the former REFRESH_ROTATED had no
  *      consumer (#672).
  */
+@RequiredArgsConstructor
 public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
 
     /**
@@ -48,28 +51,16 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
     private final TokenHasher tokenHasher;
     private final OutboxAppender outboxAppender;
     private final AuthDegradedGuard authDegradedGuard;
-
-    public RefreshTokenUseCaseImpl(
-        UserRepository userRepository,
-        RefreshTokenRepository refreshTokenRepository,
-        AccessTokenIssuer accessTokenIssuer,
-        TokenHasher tokenHasher,
-        OutboxAppender outboxAppender,
-        AuthDegradedGuard authDegradedGuard
-    ) {
-        this.userRepository = userRepository;
-        this.refreshTokenRepository = refreshTokenRepository;
-        this.accessTokenIssuer = accessTokenIssuer;
-        this.tokenHasher = tokenHasher;
-        this.outboxAppender = outboxAppender;
-        this.authDegradedGuard = authDegradedGuard;
-    }
+    private final Clock clock;
 
     @Override
     public TokenPair execute(RefreshCommand command) {
         if (authDegradedGuard.isDegraded()) {
             throw new AuthDegradedException();
         }
+
+        // One reading of the clock per execution: the expiry check and every stamp share this instant.
+        Instant now = clock.now();
 
         String presentedHash = tokenHasher.hash(command.rawRefreshToken());
         Optional<RefreshToken> maybe = refreshTokenRepository.findByHash(presentedHash);
@@ -85,7 +76,7 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
         }
 
         // Expired but ACTIVE: reject without mutating storage status.
-        if (presented.isExpired(Instant.now())) {
+        if (presented.isExpired(now)) {
             throw new RefreshTokenCompromisedException();
         }
 
@@ -94,8 +85,7 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
 
         // USED → family revoke + bump token_version + REFRESH_REVOKED.
         if (presented.isCompromised()) {
-            revokeFamilyAndBump(presented.getFamilyId(), user,
-                "compromised");
+            revokeFamilyAndBump(presented.getFamilyId(), user, "compromised", now);
             throw new RefreshTokenCompromisedException();
         }
 
@@ -111,7 +101,7 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
         }
 
         // ACTIVE + valid → rotate.
-        presented.markUsed();
+        presented.markUsed(now);
         // Persist the USED transition. The bulk-revoke paths go through
         // refreshTokenRepository#revokeFamily (JPQL bulk update). The
         // happy-rotation path mutates only the in-memory aggregate; without
@@ -122,13 +112,14 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
 
         UUID nextRefreshId = UUID.randomUUID();
         String nextHash = tokenHasher.hash(nextRefreshId.toString());
-        Instant nextExpiresAt = Instant.now().plus(REFRESH_TTL);
+        Instant nextExpiresAt = now.plus(REFRESH_TTL);
         RefreshToken next = RefreshToken.rotate(
             presented.getUserId(),
             presented.getFamilyId(),
             nextHash,
             user.getTokenVersion(),
-            nextExpiresAt
+            nextExpiresAt,
+            now
         );
         refreshTokenRepository.save(next);
 
@@ -141,8 +132,8 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
         );
     }
 
-    private void revokeFamilyAndBump(UUID familyId, User user, String reason) {
-        user.bumpTokenVersion();
+    private void revokeFamilyAndBump(UUID familyId, User user, String reason, Instant now) {
+        user.bumpTokenVersion(now);
         userRepository.save(user);
         refreshTokenRepository.revokeFamily(familyId);
         outboxAppender.append(

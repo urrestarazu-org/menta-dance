@@ -25,13 +25,13 @@ import com.menta.auth.domain.model.ActivationToken;
 import com.menta.auth.domain.model.Role;
 import com.menta.auth.domain.model.User;
 import com.menta.auth.domain.model.UserId;
+import com.menta.auth.domain.model.UserProfile;
 import com.menta.auth.domain.model.UserStatus;
 import com.menta.auth.domain.repository.UserRepository;
 import com.menta.shared.domain.vo.Email;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,9 +72,12 @@ class ResendActivationUseCaseImplTest {
     @BeforeEach
     void setUp() {
         useCase = new ResendActivationUseCaseImpl(
-            userRepository, activationTokenRepository, activationTokenGenerator,
-            activationTokenHasher, activationDeliveryCipher, activationRateLimitPort, outboxAppender,
-            clock, Duration.ofHours(24)
+            userRepository, activationTokenRepository, activationRateLimitPort,
+            new ActivationTokenIssuer(
+                activationTokenRepository, activationTokenGenerator, activationTokenHasher,
+                activationDeliveryCipher, outboxAppender, Duration.ofHours(24)
+            ),
+            clock
         );
     }
 
@@ -85,7 +88,7 @@ class ResendActivationUseCaseImplTest {
     private User userWithStatus(UserStatus status) {
         return new User(
             UserId.generate(), Email.of(EMAIL), "hash", Role.STUDENT,
-            status, LocalDateTime.now(), LocalDateTime.now()
+            status, Instant.now(), Instant.now()
         );
     }
 
@@ -140,6 +143,23 @@ class ResendActivationUseCaseImplTest {
     }
 
     @Test
+    void reissues_a_fresh_token_for_a_pending_account_created_by_an_administrator() {
+        allowRateLimit();
+        User invited = User.invite(
+            Email.of(EMAIL), "unusable-hash", Role.RECEPTIONIST, new UserProfile("Ada", "Lovelace", null, null),
+            Instant.now()
+        );
+        when(userRepository.findByEmail(any())).thenReturn(Optional.of(invited));
+        stubTokenIssuance();
+
+        useCase.resend(new ResendActivationCommand(EMAIL, "client-fp"));
+
+        verify(activationTokenRepository).invalidateActiveByUserId(eq(invited.getId()), any(Instant.class));
+        verify(activationTokenRepository).save(any(ActivationToken.class), any(DeliveryEnvelope.class));
+        verify(outboxAppender).append(eq("auth.AccountActivationRequested"), anyString(), anyString());
+    }
+
+    @Test
     void reissues_a_fresh_token_and_invalidates_prior_ones_for_a_pending_email() {
         allowRateLimit();
         User pending = userWithStatus(UserStatus.PENDING_ACTIVATION);
@@ -181,5 +201,20 @@ class ResendActivationUseCaseImplTest {
             .isEqualTo(active)
             .isEqualTo(pending)
             .isEqualTo(ResendActivationResult.ACKNOWLEDGED);
+    }
+
+    @Test
+    void a_pending_demo_account_gets_the_same_response_but_no_token_and_no_email() {
+        allowRateLimit();
+        User demo = User.rehydrate(
+            UserId.generate(), Email.of(EMAIL), "hash", Role.STUDENT, UserStatus.PENDING_ACTIVATION,
+            Instant.now(), Instant.now(), 1L, null, true
+        );
+        when(userRepository.findByEmail(any())).thenReturn(Optional.of(demo));
+
+        ResendActivationResult result = useCase.resend(new ResendActivationCommand(EMAIL, "client-fp"));
+
+        assertThat(result).isEqualTo(ResendActivationResult.ACKNOWLEDGED);
+        verifyNoTokenIssuance();
     }
 }

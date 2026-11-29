@@ -4,13 +4,14 @@ import com.menta.auth.domain.exception.ActivationRateLimitedException;
 import com.menta.auth.domain.exception.ActivationTokenInvalidException;
 import com.menta.auth.domain.exception.AuthDegradedException;
 import com.menta.auth.domain.exception.DuplicateRegistrationException;
+import com.menta.auth.domain.exception.PasswordRequiredException;
+import com.menta.auth.domain.exception.WeakPasswordException;
 import com.menta.auth.infrastructure.web.ProblemDetails;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -45,6 +46,24 @@ public class ActivationExceptionHandler {
         );
     }
 
+    /**
+     * Only reachable with a valid token for an account an administrator created, so naming the reason reveals
+     * nothing about other accounts, and the holder keeps the same link to retry.
+     */
+    @ExceptionHandler(PasswordRequiredException.class)
+    ResponseEntity<ProblemDetail> passwordRequired(PasswordRequiredException exception) {
+        return ProblemDetails.response(
+            HttpStatus.BAD_REQUEST, "Elegí una contraseña para activar tu cuenta.", exception.getErrorCode()
+        );
+    }
+
+    @ExceptionHandler(WeakPasswordException.class)
+    ResponseEntity<ProblemDetail> weakPassword(WeakPasswordException exception) {
+        return ProblemDetails.response(
+            HttpStatus.BAD_REQUEST, PasswordPolicyMessages.detailOf(exception), exception.getErrorCode()
+        );
+    }
+
     @ExceptionHandler(ActivationRateLimitedException.class)
     ResponseEntity<ProblemDetail> rateLimited(ActivationRateLimitedException exception) {
         long seconds = Math.max(1, exception.getRetryAfter().toSeconds());
@@ -68,18 +87,5 @@ public class ActivationExceptionHandler {
                 "La autenticación no está disponible temporalmente.",
                 exception.getErrorCode()
             ));
-    }
-
-    /**
-     * Maps bean-validation failures (e.g. malformed email) to a generic RFC 9457 problem instead
-     * of falling through to Spring's default error handler, which — with
-     * {@code server.error.include-binding-errors: always} — would echo the raw field messages
-     * back to the client.
-     */
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    ResponseEntity<ProblemDetail> invalidRequestBody(MethodArgumentNotValidException exception) {
-        return ProblemDetails.response(
-            HttpStatus.BAD_REQUEST, "La solicitud contiene datos inválidos.", "INVALID_REQUEST"
-        );
     }
 }

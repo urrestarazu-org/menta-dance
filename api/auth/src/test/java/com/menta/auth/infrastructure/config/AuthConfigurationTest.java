@@ -7,6 +7,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.menta.auth.application.port.in.ActivateAccountUseCase;
+import com.menta.auth.application.port.in.ChangeUserRoleUseCase;
+import com.menta.auth.application.port.in.CreateUserUseCase;
+import com.menta.auth.application.port.in.GetCurrentUserUseCase;
+import com.menta.auth.application.port.in.ListUsersUseCase;
 import com.menta.auth.application.port.in.LoginUseCase;
 import com.menta.auth.application.port.in.LogoutUseCase;
 import com.menta.auth.application.port.in.RefreshTokenUseCase;
@@ -14,6 +18,7 @@ import com.menta.auth.application.port.in.RegisterUserUseCase;
 import com.menta.auth.application.port.in.RequestPasswordResetUseCase;
 import com.menta.auth.application.port.in.ResendActivationUseCase;
 import com.menta.auth.application.port.in.ResetPasswordUseCase;
+import com.menta.auth.application.port.in.ResolveUserDisplayNamesUseCase;
 import com.menta.auth.application.port.in.ValidateActivationTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
 import com.menta.auth.application.port.out.ActivationDeliveryCipher;
@@ -35,6 +40,12 @@ import com.menta.auth.application.port.out.PasswordResetTokenHasher;
 import com.menta.auth.application.port.out.PasswordResetTokenRepository;
 import com.menta.auth.application.port.out.RefreshTokenRepository;
 import com.menta.auth.application.port.out.TokenHasher;
+import com.menta.auth.application.port.out.UserAdminRepository;
+import com.menta.auth.application.port.out.UserAuditRepository;
+import com.menta.auth.application.usecase.ActivationTokenIssuer;
+import com.menta.auth.application.usecase.GetCurrentUserUseCaseImpl;
+import com.menta.auth.application.usecase.ListUsersUseCaseImpl;
+import com.menta.auth.application.usecase.ResolveUserDisplayNamesUseCaseImpl;
 import com.menta.auth.domain.repository.UserRepository;
 import com.menta.auth.infrastructure.activation.AesGcmActivationDeliveryCipher;
 import com.menta.auth.infrastructure.activation.RedisActivationRateLimitPort;
@@ -50,6 +61,8 @@ import com.menta.auth.infrastructure.security.LoggingLoginAttemptAuditPort;
 import com.menta.auth.infrastructure.security.RedisLoginRateLimitPort;
 import com.menta.auth.infrastructure.security.Sha256TokenHasher;
 import com.menta.auth.infrastructure.transaction.TransactionalActivateAccountUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalChangeUserRoleUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalCreateUserUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLoginUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLogoutUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalRefreshTokenUseCase;
@@ -99,7 +112,7 @@ class AuthConfigurationTest {
         ReflectionTestUtils.setField(configuration, "jwtBase64Secret", VALID_JWT_SECRET);
         ReflectionTestUtils.setField(configuration, "accessTokenTtlSeconds", 900L);
 
-        AccessTokenIssuer issuer = configuration.accessTokenIssuer();
+        AccessTokenIssuer issuer = configuration.accessTokenIssuer(mock(Clock.class));
 
         assertThat(issuer).isInstanceOf(JwtService.class);
     }
@@ -139,10 +152,8 @@ class AuthConfigurationTest {
     @Test
     void wires_the_register_user_use_case_bean() {
         RegisterUserUseCase useCase = configuration.registerUserUseCase(
-            mock(UserRepository.class), mock(PasswordEncoderPort.class),
-            mock(ActivationTokenRepository.class), mock(ActivationTokenGenerator.class),
-            mock(ActivationTokenHasher.class), mock(ActivationDeliveryCipher.class),
-            mock(ActivationRateLimitPort.class), mock(OutboxAppender.class), mock(Clock.class)
+            mock(UserRepository.class), mock(PasswordEncoderPort.class), mock(ActivationRateLimitPort.class),
+            mock(ActivationTokenIssuer.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(TransactionalRegisterUserUseCase.class);
@@ -152,7 +163,7 @@ class AuthConfigurationTest {
     void wires_the_activate_account_use_case_bean() {
         ActivateAccountUseCase useCase = configuration.activateAccountUseCase(
             mock(ActivationTokenRepository.class), mock(ActivationTokenHasher.class),
-            mock(UserRepository.class), mock(Clock.class)
+            mock(UserRepository.class), mock(PasswordEncoderPort.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(TransactionalActivateAccountUseCase.class);
@@ -171,10 +182,8 @@ class AuthConfigurationTest {
     @Test
     void wires_the_resend_activation_use_case_bean() {
         ResendActivationUseCase useCase = configuration.resendActivationUseCase(
-            mock(UserRepository.class), mock(ActivationTokenRepository.class),
-            mock(ActivationTokenGenerator.class), mock(ActivationTokenHasher.class),
-            mock(ActivationDeliveryCipher.class), mock(ActivationRateLimitPort.class),
-            mock(OutboxAppender.class), mock(Clock.class)
+            mock(UserRepository.class), mock(ActivationTokenRepository.class), mock(ActivationRateLimitPort.class),
+            mock(ActivationTokenIssuer.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(TransactionalResendActivationUseCase.class);
@@ -247,6 +256,58 @@ class AuthConfigurationTest {
     }
 
     @Test
+    void wires_the_change_user_role_use_case_bean() {
+        ChangeUserRoleUseCase useCase = configuration.changeUserRoleUseCase(
+            mock(UserAdminRepository.class), mock(UserRepository.class), mock(RefreshTokenRepository.class),
+            mock(OutboxAppender.class), mock(UserAuditRepository.class), mock(Clock.class)
+        );
+
+        assertThat(useCase).isInstanceOf(TransactionalChangeUserRoleUseCase.class);
+    }
+
+    @Test
+    void wires_the_activation_token_issuer_bean() {
+        ActivationTokenIssuer issuer = configuration.activationTokenIssuer(
+            mock(ActivationTokenRepository.class), mock(ActivationTokenGenerator.class),
+            mock(ActivationTokenHasher.class), mock(ActivationDeliveryCipher.class), mock(OutboxAppender.class)
+        );
+
+        assertThat(issuer).isNotNull();
+    }
+
+    @Test
+    void wires_the_create_user_use_case_bean() {
+        CreateUserUseCase useCase = configuration.createUserUseCase(
+            mock(UserRepository.class), mock(PasswordEncoderPort.class), mock(ActivationTokenIssuer.class),
+            mock(UserAuditRepository.class), mock(Clock.class)
+        );
+
+        assertThat(useCase).isInstanceOf(TransactionalCreateUserUseCase.class);
+    }
+
+    @Test
+    void wires_the_list_users_use_case_bean() {
+        ListUsersUseCase useCase = configuration.listUsersUseCase(mock(UserAdminRepository.class));
+
+        assertThat(useCase).isInstanceOf(ListUsersUseCaseImpl.class);
+    }
+
+    @Test
+    void wires_the_get_current_user_use_case_bean() {
+        GetCurrentUserUseCase useCase = configuration.getCurrentUserUseCase(mock(UserRepository.class));
+
+        assertThat(useCase).isInstanceOf(GetCurrentUserUseCaseImpl.class);
+    }
+
+    @Test
+    void wires_the_resolve_user_display_names_use_case_bean() {
+        ResolveUserDisplayNamesUseCase useCase =
+            configuration.resolveUserDisplayNamesUseCase(mock(UserAdminRepository.class));
+
+        assertThat(useCase).isInstanceOf(ResolveUserDisplayNamesUseCaseImpl.class);
+    }
+
+    @Test
     void wires_the_login_rate_limit_port_bean() {
         LoginRateLimitPort port = configuration.loginRateLimitPort(redisTemplateMock(), 10, 50, 900);
 
@@ -265,7 +326,8 @@ class AuthConfigurationTest {
         LoginUseCase useCase = configuration.loginUseCase(
             mock(UserRepository.class), mock(PasswordEncoderPort.class), mock(AccessTokenIssuer.class),
             mock(TokenHasher.class), mock(RefreshTokenRepository.class),
-            mock(AuthDegradedGuard.class), mock(LoginRateLimitPort.class), mock(LoginAttemptAuditPort.class)
+            mock(AuthDegradedGuard.class), mock(LoginRateLimitPort.class), mock(LoginAttemptAuditPort.class),
+            mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(TransactionalLoginUseCase.class);
@@ -275,7 +337,7 @@ class AuthConfigurationTest {
     void wires_the_refresh_token_use_case_bean() {
         RefreshTokenUseCase useCase = configuration.refreshTokenUseCase(
             mock(UserRepository.class), mock(RefreshTokenRepository.class), mock(AccessTokenIssuer.class),
-            mock(TokenHasher.class), mock(OutboxAppender.class), mock(AuthDegradedGuard.class)
+            mock(TokenHasher.class), mock(OutboxAppender.class), mock(AuthDegradedGuard.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(TransactionalRefreshTokenUseCase.class);
@@ -285,7 +347,7 @@ class AuthConfigurationTest {
     void wires_the_logout_use_case_bean() {
         LogoutUseCase useCase = configuration.logoutUseCase(
             mock(UserRepository.class), mock(RefreshTokenRepository.class), mock(TokenHasher.class),
-            mock(OutboxAppender.class), mock(AuthDegradedGuard.class)
+            mock(OutboxAppender.class), mock(AuthDegradedGuard.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(TransactionalLogoutUseCase.class);

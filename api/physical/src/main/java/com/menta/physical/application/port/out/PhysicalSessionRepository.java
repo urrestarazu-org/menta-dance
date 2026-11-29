@@ -1,9 +1,11 @@
 package com.menta.physical.application.port.out;
 
+import com.menta.physical.application.dto.SessionWithCourse;
 import com.menta.physical.domain.model.CourseId;
 import com.menta.physical.domain.model.PhysicalSession;
 import com.menta.physical.domain.model.SessionId;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,6 +32,15 @@ public interface PhysicalSessionRepository {
      */
     List<PhysicalSession> findManaged(CourseId courseId, Instant from, Instant to);
 
+    /**
+     * Management read across every course: each session starting in the half-open range {@code
+     * [from, to)}, whatever its status or its course's status, with the live availability counts and
+     * the course data staff listings need, resolved in one query.
+     *
+     * <p>Ordered by start time, then course title, then session id, so the order is total.
+     */
+    List<SessionWithCourse> findManagedAcrossCourses(Instant from, Instant to);
+
     /** Finds a session by id, whatever its status, with live availability counts. */
     Optional<PhysicalSession> findById(SessionId sessionId);
 
@@ -44,6 +55,15 @@ public interface PhysicalSessionRepository {
      * already carry assignments.
      */
     List<PhysicalSession> saveAll(List<PhysicalSession> sessions);
+
+    /**
+     * Finds which of the given instants already have a session of the course, whatever the status of
+     * that session: a {@code CANCELLED} session still counts as existing (#743).
+     *
+     * <p>Compares the exact UTC instant. Returns the matching instants sorted ascending, each at
+     * most once for a course; an empty candidate collection yields an empty list.
+     */
+    List<Instant> findExistingScheduledAt(CourseId courseId, Collection<Instant> candidates);
 
     /**
      * US-PHYSICAL-005 escenario 4: a course may not be deactivated while it

@@ -4,16 +4,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.menta.auth.domain.model.Role;
 import com.menta.auth.domain.model.UserStatus;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class UserJpaEntityTest {
 
     private static final UUID ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
-    private static final LocalDateTime CREATED_AT = LocalDateTime.of(2026, 8, 16, 12, 0);
-    private static final LocalDateTime UPDATED_AT = LocalDateTime.of(2026, 8, 16, 13, 0);
+    private static final Instant CREATED_AT = Instant.parse("2026-08-16T12:00:00Z");
+    private static final Instant UPDATED_AT = Instant.parse("2026-08-16T13:00:00Z");
     private static final LocalDate BIRTH_DATE = LocalDate.of(1990, 5, 17);
 
     @Test
@@ -50,8 +51,8 @@ class UserJpaEntityTest {
         entity.setPasswordHash("new-hash");
         entity.setRole(Role.ADMIN);
         entity.setStatus(UserStatus.LOCKED);
-        entity.setCreatedAt(CREATED_AT.plusDays(1));
-        entity.setUpdatedAt(UPDATED_AT.plusDays(1));
+        entity.setCreatedAt(CREATED_AT.plus(Duration.ofDays(1)));
+        entity.setUpdatedAt(UPDATED_AT.plus(Duration.ofDays(1)));
         entity.setTokenVersion(2L);
         entity.setFirstName("Grace");
         entity.setLastName("Hopper");
@@ -63,12 +64,48 @@ class UserJpaEntityTest {
         assertThat(entity.getPasswordHash()).isEqualTo("new-hash");
         assertThat(entity.getRole()).isEqualTo(Role.ADMIN);
         assertThat(entity.getStatus()).isEqualTo(UserStatus.LOCKED);
-        assertThat(entity.getCreatedAt()).isEqualTo(CREATED_AT.plusDays(1));
-        assertThat(entity.getUpdatedAt()).isEqualTo(UPDATED_AT.plusDays(1));
+        assertThat(entity.getCreatedAt()).isEqualTo(CREATED_AT.plus(Duration.ofDays(1)));
+        assertThat(entity.getUpdatedAt()).isEqualTo(UPDATED_AT.plus(Duration.ofDays(1)));
         assertThat(entity.getTokenVersion()).isEqualTo(2L);
         assertThat(entity.getFirstName()).isEqualTo("Grace");
         assertThat(entity.getLastName()).isEqualTo("Hopper");
         assertThat(entity.getPhone()).isEqualTo("+12025550100");
         assertThat(entity.getBirthDate()).isEqualTo(BIRTH_DATE.plusDays(1));
+    }
+
+    @Test
+    void the_demo_flag_defaults_to_false_and_is_supplied_by_the_demo_constructor() {
+        UserJpaEntity regular = new UserJpaEntity(
+            ID, "student@example.com", "hashed-password", Role.STUDENT, UserStatus.ACTIVE,
+            CREATED_AT, UPDATED_AT, 1L, null, null, null, null
+        );
+        UserJpaEntity demo = new UserJpaEntity(
+            ID, "demo@example.com", "hashed-password", Role.STUDENT, UserStatus.ACTIVE,
+            CREATED_AT, UPDATED_AT, 1L, null, null, null, null, true
+        );
+
+        assertThat(regular.isDemo()).isFalse();
+        assertThat(demo.isDemo()).isTrue();
+
+        regular.setDemo(true);
+        assertThat(regular.isDemo()).isTrue();
+    }
+
+    @Test
+    void the_must_set_password_marker_defaults_to_false_and_is_supplied_by_its_constructor() {
+        UserJpaEntity regular = new UserJpaEntity(
+            ID, "student@example.com", "hashed-password", Role.STUDENT, UserStatus.ACTIVE,
+            CREATED_AT, UPDATED_AT, 1L, null, null, null, null, false
+        );
+        UserJpaEntity invited = new UserJpaEntity(
+            ID, "staff@example.com", "unusable-hash", Role.INSTRUCTOR, UserStatus.PENDING_ACTIVATION,
+            CREATED_AT, UPDATED_AT, 1L, "Ada", "Lovelace", null, null, false, true
+        );
+
+        assertThat(regular.isMustSetPassword()).isFalse();
+        assertThat(invited.isMustSetPassword()).isTrue();
+
+        invited.setMustSetPassword(false);
+        assertThat(invited.isMustSetPassword()).isFalse();
     }
 }

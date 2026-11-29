@@ -26,6 +26,7 @@ import com.menta.billing.application.port.out.PaymentProviderPort;
 import com.menta.billing.domain.model.Money;
 import com.menta.billing.domain.model.Payment;
 import com.menta.billing.domain.model.PaymentId;
+import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PaymentTarget;
 import com.menta.billing.domain.model.PlanStatus;
 import com.menta.billing.domain.model.Subscription;
@@ -46,7 +47,6 @@ import com.menta.shared.domain.vo.Email;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -130,7 +130,8 @@ class PaymentAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegrat
 
     private UUID seedStudent() {
         User user = User.create(
-            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT
+            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -138,7 +139,8 @@ class PaymentAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegrat
 
     private UUID seedAdmin() {
         User user = User.create(
-            Email.of("admin-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.ADMIN
+            Email.of("admin-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.ADMIN,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -163,7 +165,8 @@ class PaymentAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegrat
         PaymentId paymentId = PaymentId.generate();
         Payment payment = Payment.awaitingManualVerification(
             paymentId, ownerId, Money.of(PLAN_PRICE, "ARS"), "SUB-" + paymentId,
-            "0000003100000000000000", new PaymentTarget.Virtual(planId.toString()), Instant.now()
+            "0000003100000000000000", PaymentMethod.BANK_TRANSFER,
+            new PaymentTarget.Virtual(planId.toString()), Instant.now()
         );
         paymentRepository.save(PaymentJpaMapper.toEntity(payment));
         subscriptionRepository.save(SubscriptionJpaMapper.toEntity(Subscription.pendingCheckout(
@@ -176,7 +179,7 @@ class PaymentAdminResolutionIntegrationTest extends AbstractBillingMySqlIntegrat
     private static User principal(UUID userId, Role role) {
         return new User(
             UserId.of(userId), Email.of("token-" + UUID.randomUUID() + "@example.com"), "hash", role,
-            UserStatus.ACTIVE, LocalDateTime.now(), LocalDateTime.now()
+            UserStatus.ACTIVE, Instant.now(), Instant.now()
         );
     }
 

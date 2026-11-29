@@ -3,6 +3,7 @@ package com.menta.virtual.infrastructure.persistence.adapter;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.menta.virtual.domain.model.CourseId;
@@ -77,5 +78,35 @@ class VirtualLessonRepositoryAdapterTest {
         when(jpaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         assertThat(adapter.save(lesson).getTitle()).isEqualTo("L1");
+    }
+
+    @Test
+    void delete_removes_the_lesson_by_id() {
+        UUID id = UUID.randomUUID();
+
+        adapter.delete(LessonId.of(id));
+
+        verify(jpaRepository).deleteById(id);
+    }
+
+    @Test
+    void find_all_with_video_maps_every_lesson_that_has_a_video() {
+        UUID moduleId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        when(jpaRepository.findAllWithVideo()).thenReturn(List.of(entity(UUID.randomUUID(), moduleId, courseId)));
+
+        assertThat(adapter.findAllWithVideo()).hasSize(1);
+    }
+
+    @Test
+    void find_by_video_id_maps_every_lesson_that_uses_the_video() {
+        UUID moduleId = UUID.randomUUID();
+        UUID courseId = UUID.randomUUID();
+        when(jpaRepository.findByVideoId("v")).thenReturn(List.of(
+            entity(UUID.randomUUID(), moduleId, courseId), entity(UUID.randomUUID(), moduleId, courseId)
+        ));
+
+        assertThat(adapter.findByVideoId("v")).hasSize(2)
+            .allSatisfy(lesson -> assertThat(lesson.getVideoId()).isEqualTo("v"));
     }
 }

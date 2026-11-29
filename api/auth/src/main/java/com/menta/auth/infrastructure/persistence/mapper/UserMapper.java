@@ -17,7 +17,8 @@ public final class UserMapper {
     }
 
     /**
-     * Maps the user to its JPA entity, including status, token version and profile (null columns when absent).
+     * Maps the user to its JPA entity, including status, token version, demo and must-set-password markers and
+     * profile (null columns when absent).
      *
      * @return the entity, or null when {@code user} is null
      */
@@ -40,7 +41,9 @@ public final class UserMapper {
             profile == null ? null : profile.firstName(),
             profile == null ? null : profile.lastName(),
             profile == null ? null : profile.phone(),
-            profile == null ? null : profile.birthDate()
+            profile == null ? null : profile.birthDate(),
+            user.isDemo(),
+            user.isMustSetPassword()
         );
     }
 
@@ -63,13 +66,18 @@ public final class UserMapper {
             entity.getCreatedAt(),
             entity.getUpdatedAt(),
             entity.getTokenVersion(),
-            toProfile(entity)
+            toProfile(entity),
+            entity.isDemo(),
+            entity.isMustSetPassword()
         );
     }
 
-    /** A row without the required profile columns belongs to an account that never had a profile. */
+    /**
+     * A row without the names belongs to an account that never had a profile; the phone is optional, since the
+     * accounts an administrator creates have none.
+     */
     private static UserProfile toProfile(UserJpaEntity entity) {
-        if (entity.getFirstName() == null || entity.getLastName() == null || entity.getPhone() == null) {
+        if (entity.getFirstName() == null || entity.getLastName() == null) {
             return null;
         }
         return new UserProfile(

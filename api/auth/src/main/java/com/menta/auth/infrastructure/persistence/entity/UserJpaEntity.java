@@ -8,8 +8,8 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.Setter;
@@ -41,10 +41,10 @@ public class UserJpaEntity {
     private UserStatus status;
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     @Column(name = "updated_at", nullable = false)
-    private LocalDateTime updatedAt;
+    private Instant updatedAt;
 
     @Column(name = "token_version", nullable = false)
     private long tokenVersion;
@@ -71,6 +71,18 @@ public class UserJpaEntity {
     @Column(name = "birth_date")
     private LocalDate birthDate;
 
+    /** Demo/test account marker (V28); such accounts receive no outgoing email. */
+    @Getter
+    @Setter
+    @Column(name = "demo", nullable = false)
+    private boolean demo;
+
+    /** The holder has not chosen a password yet; the stored hash is an unusable placeholder (V30, #378). */
+    @Getter
+    @Setter
+    @Column(name = "must_set_password", nullable = false)
+    private boolean mustSetPassword;
+
     // JPA requires default constructor
     protected UserJpaEntity() {
     }
@@ -81,13 +93,52 @@ public class UserJpaEntity {
         String passwordHash,
         Role role,
         UserStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt,
+        Instant createdAt,
+        Instant updatedAt,
         long tokenVersion,
         String firstName,
         String lastName,
         String phone,
         LocalDate birthDate
+    ) {
+        this(id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion,
+            firstName, lastName, phone, birthDate, false);
+    }
+
+    public UserJpaEntity(
+        UUID id,
+        String email,
+        String passwordHash,
+        Role role,
+        UserStatus status,
+        Instant createdAt,
+        Instant updatedAt,
+        long tokenVersion,
+        String firstName,
+        String lastName,
+        String phone,
+        LocalDate birthDate,
+        boolean demo
+    ) {
+        this(id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion,
+            firstName, lastName, phone, birthDate, demo, false);
+    }
+
+    public UserJpaEntity(
+        UUID id,
+        String email,
+        String passwordHash,
+        Role role,
+        UserStatus status,
+        Instant createdAt,
+        Instant updatedAt,
+        long tokenVersion,
+        String firstName,
+        String lastName,
+        String phone,
+        LocalDate birthDate,
+        boolean demo,
+        boolean mustSetPassword
     ) {
         this.id = id;
         this.email = email;
@@ -101,6 +152,8 @@ public class UserJpaEntity {
         this.lastName = lastName;
         this.phone = phone;
         this.birthDate = birthDate;
+        this.demo = demo;
+        this.mustSetPassword = mustSetPassword;
     }
 
     // Getters and setters
@@ -144,19 +197,19 @@ public class UserJpaEntity {
         this.status = status;
     }
 
-    public LocalDateTime getCreatedAt() {
+    public Instant getCreatedAt() {
         return createdAt;
     }
 
-    public void setCreatedAt(LocalDateTime createdAt) {
+    public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
     }
 
-    public LocalDateTime getUpdatedAt() {
+    public Instant getUpdatedAt() {
         return updatedAt;
     }
 
-    public void setUpdatedAt(LocalDateTime updatedAt) {
+    public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
     }
 

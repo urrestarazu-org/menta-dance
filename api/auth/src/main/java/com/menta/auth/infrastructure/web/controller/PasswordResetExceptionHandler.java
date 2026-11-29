@@ -1,22 +1,18 @@
 package com.menta.auth.infrastructure.web.controller;
 
+import com.menta.auth.domain.exception.AuthDegradedException;
 import com.menta.auth.domain.exception.PasswordResetRateLimitedException;
 import com.menta.auth.domain.exception.PasswordResetTokenAlreadyUsedException;
 import com.menta.auth.domain.exception.PasswordResetTokenExpiredException;
 import com.menta.auth.domain.exception.PasswordResetTokenNotFoundException;
 import com.menta.auth.domain.exception.SamePasswordException;
 import com.menta.auth.domain.exception.WeakPasswordException;
-import com.menta.auth.domain.model.PasswordPolicyViolation;
 import com.menta.auth.infrastructure.web.ProblemDetails;
-import java.util.EnumMap;
-import java.util.Map;
-import java.util.stream.Collectors;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -35,13 +31,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice(annotations = PublicPasswordResetEndpoint.class)
 public class PasswordResetExceptionHandler {
 
-    private static final Map<PasswordPolicyViolation, String> VIOLATION_MESSAGES = new EnumMap<>(
-        Map.of(
-            PasswordPolicyViolation.TOO_SHORT, "al menos 8 caracteres",
-            PasswordPolicyViolation.MISSING_UPPERCASE, "al menos una mayúscula",
-            PasswordPolicyViolation.MISSING_DIGIT, "al menos un número"
-        )
-    );
+    private static final String RETRY_AFTER_DEGRADED_SECONDS = "30";
 
     @ExceptionHandler(PasswordResetRateLimitedException.class)
     ResponseEntity<ProblemDetail> rateLimited(PasswordResetRateLimitedException exception) {
@@ -52,6 +42,22 @@ public class PasswordResetExceptionHandler {
             .body(ProblemDetails.body(
                 HttpStatus.TOO_MANY_REQUESTS,
                 "Demasiados intentos; reintentá más tarde.",
+                exception.getErrorCode()
+            ));
+    }
+
+    /**
+     * Fail-closed answer when the Redis-backed rate limiter is unavailable: the limiter guards an endpoint that
+     * sends email, so an outage must refuse the request rather than skip the limit.
+     */
+    @ExceptionHandler(AuthDegradedException.class)
+    ResponseEntity<ProblemDetail> degraded(AuthDegradedException exception) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .header(HttpHeaders.RETRY_AFTER, RETRY_AFTER_DEGRADED_SECONDS)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(ProblemDetails.body(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "La autenticación no está disponible temporalmente.",
                 exception.getErrorCode()
             ));
     }
@@ -79,13 +85,8 @@ public class PasswordResetExceptionHandler {
 
     @ExceptionHandler(WeakPasswordException.class)
     ResponseEntity<ProblemDetail> weakPassword(WeakPasswordException exception) {
-        String violations = exception.getViolations().stream()
-            .map(VIOLATION_MESSAGES::get)
-            .collect(Collectors.joining(", "));
         return ProblemDetails.response(
-            HttpStatus.BAD_REQUEST,
-            "La contraseña no cumple los requisitos: " + violations + ".",
-            exception.getErrorCode()
+            HttpStatus.BAD_REQUEST, PasswordPolicyMessages.detailOf(exception), exception.getErrorCode()
         );
     }
 
@@ -95,18 +96,6 @@ public class PasswordResetExceptionHandler {
             HttpStatus.BAD_REQUEST,
             "La nueva contraseña debe ser diferente a la actual.",
             exception.getErrorCode()
-        );
-    }
-
-    /**
-     * Maps bean-validation failures (e.g. malformed email, blank fields) to a generic RFC 9457
-     * problem instead of falling through to Spring's default error handler, which would echo the
-     * raw field messages back to the client.
-     */
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    ResponseEntity<ProblemDetail> invalidRequestBody(MethodArgumentNotValidException exception) {
-        return ProblemDetails.response(
-            HttpStatus.BAD_REQUEST, "La solicitud contiene datos inválidos.", "INVALID_REQUEST"
         );
     }
 }

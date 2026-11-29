@@ -38,6 +38,10 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *     (any role) (#52, US-VIRTUAL-005; unmapped otherwise, which would fall
  *     through to anyRequest()'s permissive default grant — same
  *     explicit-matcher reasoning as #130's DELETE rule below).
+ *   - GET /api/v1/virtual/courses/me/in-progress → authenticated (any role)
+ *     (#765; the caller's own in-progress courses, the user id comes from
+ *     the JWT principal. Not covered by the course-progress rule above and
+ *     unmapped otherwise, same explicit-matcher reasoning).
  *   - /api/v1/auth/login and /api/v1/auth/refresh → permitAll (controllers handle credentials).
  *   - /api/v1/auth/logout → authenticated Bearer access token required.
  *   - /api/v1/auth/forgot-password and /api/v1/auth/reset-password → permitAll
@@ -83,6 +87,10 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *   - DELETE /api/v1/admin/billing/subscriptions/{subscriptionId} → ADMIN
  *     (US-BILLING-011, #130; already covered by the generic
  *     /api/v1/admin/** rule below — no separate matcher needed.)
+ *   - POST /api/v1/admin/billing/plans → ADMIN
+ *     (#762; an admin creates a billing plan. Same as the rule above: the
+ *     generic /api/v1/admin/** rule below covers it, pinned by
+ *     SecurityConfigTest.)
  *   - /api/v1/catalog/courses and /api/v1/catalog/courses/** → permitAll
  *     (#95; public course catalog composed from Physical/Virtual, no
  *     account required to browse).
@@ -107,7 +115,8 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *     (#31, US-BILLING-003, design C9; the payment's owner reads their own
  *     status, resolved from the token. A single-segment wildcard can never
  *     match the two-segment webhook path above, so both rules stay mutually
- *     exclusive regardless of declaration order).
+ *     exclusive regardless of declaration order). The same wildcard also gates
+ *     GET /api/v1/billing/payments/me (#767), the student's own payments.
  *   - GET /api/v1/physical/attendance/me        → authenticated (any role)
  *     (#39, US-PHYSICAL-002 P1; the acting student reads their OWN month —
  *     the student id comes from the JWT principal, this endpoint has no
@@ -127,6 +136,11 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *     C1, never by this matcher).
  *   - /actuator/health                          → permitAll
  *   - /api/v1/users/register                    → permitAll (public registration; PR2 contract)
+ *   - GET /api/v1/users/me                      → authenticated (any role)
+ *     (#749; the caller reads their OWN account — the user id comes from the
+ *     JWT principal, this endpoint has no userId parameter to abuse. Otherwise
+ *     unmapped, so it would fall through to anyRequest()'s permissive default
+ *     grant).
  *   - /api/v1/admin/physical/courses/**         → ADMIN or INSTRUCTOR
  *     (#42; a PROFESOR manages their own courses under the admin prefix —
  *     evaluated before the generic /api/v1/admin/** rule below, since
@@ -135,6 +149,14 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *     touching a course they don't own — is checked in the use case, not
  *     here; this rule only proves the caller is one of the two roles that
  *     may reach the controller at all).
+ *   - GET /api/v1/admin/physical/sessions       → ADMIN, INSTRUCTOR or RECEPTIONIST
+ *     (#355; the staff listing of a day's sessions across every course. Exact method and
+ *     path only: it opens nothing else under /admin/physical/sessions/**, and must be
+ *     declared before that rule below since first match wins).
+ *   - GET /api/v1/admin/physical/sessions/{sessionId}/roster → ADMIN, INSTRUCTOR or RECEPTIONIST
+ *     (#355; who holds a confirmed spot in a session and who already checked in, so the front
+ *     desk knows whom to check in. Exact method and single-segment pattern: nothing else under
+ *     /admin/physical/sessions/** opens, and it must come before that rule below).
  *   - /api/v1/admin/physical/sessions/**        → ADMIN or INSTRUCTOR
  *     (#43; updating a session lives under a DIFFERENT top-level prefix
  *     than /admin/physical/courses/** above — that matcher does not cover
@@ -155,6 +177,14 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *     sessions, same first-match-wins ordering rationale. Ownership of the
  *     specific course a module/lesson belongs to is checked in the use
  *     case, never here.)
+ *   - GET /api/v1/admin/virtual/videos          → ADMIN or INSTRUCTOR
+ *   - PUT /api/v1/admin/virtual/videos/{videoId} → ADMIN or INSTRUCTOR
+ *     (#840 / #841, ADR-0049: the listing and the rename. Which videos an INSTRUCTOR sees or may rename is decided
+ *     in the use case.)
+ *   - GET /api/v1/admin/virtual/videos/{videoId}/stream → ADMIN or INSTRUCTOR (#864: the signed preview URL of any
+ *     video of the library; no ownership check, since an instructor sees the whole library since #861.)
+ *   - DELETE /api/v1/admin/virtual/videos/{videoId} → ADMIN only (#841, decision of #832: an instructor never
+ *     deletes a video; the rest of the prefix stays ADMIN-only via /api/v1/admin/**.)
  *   - PUT /api/v1/billing/physical/courses/{courseId}/pricing → ADMIN or
  *     INSTRUCTOR (US-BILLING-009, #37; the GET permitAll rule above covers
  *     the same path for reads — Spring Security matches per-HTTP-method, so
@@ -205,6 +235,13 @@ public class SecurityConfig {
                 // authentication (see that rule's comment further down).
                 .requestMatchers(
                     HttpMethod.GET, "/api/v1/virtual/courses/*/progress"
+                ).authenticated()
+                // #765: the caller's own in-progress courses (the user id comes from the
+                // token). The rule above never matches this path (its last segment is
+                // in-progress, not progress), so without this entry it would also fall
+                // through to anyRequest()'s permissive default grant.
+                .requestMatchers(
+                    HttpMethod.GET, "/api/v1/virtual/courses/me/in-progress"
                 ).authenticated()
                 // Login and refresh authenticate their own credentials. Logout requires
                 // a valid access Bearer token, while its refresh is supplied separately.
@@ -257,7 +294,8 @@ public class SecurityConfig {
                 // extra /mercadopago/webhook suffix) nor the /proof matcher immediately above
                 // (different HTTP method — Spring Security matches per method), so all three rules
                 // stay mutually exclusive regardless of declaration order — verified end-to-end by
-                // SecurityConfigTest.
+                // SecurityConfigTest. #767: it also gates GET .../payments/me (one segment), the
+                // student's own payments — pinned by SecurityConfigTest too.
                 .requestMatchers(HttpMethod.GET, "/api/v1/billing/payments/*").authenticated()
                 // #33, US-BILLING-005 (design C5/C6): the signed-token proof viewer. permitAll is the
                 // credential decision, not an absence of one — the HMAC token in ?token= IS the credential
@@ -314,10 +352,26 @@ public class SecurityConfig {
                     .hasAnyRole("ADMIN", "INSTRUCTOR")
                 .requestMatchers("/actuator/health").permitAll()
                 .requestMatchers("/api/v1/users/register").permitAll()
+                // #749: any authenticated user reads their OWN account. The user id comes from the
+                // JWT principal; this endpoint has no userId parameter to abuse. Required because
+                // anyRequest() below defers to RoleAuthorizationManager, which grants unmapped paths
+                // regardless of authentication.
+                .requestMatchers(HttpMethod.GET, "/api/v1/users/me").authenticated()
                 // #42: ADMIN and INSTRUCTOR share this prefix; ownership of a specific
                 // course is enforced in the use case, not here. Must be declared before
                 // the generic /api/v1/admin/** rule below — first match wins.
                 .requestMatchers("/api/v1/admin/physical/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                // #355: the staff day listing. EXACT method and path: reception may read the day's
+                // sessions to find who to check in, but must not reach anything else under
+                // /sessions/** (the PATCH below stays ADMIN or INSTRUCTOR). Declared before the
+                // /sessions/** rule — first match wins.
+                .requestMatchers(HttpMethod.GET, "/api/v1/admin/physical/sessions")
+                    .hasAnyRole("ADMIN", "INSTRUCTOR", "RECEPTIONIST")
+                // #355: the roster of one session. Same reasoning, one wildcard segment for the
+                // session id and the exact GET method, so reception still cannot PATCH or read the
+                // session itself. Declared before the /sessions/** rule below.
+                .requestMatchers(HttpMethod.GET, "/api/v1/admin/physical/sessions/*/roster")
+                    .hasAnyRole("ADMIN", "INSTRUCTOR", "RECEPTIONIST")
                 // #43: different top-level prefix than /courses/** above — needs its own
                 // matcher, same first-match-wins ordering rationale.
                 .requestMatchers("/api/v1/admin/physical/sessions/**").hasAnyRole("ADMIN", "INSTRUCTOR")
@@ -330,6 +384,18 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/admin/virtual/courses/**").hasAnyRole("ADMIN", "INSTRUCTOR")
                 .requestMatchers("/api/v1/admin/virtual/modules/**").hasAnyRole("ADMIN", "INSTRUCTOR")
                 .requestMatchers("/api/v1/admin/virtual/lessons/**").hasAnyRole("ADMIN", "INSTRUCTOR")
+                // #840 / #841, ADR-0049: the video listing and the rename are opened to INSTRUCTOR, each by its exact
+                // method and path; ownership of what an instructor sees or renames is resolved in the use case,
+                // never here. The delete is declared ADMIN-only on purpose (decision of #832), so that it stays
+                // so even if the generic rule below ever changes; any other method or path of the prefix falls
+                // under that generic /api/v1/admin/** ADMIN rule.
+                .requestMatchers(HttpMethod.GET, "/api/v1/admin/virtual/videos").hasAnyRole("ADMIN", "INSTRUCTOR")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/admin/virtual/videos/*").hasAnyRole("ADMIN", "INSTRUCTOR")
+                // #864: the preview URL of any video of the library (GET only), for both roles; nothing of the
+                // lessons or their owners takes part, so there is no ownership check behind it.
+                .requestMatchers(HttpMethod.GET, "/api/v1/admin/virtual/videos/*/stream")
+                    .hasAnyRole("ADMIN", "INSTRUCTOR")
+                .requestMatchers(HttpMethod.DELETE, "/api/v1/admin/virtual/videos/*").hasRole("ADMIN")
                 // US-BILLING-009, #37: PUT restricted to ADMIN/INSTRUCTOR; the GET rule
                 // above already covers this same path for reads (per-HTTP-method matching).
                 .requestMatchers(

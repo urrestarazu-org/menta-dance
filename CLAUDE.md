@@ -29,7 +29,7 @@ menta-dance/
 
 - **API/BFF**: Java 21, Spring Boot 3, Gradle (Kotlin DSL)
 - **Android**: Kotlin, Jetpack Compose, Hilt, Clean Architecture (`presentation/domain/data/di`)
-- **Base de datos**: MySQL 8.0
+- **Base de datos**: MySQL 8.4 LTS
 - **Testing**: JUnit 5, Mockito, Testcontainers, ArchUnit
 
 ## Clean Architecture (Obligatoria)
@@ -91,6 +91,23 @@ etc.) sobre getters/setters/constructores escritos a mano en código **nuevo**.
   boilerplate de getters/setters/constructores en clases mutables (ej.
   entidades JPA) o con inyección de dependencias (`@RequiredArgsConstructor`
   en casos de uso), no reemplaza a `record` donde `record` ya encaja.
+
+### Fechas y horas
+
+**Regla** (vigente desde 2026-11-12, [ADR-0048](docs/adr/0048-fechas-del-backend-en-utc.md)):
+todas las fechas y horas del **backend** van en **UTC**; los clientes (BFF y Android) son los que
+convierten a la zona del usuario.
+
+- Un momento del tiempo es un `Instant` (en los contratos, ISO-8601 con `Z`). En código de
+  `main` del backend no usar `ZoneId`, `ZonedDateTime` ni `LocalDateTime.now()` /
+  `LocalDate.now()`: el "ahora" sale del puerto `Clock` del módulo.
+- Una consulta "del día" recibe un rango de instantes UTC (`from`, `to`) que calcula el cliente;
+  el backend no resuelve "el día" con una zona.
+- Las lecturas de `physical` ya cumplen la regla (reciben un rango UTC `from`/`to`) y los clientes
+  ya envían el rango y convierten hora y día. `auth` y `physical` toman el "ahora" siempre del puerto
+  `Clock` (salvo las clases de borde del sistema que lista el ADR). El código existente que no la cumple
+  (`Instant.now()` fuera del `Clock` en `billing`, `virtual` y `app`) es deuda listada en el ADR: no
+  copiar ese patrón.
 
 ## Comandos de Build
 

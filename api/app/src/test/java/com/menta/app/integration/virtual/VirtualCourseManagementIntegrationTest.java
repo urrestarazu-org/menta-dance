@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -87,7 +89,8 @@ class VirtualCourseManagementIntegrationTest {
 
     private UUID issueUser(Role role) {
         User user = User.create(
-            Email.of(role.name().toLowerCase() + "-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", role
+            Email.of(role.name().toLowerCase() + "-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", role,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         when(tokenBlacklistPort.isBlacklisted(anyString())).thenReturn(false);
@@ -98,7 +101,7 @@ class VirtualCourseManagementIntegrationTest {
     private String tokenFor(UUID userId, Role role) {
         User user = new User(
             UserId.of(userId), Email.of("token@example.com"), "hash", role, UserStatus.ACTIVE,
-            java.time.LocalDateTime.now(), java.time.LocalDateTime.now()
+            java.time.Instant.now(), java.time.Instant.now()
         );
         return accessTokenIssuer.issue(user).token();
     }
@@ -200,6 +203,72 @@ class VirtualCourseManagementIntegrationTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(response.getBody().get("code")).isEqualTo("COURSE_NOT_OWNED");
+    }
+
+    @Test
+    void instructor_cannot_read_the_detail_of_a_course_they_do_not_own() {
+        UUID courseId = seedCourse(UUID.randomUUID(), CourseStatus.DRAFT);
+        UUID moduleId = seedModule(courseId, 1);
+        seedCompleteLesson(moduleId, courseId);
+        UUID otherInstructorId = issueUser(Role.INSTRUCTOR);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/courses/" + courseId, HttpMethod.GET,
+            new HttpEntity<>(headersFor(otherInstructorId, Role.INSTRUCTOR)), Map.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(response.getBody().get("code")).isEqualTo("COURSE_NOT_OWNED");
+        assertThat(response.getBody()).doesNotContainKey("modules");
+    }
+
+    @Test
+    void instructor_reads_the_detail_of_their_own_course() {
+        UUID ownerId = issueUser(Role.INSTRUCTOR);
+        UUID courseId = seedCourse(ownerId, CourseStatus.DRAFT);
+        UUID moduleId = UUID.randomUUID();
+        moduleRepository.save(new VirtualModuleJpaEntity(moduleId, courseId, "Módulo 1", true, 1));
+        seedCompleteLesson(moduleId, courseId);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/courses/" + courseId, HttpMethod.GET,
+            new HttpEntity<>(headersFor(ownerId, Role.INSTRUCTOR)), Map.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<?, ?> body = response.getBody();
+        assertThat(body.get("status")).isEqualTo("DRAFT");
+        assertThat(body.get("shortDescription")).isEqualTo("corta");
+        assertThat(body.get("professorId")).isEqualTo(ownerId.toString());
+        Map<?, ?> module = (Map<?, ?>) ((List<?>) body.get("modules")).get(0);
+        assertThat(module.get("preview")).isEqualTo(true);
+        Map<?, ?> lesson = (Map<?, ?>) ((List<?>) module.get("lessons")).get(0);
+        assertThat(lesson.get("description")).isEqualTo("d");
+    }
+
+    @Test
+    void admin_reads_the_detail_of_any_course() {
+        UUID courseId = seedCourse(UUID.randomUUID(), CourseStatus.DRAFT);
+        UUID adminId = issueUser(Role.ADMIN);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/courses/" + courseId, HttpMethod.GET,
+            new HttpEntity<>(headersFor(adminId, Role.ADMIN)), Map.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void reading_the_detail_of_a_missing_course_is_404_for_an_instructor() {
+        UUID instructorId = issueUser(Role.INSTRUCTOR);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/courses/" + UUID.randomUUID(), HttpMethod.GET,
+            new HttpEntity<>(headersFor(instructorId, Role.INSTRUCTOR)), Map.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }
 
     @Test
@@ -377,6 +446,138 @@ class VirtualCourseManagementIntegrationTest {
         );
         assertThat(updateResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(updateResponse.getBody().get("free")).isEqualTo(true);
+    }
+
+    @Test
+    void update_module_with_a_negative_order_is_400_invalid_request_and_leaves_the_module_unchanged() {
+        UUID adminId = issueUser(Role.ADMIN);
+        UUID courseId = seedCourse(adminId, CourseStatus.DRAFT);
+        UUID moduleId = seedModule(courseId, 2);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/modules/" + moduleId, HttpMethod.PUT,
+            new HttpEntity<>(Map.of("order", -1), headersFor(adminId, Role.ADMIN)), Map.class
+        );
+
+        assertGenericInvalidRequest(response);
+        assertThat(moduleRepository.findById(moduleId).orElseThrow().getDisplayOrder()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"durationMinutes", "order"})
+    void update_lesson_with_a_negative_value_is_400_invalid_request_and_leaves_the_lesson_unchanged(String field) {
+        UUID adminId = issueUser(Role.ADMIN);
+        UUID courseId = seedCourse(adminId, CourseStatus.DRAFT);
+        UUID moduleId = seedModule(courseId, 0);
+        UUID lessonId = UUID.randomUUID();
+        lessonRepository.save(new VirtualLessonJpaEntity(
+            lessonId, moduleId, courseId, "L1", "d", "bunny-123", 10, false, 3
+        ));
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/lessons/" + lessonId, HttpMethod.PUT,
+            new HttpEntity<>(Map.of(field, -1), headersFor(adminId, Role.ADMIN)), Map.class
+        );
+
+        assertGenericInvalidRequest(response);
+        VirtualLessonJpaEntity stored = lessonRepository.findById(lessonId).orElseThrow();
+        assertThat(stored.getDurationMinutes()).isEqualTo(10);
+        assertThat(stored.getDisplayOrder()).isEqualTo(3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void update_lesson_with_a_blank_video_id_is_400_invalid_request_and_keeps_the_video(String blank) {
+        UUID adminId = issueUser(Role.ADMIN);
+        UUID courseId = seedCourse(adminId, CourseStatus.PUBLISHED);
+        UUID moduleId = seedModule(courseId, 0);
+        UUID lessonId = UUID.randomUUID();
+        lessonRepository.save(new VirtualLessonJpaEntity(
+            lessonId, moduleId, courseId, "L1", "d", "bunny-123", 10, false, 0
+        ));
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/lessons/" + lessonId, HttpMethod.PUT,
+            new HttpEntity<>(Map.of("videoId", blank), headersFor(adminId, Role.ADMIN)), Map.class
+        );
+
+        assertGenericInvalidRequest(response);
+        assertThat(lessonRepository.findById(lessonId).orElseThrow().getVideoId()).isEqualTo("bunny-123");
+    }
+
+    @Test
+    void update_lesson_with_a_null_or_omitted_video_id_keeps_the_video() {
+        UUID adminId = issueUser(Role.ADMIN);
+        UUID courseId = seedCourse(adminId, CourseStatus.PUBLISHED);
+        UUID moduleId = seedModule(courseId, 0);
+        UUID lessonId = UUID.randomUUID();
+        lessonRepository.save(new VirtualLessonJpaEntity(
+            lessonId, moduleId, courseId, "L1", "d", "bunny-123", 10, false, 0
+        ));
+        Map<String, Object> withNull = new java.util.HashMap<>();
+        withNull.put("videoId", null);
+        withNull.put("free", true);
+
+        ResponseEntity<Map> explicitNull = http.exchange(
+            "/api/v1/admin/virtual/lessons/" + lessonId, HttpMethod.PUT,
+            new HttpEntity<>(withNull, headersFor(adminId, Role.ADMIN)), Map.class
+        );
+        ResponseEntity<Map> omitted = http.exchange(
+            "/api/v1/admin/virtual/lessons/" + lessonId, HttpMethod.PUT,
+            new HttpEntity<>(Map.of("durationMinutes", 20), headersFor(adminId, Role.ADMIN)), Map.class
+        );
+
+        assertThat(explicitNull.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(omitted.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(omitted.getBody().get("videoId")).isEqualTo("bunny-123");
+        assertThat(lessonRepository.findById(lessonId).orElseThrow().getVideoId()).isEqualTo("bunny-123");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void create_lesson_with_a_blank_video_id_is_400_invalid_request_and_stores_nothing(String blank) {
+        UUID adminId = issueUser(Role.ADMIN);
+        UUID courseId = seedCourse(adminId, CourseStatus.DRAFT);
+        UUID moduleId = seedModule(courseId, 0);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/modules/" + moduleId + "/lessons", HttpMethod.POST,
+            new HttpEntity<>(
+                Map.of("title", "L1", "description", "d", "videoId", blank, "durationMinutes", 10, "free", false),
+                headersFor(adminId, Role.ADMIN)
+            ),
+            Map.class
+        );
+
+        assertGenericInvalidRequest(response);
+        assertThat(lessonRepository.findByModuleIdOrderByDisplayOrderAsc(moduleId)).isEmpty();
+    }
+
+    @Test
+    void create_lesson_without_a_video_id_is_a_stub_lesson_with_no_video() {
+        UUID adminId = issueUser(Role.ADMIN);
+        UUID courseId = seedCourse(adminId, CourseStatus.DRAFT);
+        UUID moduleId = seedModule(courseId, 0);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/virtual/modules/" + moduleId + "/lessons", HttpMethod.POST,
+            new HttpEntity<>(
+                Map.of("title", "L1", "description", "d", "durationMinutes", 10, "free", false),
+                headersFor(adminId, Role.ADMIN)
+            ),
+            Map.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody().get("videoId")).isNull();
+        assertThat(lessonRepository.findByModuleIdOrderByDisplayOrderAsc(moduleId))
+            .extracting(VirtualLessonJpaEntity::getVideoId).containsExactly((String) null);
+    }
+
+    private static void assertGenericInvalidRequest(ResponseEntity<Map> response) {
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody().get("code")).isEqualTo("INVALID_REQUEST");
+        assertThat(response.getBody().get("detail")).isEqualTo("La solicitud contiene datos inválidos.");
     }
 
     @Test

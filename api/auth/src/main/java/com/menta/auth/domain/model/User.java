@@ -1,7 +1,7 @@
 package com.menta.auth.domain.model;
 
 import com.menta.shared.domain.vo.Email;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -16,11 +16,18 @@ public class User {
     private String passwordHash;
     private Role role;
     private UserStatus status;
-    private LocalDateTime createdAt;
-    private LocalDateTime updatedAt;
+    private Instant createdAt;
+    private Instant updatedAt;
     private long tokenVersion;
     /** Personal data; absent for accounts that predate the profile (demo, admin, E2E and legacy rows). */
     private UserProfile profile;
+    /** Marks demo/test accounts so no outgoing email is addressed to them. Never set by registration. */
+    private boolean demo;
+    /**
+     * True while an account created by an administrator has not yet had its holder choose a password: its stored
+     * hash is a random, unusable placeholder and activation must collect the real one.
+     */
+    private boolean mustSetPassword;
 
     public User(
         UserId id,
@@ -28,10 +35,10 @@ public class User {
         String passwordHash,
         Role role,
         UserStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        Instant createdAt,
+        Instant updatedAt
     ) {
-        this(id, email, passwordHash, role, status, createdAt, updatedAt, DEFAULT_TOKEN_VERSION, null);
+        this(id, email, passwordHash, role, status, createdAt, updatedAt, DEFAULT_TOKEN_VERSION, null, false, false);
     }
 
     private User(
@@ -40,10 +47,12 @@ public class User {
         String passwordHash,
         Role role,
         UserStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt,
+        Instant createdAt,
+        Instant updatedAt,
         long tokenVersion,
-        UserProfile profile
+        UserProfile profile,
+        boolean demo,
+        boolean mustSetPassword
     ) {
         this.id = id;
         this.email = email;
@@ -54,6 +63,8 @@ public class User {
         this.updatedAt = updatedAt;
         this.tokenVersion = tokenVersion;
         this.profile = profile;
+        this.demo = demo;
+        this.mustSetPassword = mustSetPassword;
     }
 
     /** Default token_version for newly-minted auth_users rows (ADR-0025 V2 DDL). */
@@ -63,10 +74,10 @@ public class User {
      * Registers a public user that must prove email ownership before login.
      *
      * @param profile the personal data given at registration, never null
+     * @param now the creation instant, taken from the application clock (the domain has no clock of its own)
      */
-    public static User register(Email email, String passwordHash, Role role, UserProfile profile) {
+    public static User register(Email email, String passwordHash, Role role, UserProfile profile, Instant now) {
         Objects.requireNonNull(profile, "profile cannot be null");
-        LocalDateTime now = LocalDateTime.now();
         return new User(
             UserId.generate(),
             email,
@@ -76,15 +87,46 @@ public class User {
             now,
             now,
             DEFAULT_TOKEN_VERSION,
-            profile
+            profile,
+            false,
+            false
+        );
+    }
+
+    /**
+     * Creates a pending account on behalf of an administrator. The holder has not chosen a password yet: the
+     * given hash is an unusable placeholder that nobody can authenticate with, and activation must replace it.
+     *
+     * @param unusablePasswordHash a hash of a random secret that is never disclosed, never null
+     * @param profile the personal data the administrator entered, never null
+     * @param now the creation instant, taken from the application clock
+     */
+    public static User invite(
+        Email email, String unusablePasswordHash, Role role, UserProfile profile, Instant now
+    ) {
+        Objects.requireNonNull(unusablePasswordHash, "unusablePasswordHash cannot be null");
+        Objects.requireNonNull(profile, "profile cannot be null");
+        return new User(
+            UserId.generate(),
+            email,
+            unusablePasswordHash,
+            role,
+            UserStatus.PENDING_ACTIVATION,
+            now,
+            now,
+            DEFAULT_TOKEN_VERSION,
+            profile,
+            false,
+            true
         );
     }
 
     /**
      * Creates an already-active user for trusted provisioning flows.
+     *
+     * @param now the creation instant, taken from the application clock
      */
-    public static User create(Email email, String passwordHash, Role role) {
-        LocalDateTime now = LocalDateTime.now();
+    public static User create(Email email, String passwordHash, Role role, Instant now) {
         return new User(
             UserId.generate(),
             email,
@@ -94,7 +136,9 @@ public class User {
             now,
             now,
             DEFAULT_TOKEN_VERSION,
-            null
+            null,
+            false,
+            false
         );
     }
 
@@ -112,11 +156,11 @@ public class User {
         String passwordHash,
         Role role,
         UserStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt,
+        Instant createdAt,
+        Instant updatedAt,
         long tokenVersion
     ) {
-        return new User(id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion, null);
+        return new User(id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion, null, false, false);
     }
 
     /**
@@ -131,36 +175,115 @@ public class User {
         String passwordHash,
         Role role,
         UserStatus status,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt,
+        Instant createdAt,
+        Instant updatedAt,
         long tokenVersion,
         UserProfile profile
     ) {
-        return new User(id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion, profile);
+        return new User(
+            id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion, profile, false, false
+        );
+    }
+
+    /**
+     * Rebuilds a user from persisted state, including the demo/test marker.
+     *
+     * @param profile the stored profile, or {@code null} for accounts that never had one
+     * @param demo whether the account is a demo/test account that must receive no outgoing email
+     * @return the user as it was persisted
+     */
+    public static User rehydrate(
+        UserId id,
+        Email email,
+        String passwordHash,
+        Role role,
+        UserStatus status,
+        Instant createdAt,
+        Instant updatedAt,
+        long tokenVersion,
+        UserProfile profile,
+        boolean demo
+    ) {
+        return new User(
+            id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion, profile, demo, false
+        );
+    }
+
+    /**
+     * Rebuilds a user from persisted state, including whether its holder still has to choose a password.
+     *
+     * @param profile the stored profile, or {@code null} for accounts that never had one
+     * @param demo whether the account is a demo/test account that must receive no outgoing email
+     * @param mustSetPassword whether the stored hash is an unusable placeholder awaiting the holder's choice
+     * @return the user as it was persisted
+     */
+    public static User rehydrate(
+        UserId id,
+        Email email,
+        String passwordHash,
+        Role role,
+        UserStatus status,
+        Instant createdAt,
+        Instant updatedAt,
+        long tokenVersion,
+        UserProfile profile,
+        boolean demo,
+        boolean mustSetPassword
+    ) {
+        return new User(
+            id, email, passwordHash, role, status, createdAt, updatedAt, tokenVersion, profile, demo,
+            mustSetPassword
+        );
     }
 
     /**
      * Moves a pending account to {@code ACTIVE}.
      *
-     * @throws IllegalStateException when the account is not pending activation
+     * @param now the instant of the change, taken from the application clock
+     * @throws IllegalStateException when the account is not pending activation, or when its holder still has to
+     *     choose a password (use {@link #activateWithPassword})
      */
-    public void activate() {
+    public void activate(Instant now) {
         if (this.status != UserStatus.PENDING_ACTIVATION) {
             throw new IllegalStateException("Only a user pending activation can be activated");
         }
+        if (this.mustSetPassword) {
+            throw new IllegalStateException("A user that must choose a password cannot be activated without one");
+        }
         this.status = UserStatus.ACTIVE;
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = now;
+    }
+
+    /**
+     * Activates an account created by an administrator, replacing the unusable placeholder with the password its
+     * holder chose. Storing the password, clearing the marker and activating are one business event.
+     *
+     * @param chosenPasswordHash the hash of the password the holder chose, never null
+     * @param now the instant of the change, taken from the application clock
+     * @throws IllegalStateException when the account is not pending activation or did not need a password
+     */
+    public void activateWithPassword(String chosenPasswordHash, Instant now) {
+        Objects.requireNonNull(chosenPasswordHash, "chosenPasswordHash cannot be null");
+        if (this.status != UserStatus.PENDING_ACTIVATION || !this.mustSetPassword) {
+            throw new IllegalStateException("Only a pending user that must choose a password takes one on activation");
+        }
+        this.passwordHash = chosenPasswordHash;
+        this.mustSetPassword = false;
+        this.status = UserStatus.ACTIVE;
+        this.updatedAt = now;
     }
 
     /**
      * Marks the account as {@code INACTIVE}.
      *
-     * <p>Unlike {@link #activate()}, this transition has no precondition on the current status. The change is
+     * <p>Unlike {@link #activate(Instant)}, this transition has no precondition on the current status. The change is
      * persisted by the caller through the repository.
+     *
+     * @param now the instant of the change, taken from the application clock
      */
-    public void deactivate() {
+    public void deactivate(Instant now) {
         this.status = UserStatus.INACTIVE;
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = now;
     }
 
     /**
@@ -168,10 +291,12 @@ public class User {
      * refresh tokens carrying the OLD token_version will fail their family
      * check on next presentation (auth-refresh spec: tokenVersion viejo).
      * Persisted by the caller via UserRepository#save.
+     *
+     * @param now the instant of the change, taken from the application clock
      */
-    public void bumpTokenVersion() {
+    public void bumpTokenVersion(Instant now) {
         this.tokenVersion += 1;
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = now;
     }
 
     /**
@@ -180,11 +305,41 @@ public class User {
      * changed password without also invalidating existing refresh tokens —
      * changing the credential and closing prior sessions are one business
      * event, not two independent calls a caller might forget to pair.
+     *
+     * @param now the instant of the change, taken from the application clock
      */
-    public void resetPassword(String newPasswordHash) {
+    public void resetPassword(String newPasswordHash, Instant now) {
         this.passwordHash = Objects.requireNonNull(newPasswordHash, "newPasswordHash cannot be null");
         this.tokenVersion += 1;
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = now;
+    }
+
+    /**
+     * Replaces the role and bumps tokenVersion in the same call: the role travels in the access token, so a
+     * caller cannot persist a role change without also invalidating the tokens that carry the old one.
+     *
+     * <p>Assigning the role the user already has changes nothing (no bump, no timestamp update).
+     * Persisted by the caller via UserRepository#save.
+     *
+     * @param newRole the role to assign, never null
+     * @param now the instant of the change, taken from the application clock
+     */
+    public void changeRole(Role newRole, Instant now) {
+        Objects.requireNonNull(newRole, "newRole cannot be null");
+        if (this.role == newRole) {
+            return;
+        }
+        this.role = newRole;
+        this.tokenVersion += 1;
+        this.updatedAt = now;
+    }
+
+    /**
+     * Whether the holder still has to choose a password, because an administrator created the account and its
+     * stored hash is an unusable placeholder.
+     */
+    public boolean isMustSetPassword() {
+        return mustSetPassword;
     }
 
     public boolean isActive() {
@@ -212,16 +367,23 @@ public class User {
         return status;
     }
 
-    public LocalDateTime getCreatedAt() {
+    public Instant getCreatedAt() {
         return createdAt;
     }
 
-    public LocalDateTime getUpdatedAt() {
+    public Instant getUpdatedAt() {
         return updatedAt;
     }
 
     public long getTokenVersion() {
         return tokenVersion;
+    }
+
+    /**
+     * Whether this is a demo/test account. Demo accounts are never addressed by outgoing emails.
+     */
+    public boolean isDemo() {
+        return demo;
     }
 
     /**

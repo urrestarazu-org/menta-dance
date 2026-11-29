@@ -27,7 +27,7 @@ POST /api/v1/auth/refresh
 POST /api/v1/auth/logout
 POST /api/v1/auth/logout-all
 POST /api/v1/auth/change-password
-GET  /api/v1/auth/me
+GET  /api/v1/users/me
 GET  /api/v1/auth/me/roles
 ```
 
@@ -38,19 +38,22 @@ Todas las respuestas de error usan `application/problem+json`.
 Las rutas canónicas están bajo `/api/v1/auth`; no existe compatibilidad para el
 prefijo legado `/auth`. Durante la migración de registro se conserva solamente
 el alias temporal `POST /api/v1/users/register`, con el mismo comportamiento
-que la ruta canónica.
+que la ruta canónica. La lectura de la cuenta propia vive en
+`GET /api/v1/users/me` (la ruta `GET /api/v1/auth/me` del diseño funcional no
+existe).
 
 | Endpoint | Autenticación de entrada | Respuesta exitosa |
 | --- | --- | --- |
 | `POST /login` | JSON `{ "email", "password" }` | `200` con el par de tokens para el cliente de confianza (BFF o Android). El estado de la cuenta se revela sólo con la contraseña correcta: `403 ACCOUNT_NOT_ACTIVATED` (pendiente), `423 USER_LOCKED` (bloqueada); `INACTIVE`/`SUSPENDED` y toda contraseña incorrecta responden `401 INVALID_CREDENTIALS` |
 | `POST /refresh` | `X-Refresh-Token` obligatorio; nunca body JSON | `200` con el par rotado |
 | `POST /logout` | `Authorization: Bearer <access>` y `X-Refresh-Token` obligatorios | `204 No Content` |
-| `POST /register` | JSON `{ "email", "password", "role": "STUDENT", "firstName", "lastName", "phone", "birthDate"? }` (`birthDate` es opcional) | `202 Accepted`, sin cuerpo y siempre genérico; un cuerpo inválido responde `400 INVALID_REQUEST` |
-| `GET /activate/{token}` | token opaco en el path; sólo valida sin consumir | `204 No Content` |
-| `POST /activate` | JSON `{ "token" }` | `204 No Content`; consume el token y activa la cuenta |
+| `POST /register` | JSON `{ "email", "password", "role": "STUDENT", "firstName", "lastName", "phone", "birthDate"? }` (`birthDate` es opcional) | `202 Accepted`, sin cuerpo y siempre genérico; un cuerpo inválido responde `400 INVALID_REQUEST` y una contraseña que no cumple la política `400 WEAK_PASSWORD` (ver abajo) |
+| `GET /activate/{token}` | token opaco en el path; sólo valida sin consumir | `204 No Content`; `200` con `{ "passwordRequired": true }` si la cuenta la creó un administrador y el titular aún debe elegir contraseña |
+| `POST /activate` | JSON `{ "token", "password"? }` (`password` sólo se exige si la validación respondió `passwordRequired`) | `204 No Content`; consume el token y activa la cuenta. Cuenta creada por un administrador: sin `password` `400 PASSWORD_REQUIRED`, con una débil `400 WEAK_PASSWORD`; en ambos casos el token no se consume |
 | `POST /resend-activation` | JSON `{ "email" }` | `202 Accepted`, sin cuerpo y siempre genérico |
 | `POST /forgot-password` | JSON `{ "email" }` | `202 Accepted`, sin cuerpo y siempre genérico |
 | `POST /reset-password` | JSON `{ "token", "newPassword" }` | `200 OK`, sin cuerpo |
+| `GET /api/v1/users/me` | `Authorization: Bearer <access>` obligatorio, cualquier rol | `200` con `{ "userId", "firstName", "lastName", "role" }` del dueño del token; `firstName`/`lastName` son `null` en cuentas sin perfil. Nunca expone email, hash, estado, teléfono ni fecha de nacimiento. Sin token, con un token inválido o con el token todavía válido de una cuenta eliminada: `401 AUTHENTICATION_REQUIRED` |
 
 Registro público crea una cuenta `PENDING_ACTIVATION`, un token de un uso y un
 evento durable de correo en una sola transacción. También guarda los datos
@@ -66,6 +69,11 @@ a la API sino a la pantalla del BFF `GET /activar/{token}`
 token con `GET /activate/{token}` y muestra el botón «Activar cuenta», que hace
 `POST /activar` al BFF; el BFF llama a `POST /activate` con el token en el cuerpo
 y redirige a `/cuenta-activada`, de modo que el token deja de estar en la URL.
+Si `GET /activate/{token}` responde `200 { "passwordRequired": true }` (cuenta creada
+por un administrador), la misma pantalla pide además «Contraseña» y «Repetir
+contraseña», las valida con la política del registro y las envía en el cuerpo de
+`POST /activate`; una contraseña débil o ausente vuelve a mostrar el formulario con
+el mensaje en español y el mismo enlace sigue sirviendo (la API no consume el token).
 La recuperación de contraseña sigue el mismo criterio: el correo enlaza a la
 pantalla del BFF `GET /restablecer-contrasena/{token}`
 (`auth.password-reset.link-path`, por defecto `/restablecer-contrasena/`), que
@@ -75,6 +83,18 @@ de `POST /restablecer-contrasena` y, si todo sale bien, el BFF redirige a
 que la pantalla no lo comprueba antes de mostrar el formulario.
 Registro duplicado conserva
 el mismo `202` vacío; nunca se devuelve el email, ID o estado de la cuenta.
+El registro aplica la política de contraseñas del dominio (mínimo 8 caracteres,
+una mayúscula y un número): una contraseña débil responde `400 WEAK_PASSWORD` con
+el detalle de las reglas incumplidas, el mismo que el reseteo y la activación, y
+nunca repite la contraseña. Decisión anti-enumeración (#718): la política se
+valida **antes** de consultar si el email ya existe y de consumir el presupuesto
+de activación, así que ese `400` depende sólo de la contraseña enviada y es
+idéntico para un email nuevo y para uno ya registrado (nada se crea, no se gasta
+cupo ni se emite token ni evento). Con una contraseña válida el `202` sigue siendo
+el mismo para alta nueva y duplicada. El BFF ya valida la política en su
+formulario, de modo que este `400` sólo aparece si se llama a la API
+directamente o si las políticas divergen; en ese caso el BFF lo muestra como
+error del campo contraseña.
 `resend-activation` también responde idénticamente para email inexistente,
 activo o pendiente. Registro y reenvío limitados devuelven `429` con
 `Retry-After`; si Redis no está disponible devuelven `503` con `Retry-After`.
@@ -121,11 +141,110 @@ por ejemplo:
 }
 ```
 
+## Administración de usuarios (#378)
+
+Todas las rutas están bajo `/api/v1/admin/users` y exigen un access token con rol
+`ADMIN`: las cubre la regla genérica `/api/v1/admin/**` de `SecurityConfig`, sin
+una regla propia. Sin token responden `401`; con otro rol, `403`.
+
+| Endpoint | Entrada | Respuesta exitosa |
+| --- | --- | --- |
+| `GET /api/v1/admin/users` | query opcional: `role`, `q`, `page` (0), `size` (20) | `200` con `{ items, page, size, totalElements, totalPages }` |
+| `POST /api/v1/admin/users` | JSON `{ "email", "firstName", "lastName", "role" }` con `ADMIN`, `INSTRUCTOR` o `RECEPTIONIST` | `201` con el usuario creado (`PENDING_ACTIVATION`), sin `Location` |
+| `PATCH /api/v1/admin/users/{userId}/role` | JSON `{ "role" }` con `ADMIN`, `INSTRUCTOR`, `STUDENT` o `RECEPTIONIST` | `200` con el usuario actualizado |
+
+**Listado.** El orden es fijo: email y, a igual email, id; no hay `sort`. `size`
+máximo es 50 y un valor mayor se rechaza con `400 INVALID_REQUEST`, nunca se
+recorta. `role` filtra por rol. `q` busca por email, nombre o apellido sin
+distinguir mayúsculas; el texto se toma de forma literal (`%`, `_` y `\` no son
+comodines), un `q` vacío o en blanco equivale a no filtrar y más de 100
+caracteres es `400`. Cada item es `{ id, email, firstName, lastName, role, status,
+demo, createdAt }`; los nombres son `null` en cuentas sin perfil. La respuesta
+nunca incluye el hash de la contraseña ni `token_version`. No hay índice para la
+búsqueda: la tabla es chica y un `LIKE '%…%'` no lo aprovecharía.
+
+**Alta de cuentas de staff.** Crea una cuenta `INSTRUCTOR`, `RECEPTIONIST` o `ADMIN`
+(`STUDENT` es `400`: los alumnos se registran solos) y le envía al titular el correo
+de activación del registro (US-AUTH-003), con el mismo token, cifrado de entrega y
+evento de outbox; el componente que arma ese envío es compartido con el registro y
+con el reenvío (`ActivationTokenIssuer`), por lo que `resend-activation` funciona
+igual para estas cuentas. La cuenta nace `PENDING_ACTIVATION`, `demo = false`, con
+nombre y apellido y sin teléfono (el teléfono es opcional en el perfil; el registro
+público lo sigue exigiendo).
+
+*No existe contraseña por defecto, ni constante compartida.* La cuenta se guarda
+con el hash de un secreto aleatorio de 32 bytes (`SecureRandom`), distinto por
+cuenta, que se descarta en el mismo instante: nadie lo conoce y no se registra ni
+se devuelve. Además la fila lleva `must_set_password = TRUE` (V30). Hasta activar
+no se puede iniciar sesión: el login responde `401 INVALID_CREDENTIALS` para
+cualquier contraseña, porque el hash es inutilizable y además el estado es
+`PENDING_ACTIVATION`.
+
+*El titular elige su contraseña al activar.* El enlace del correo lleva a la
+pantalla de activación del BFF, que valida el token con `GET /activate/{token}`: si
+la cuenta requiere contraseña responde `200 { "passwordRequired": true }` (para
+cuentas del registro público sigue siendo `204` vacío, como antes), y la pantalla
+pide la contraseña. `POST /activate` la exige en el cuerpo, la valida con la misma
+política que el registro y el reseteo (`Password`: 8 caracteres como mínimo, una
+mayúscula y un número), y en una sola transacción guarda el hash real, apaga
+`must_set_password`, consume el token y activa la cuenta. Una contraseña ausente
+o débil se rechaza **antes** de consumir el token, así que el titular reintenta con
+el mismo enlace. Para una cuenta con `must_set_password = FALSE` el comportamiento
+de `POST /activate` es exactamente el anterior y cualquier `password` enviado se
+ignora.
+
+*Errores.* Email ya registrado (sin distinguir mayúsculas): `409
+EMAIL_ALREADY_REGISTERED` (a diferencia del registro público, que responde `202`
+para no enumerar cuentas, acá el llamante es un administrador); cuerpo inválido,
+email mal formado, nombre vacío o de más de 100 caracteres, rol desconocido o
+`STUDENT`: `400 INVALID_REQUEST`. No hay rate limit propio: la ruta es
+sólo para administradores autenticados.
+
+*Atomicidad y auditoría.* La cuenta, el token de activación, el evento de outbox
+del correo y la fila de auditoría `USER_CREATED` (administrador, cuenta, rol
+anterior `NULL` y rol nuevo) se confirman en una sola transacción. La contraseña
+elegida y el hash nunca aparecen en logs, respuestas, auditoría ni eventos.
+
+**Cambio de rol.** El destino puede ser cualquiera de los cuatro roles y el
+origen puede estar en cualquier estado. En una sola transacción se cambia el rol,
+se incrementa `token_version`, se revocan todos los refresh tokens del usuario, se
+publica el evento `auth.UserRoleChanged` en el outbox y se registra la auditoría.
+El evento lo proyecta el mismo handler que el logout y el reset de contraseña, de
+modo que un access token emitido con el rol anterior deja de autorizar apenas el
+worker proyecta la versión a Redis, sin esperar a que expire. Asignar el rol que
+el usuario ya tiene es un no-op idempotente: `200` sin tocar sesiones, evento ni
+auditoría.
+
+**Regla del último administrador.** El sistema no puede quedarse sin un `ADMIN`
+activo. Quitarle el rol a un administrador `ACTIVE` cuando no queda otro responde
+`409 LAST_ADMIN_CANNOT_BE_DEMOTED`, también si se lo quita a sí mismo. Un
+administrador `INACTIVE` no cuenta. Para que dos administradores que se degradan
+entre sí a la vez no puedan dejar el sistema sin ninguno, la transacción bloquea
+(`SELECT … FOR UPDATE`, en orden de id) todas las filas de administradores activos
+y después la del usuario objetivo, y cuenta sobre lo bloqueado. Un usuario
+inexistente responde `404 USER_NOT_FOUND`; un body inválido, un rol desconocido o
+un `userId` que no es UUID, `400 INVALID_REQUEST`.
+
+**Auditoría.** Cada alta y cada cambio efectivo agrega una fila a `auth_user_audit` (solo
+inserción, ver [modelo de datos](22-DATA-MODEL.md)) con el usuario afectado, el
+administrador que lo hizo, la acción (`USER_CREATED` en el alta, con rol anterior
+`NULL`, o `ROLE_CHANGED` en el cambio de rol), el rol anterior y el nuevo y el
+instante, que fija la aplicación.
+
+La pantalla del BFF `/gestion/usuarios` muestra el listado, el formulario de alta de
+cuentas de staff (`POST /api/v1/admin/users`, que traduce `409 EMAIL_ALREADY_REGISTERED`
+en un error del campo email) y, en cada fila, el cambio de rol (`PATCH
+/api/v1/admin/users/{userId}/role`), que traduce `409 LAST_ADMIN_CANNOT_BE_DEMOTED` y
+`404 USER_NOT_FOUND` en avisos del listado. Como cambiar el rol cierra todas las sesiones
+de la cuenta, si el administrador cambia el suyo el BFF cierra su sesión web y lo manda al
+login con un aviso (ver [BFF y Tailwind](31-BFF-TAILWIND.md#usuarios-gestionusuarios)).
+
 ## Renovación y reutilización
 
 `POST /api/v1/auth/refresh` rota obligatoriamente el refresh: revoca el token presentado y
-emite un UUID nuevo. La reutilización de un token rotado, `POST /logout-all` y
-todo reset/cambio de contraseña revocan **todas** las sesiones, incrementan
+emite un UUID nuevo. La reutilización de un token rotado, `POST /logout-all`,
+todo reset/cambio de contraseña y todo cambio de rol hecho por un administrador
+revocan **todas** las sesiones, incrementan
 `auth_users.token_version` y exigen login nuevo. MySQL es la autoridad absoluta:
 la transacción de revocación se confirma primero en MySQL y los filtros consultan
 su versión/estado antes de aceptar un JWT. Redis sólo refleja blacklist y versión.

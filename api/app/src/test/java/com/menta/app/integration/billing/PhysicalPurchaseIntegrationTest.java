@@ -39,6 +39,7 @@ import com.menta.billing.application.port.out.PaymentProviderPort;
 import com.menta.billing.domain.model.Money;
 import com.menta.billing.domain.model.Payment;
 import com.menta.billing.domain.model.PaymentId;
+import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PaymentTarget;
 import com.menta.billing.domain.model.Purchase;
 import com.menta.billing.infrastructure.persistence.entity.PaymentJpaEntity;
@@ -227,7 +228,8 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
 
     private UUID seedStudent() {
         User user = User.create(
-            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT
+            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -236,7 +238,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
     private HttpHeaders headersFor(UUID userId) {
         User user = new User(
             UserId.of(userId), Email.of("token@example.com"), "hash", Role.STUDENT, UserStatus.ACTIVE,
-            java.time.LocalDateTime.now(), java.time.LocalDateTime.now()
+            java.time.Instant.now(), java.time.Instant.now()
         );
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -247,7 +249,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
     private HttpHeaders headersFor(UUID userId, Role role) {
         User user = new User(
             UserId.of(userId), Email.of("token-" + UUID.randomUUID() + "@example.com"), "hash", role,
-            UserStatus.ACTIVE, java.time.LocalDateTime.now(), java.time.LocalDateTime.now()
+            UserStatus.ACTIVE, java.time.Instant.now(), java.time.Instant.now()
         );
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
@@ -328,7 +330,8 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
 
     private UUID seedAdmin() {
         User user = User.create(
-            Email.of("admin-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.ADMIN
+            Email.of("admin-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.ADMIN,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -344,7 +347,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
         PaymentId paymentId = PaymentId.generate();
         Payment payment = Payment.awaitingManualVerification(
             paymentId, ownerId, Money.of(amount, "ARS"), "PHY-BT-" + paymentId, BANK_CBU,
-            new PaymentTarget.Physical(quoteId), Instant.now()
+            PaymentMethod.BANK_TRANSFER, new PaymentTarget.Physical(quoteId), Instant.now()
         );
         paymentRepository.save(PaymentJpaMapper.toEntity(payment));
         return paymentId;
@@ -398,7 +401,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
 
     private SeededStudent seedStudentWithKnownEmail() {
         String email = "purchase-exception-" + UUID.randomUUID() + "@example.com";
-        User user = User.create(Email.of(email), "irrelevant-hash", Role.STUDENT);
+        User user = User.create(Email.of(email), "irrelevant-hash", Role.STUDENT, java.time.Instant.now());
         userRepository.save(user);
         return new SeededStudent(user.getId().getValue(), email);
     }
@@ -419,7 +422,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
         UUID paymentId = UUID.randomUUID();
         paymentRepository.save(new PaymentJpaEntity(
             paymentId, userId, providerPaymentId, new BigDecimal("100.00"), "ARS",
-            externalReference, MERCHANT_ACCOUNT_ID, "PHYSICAL", quoteId, "AWAITING_PROVIDER",
+            externalReference, MERCHANT_ACCOUNT_ID, "MERCADO_PAGO", "PHYSICAL", quoteId, "AWAITING_PROVIDER",
             null, null, Instant.now()
         ));
         return paymentId;
@@ -1375,6 +1378,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
 
         assertThat(paymentRepository.findAll()).hasSize(1);
         assertThat(paymentRepository.findAll().get(0).getStatusType()).isEqualTo("AWAITING_MANUAL_VERIFICATION");
+        assertThat(paymentRepository.findAll().get(0).getPaymentMethod()).isEqualTo("BANK_TRANSFER");
         assertThat(holdRepository.findAll()).isEmpty();
         verifyNoInteractions(paymentPreferencePort);
     }
@@ -1400,6 +1404,7 @@ class PhysicalPurchaseIntegrationTest extends AbstractBillingMySqlIntegrationTes
         assertThat(response.getBody().get("bankTransferInstructions")).isNull();
         UUID paymentId = UUID.fromString((String) response.getBody().get("paymentId"));
         assertThat(holdRepository.findByPaymentIdOrdered(paymentId)).hasSize(1);
+        assertThat(paymentRepository.findById(paymentId).orElseThrow().getPaymentMethod()).isEqualTo("MERCADO_PAGO");
     }
 
     /** Requirement "An expired quote is rejected with 410" — no {@code Payment} created. */

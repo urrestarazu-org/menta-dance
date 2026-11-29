@@ -7,15 +7,20 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.menta.physical.application.dto.AttendanceViewer;
 import com.menta.physical.application.dto.DeviceAuthenticationRejection;
 import com.menta.physical.application.port.in.BatchCreatePhysicalSessionsUseCase;
 import com.menta.physical.application.port.in.CreatePhysicalCourseUseCase;
 import com.menta.physical.application.port.in.CreatePhysicalSessionUseCase;
+import com.menta.physical.application.port.in.GetPhysicalAttendanceHistoryUseCase;
 import com.menta.physical.application.port.in.GetPhysicalDeviceUseCase;
+import com.menta.physical.application.port.in.GetPhysicalSessionRosterUseCase;
 import com.menta.physical.application.port.in.IssuePhysicalAccessQrUseCase;
 import com.menta.physical.application.port.in.ListManagedPhysicalCoursesUseCase;
 import com.menta.physical.application.port.in.ListManagedPhysicalSessionsUseCase;
+import com.menta.physical.application.port.in.ListMyPhysicalSessionsUseCase;
 import com.menta.physical.application.port.in.ListPhysicalDevicesUseCase;
+import com.menta.physical.application.port.in.ListPhysicalSessionsByRangeUseCase;
 import com.menta.physical.application.port.in.PhysicalCourseAvailabilityPort;
 import com.menta.physical.application.port.in.ProcessPhysicalCheckInUseCase;
 import com.menta.physical.application.port.in.RegisterPhysicalDeviceUseCase;
@@ -38,17 +43,22 @@ import com.menta.physical.application.port.out.PhysicalSessionRepository;
 import com.menta.physical.application.usecase.BatchCreatePhysicalSessionsUseCaseImpl;
 import com.menta.physical.application.usecase.CreatePhysicalCourseUseCaseImpl;
 import com.menta.physical.application.usecase.CreatePhysicalSessionUseCaseImpl;
+import com.menta.physical.application.usecase.GetPhysicalAttendanceHistoryUseCaseImpl;
 import com.menta.physical.application.usecase.GetPhysicalDeviceUseCaseImpl;
+import com.menta.physical.application.usecase.GetPhysicalSessionRosterUseCaseImpl;
 import com.menta.physical.application.usecase.IssuePhysicalAccessQrUseCaseImpl;
 import com.menta.physical.application.usecase.ListManagedPhysicalCoursesUseCaseImpl;
 import com.menta.physical.application.usecase.ListManagedPhysicalSessionsUseCaseImpl;
+import com.menta.physical.application.usecase.ListMyPhysicalSessionsUseCaseImpl;
 import com.menta.physical.application.usecase.ListPhysicalDevicesUseCaseImpl;
+import com.menta.physical.application.usecase.ListPhysicalSessionsByRangeUseCaseImpl;
 import com.menta.physical.application.usecase.PhysicalCourseAvailabilityPortImpl;
 import com.menta.physical.application.usecase.PhysicalDeviceAuthenticator;
 import com.menta.physical.application.usecase.ProcessPhysicalCheckInUseCaseImpl;
 import com.menta.physical.application.usecase.UpdatePhysicalCourseUseCaseImpl;
 import com.menta.physical.application.usecase.UpdatePhysicalSessionUseCaseImpl;
 import com.menta.physical.domain.exception.InvalidDeviceTokenException;
+import com.menta.physical.domain.exception.SessionNotFoundException;
 import com.menta.physical.domain.model.DeviceId;
 import com.menta.physical.infrastructure.device.SecureRandomDeviceSecretGenerator;
 import com.menta.physical.infrastructure.device.Sha256DeviceSecretHasher;
@@ -57,7 +67,11 @@ import com.menta.physical.infrastructure.redis.RedisCheckInRateLimitPort;
 import com.menta.physical.infrastructure.transaction.TransactionalRegisterPhysicalDeviceUseCase;
 import com.menta.physical.infrastructure.transaction.TransactionalRevokePhysicalDeviceUseCase;
 import com.menta.physical.infrastructure.transaction.TransactionalRotatePhysicalDeviceSecretUseCase;
+import com.menta.shared.auth.UserDisplayNamePort;
 import com.menta.shared.auth.UserExistencePort;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -124,16 +138,77 @@ class PhysicalConfigurationTest {
     @Test
     void wires_the_list_managed_sessions_use_case_bean() {
         ListManagedPhysicalSessionsUseCase useCase = configuration.listManagedPhysicalSessionsUseCase(
-            mock(PhysicalCourseRepository.class), mock(PhysicalSessionRepository.class)
+            mock(PhysicalCourseRepository.class), mock(PhysicalSessionRepository.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(ListManagedPhysicalSessionsUseCaseImpl.class);
     }
 
     @Test
+    void wires_the_sessions_by_range_use_case_bean_without_any_zone() {
+        PhysicalSessionRepository sessionRepository = mock(PhysicalSessionRepository.class);
+        Instant from = Instant.parse("2026-10-10T03:00:00Z");
+        Instant to = Instant.parse("2026-10-11T03:00:00Z");
+        when(sessionRepository.findManagedAcrossCourses(from, to)).thenReturn(List.of());
+
+        ListPhysicalSessionsByRangeUseCase useCase =
+            configuration.listPhysicalSessionsByRangeUseCase(sessionRepository);
+
+        assertThat(useCase).isInstanceOf(ListPhysicalSessionsByRangeUseCaseImpl.class);
+        useCase.list(from, to);
+        verify(sessionRepository).findManagedAcrossCourses(from, to);
+    }
+
+    @Test
+    void wires_the_attendance_history_use_case_bean_without_any_zone() {
+        PhysicalCapacityAssignmentRepository repository = mock(PhysicalCapacityAssignmentRepository.class);
+        Instant from = Instant.parse("2026-11-01T03:00:00Z");
+        Instant to = Instant.parse("2026-12-01T03:00:00Z");
+        UUID studentId = UUID.randomUUID();
+        when(repository.findAttendance(studentId, from, to)).thenReturn(List.of());
+
+        GetPhysicalAttendanceHistoryUseCase useCase = configuration.getPhysicalAttendanceHistoryUseCase(repository);
+
+        assertThat(useCase).isInstanceOf(GetPhysicalAttendanceHistoryUseCaseImpl.class);
+        useCase.history(AttendanceViewer.self(studentId), from, to, true);
+        verify(repository).findAttendance(studentId, from, to);
+    }
+
+    @Test
+    void wires_the_my_sessions_use_case_bean_with_the_qr_check_in_window_and_no_zone() {
+        PhysicalCapacityAssignmentRepository repository = mock(PhysicalCapacityAssignmentRepository.class);
+        Instant from = Instant.parse("2026-11-12T03:00:00Z");
+        Instant to = Instant.parse("2026-11-13T03:00:00Z");
+        UUID studentId = UUID.randomUUID();
+        when(repository.findAssignedSessions(studentId, from, to)).thenReturn(List.of());
+
+        ListMyPhysicalSessionsUseCase useCase =
+            configuration.listMyPhysicalSessionsUseCase(repository, mock(Clock.class), new QrProperties());
+
+        assertThat(useCase).isInstanceOf(ListMyPhysicalSessionsUseCaseImpl.class);
+        useCase.list(studentId, from, to);
+        verify(repository).findAssignedSessions(studentId, from, to);
+    }
+
+    @Test
+    void wires_the_session_roster_use_case_bean() {
+        PhysicalSessionRepository sessionRepository = mock(PhysicalSessionRepository.class);
+        when(sessionRepository.findById(any())).thenReturn(Optional.empty());
+
+        GetPhysicalSessionRosterUseCase useCase = configuration.getPhysicalSessionRosterUseCase(
+            sessionRepository, mock(PhysicalCourseRepository.class), mock(PhysicalCapacityAssignmentRepository.class),
+            mock(UserDisplayNamePort.class)
+        );
+
+        assertThat(useCase).isInstanceOf(GetPhysicalSessionRosterUseCaseImpl.class);
+        assertThatThrownBy(() -> useCase.get(UUID.randomUUID().toString()))
+            .isInstanceOf(SessionNotFoundException.class);
+    }
+
+    @Test
     void wires_the_update_session_use_case_bean() {
         UpdatePhysicalSessionUseCase useCase = configuration.updatePhysicalSessionUseCase(
-            mock(PhysicalCourseRepository.class), mock(PhysicalSessionRepository.class)
+            mock(PhysicalCourseRepository.class), mock(PhysicalSessionRepository.class), mock(Clock.class)
         );
 
         assertThat(useCase).isInstanceOf(UpdatePhysicalSessionUseCaseImpl.class);

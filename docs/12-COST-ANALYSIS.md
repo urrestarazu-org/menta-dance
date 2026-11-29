@@ -6,10 +6,11 @@ observabilidad. No incluye microservicios ni broker.
 | Componente | Uso estimado |
 |---|---|
 | VPS/compute | API, BFF y proxy |
-| MySQL 8.0 | schema único `menta`, backups/PITR según proveedor |
+| MySQL 8.4 | schema único `menta`, backups/PITR según proveedor |
 | Redis 7 | blacklist, locks y rate limiting; `noeviction` |
 | GHCR y GitHub Releases | imágenes versionadas por digest y JARs adjuntos a cada release |
 | Grafana/Loki/OTel | logs y trazas del MVP |
 
-La selección de proveedor y presupuesto se decide antes de la primera release.
+El proveedor y el costo del servidor se decidieron en
+[ADR-0045](adr/0045-despliegue-vps-donweb.md) (VPS de DonWeb con Docker Compose).
 La estimación no es un SLA: pagos se concilian manualmente ante incidente de BD.

@@ -1,6 +1,10 @@
 package com.menta.auth.infrastructure.config;
 
 import com.menta.auth.application.port.in.ActivateAccountUseCase;
+import com.menta.auth.application.port.in.ChangeUserRoleUseCase;
+import com.menta.auth.application.port.in.CreateUserUseCase;
+import com.menta.auth.application.port.in.GetCurrentUserUseCase;
+import com.menta.auth.application.port.in.ListUsersUseCase;
 import com.menta.auth.application.port.in.LoginUseCase;
 import com.menta.auth.application.port.in.LogoutUseCase;
 import com.menta.auth.application.port.in.RefreshTokenUseCase;
@@ -8,6 +12,7 @@ import com.menta.auth.application.port.in.RegisterUserUseCase;
 import com.menta.auth.application.port.in.RequestPasswordResetUseCase;
 import com.menta.auth.application.port.in.ResendActivationUseCase;
 import com.menta.auth.application.port.in.ResetPasswordUseCase;
+import com.menta.auth.application.port.in.ResolveUserDisplayNamesUseCase;
 import com.menta.auth.application.port.in.ValidateActivationTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
 import com.menta.auth.application.port.out.ActivationDeliveryCipher;
@@ -30,7 +35,14 @@ import com.menta.auth.application.port.out.PasswordResetTokenRepository;
 import com.menta.auth.application.port.out.RefreshTokenRepository;
 import com.menta.auth.application.port.out.TokenBlacklistPort;
 import com.menta.auth.application.port.out.TokenHasher;
+import com.menta.auth.application.port.out.UserAdminRepository;
+import com.menta.auth.application.port.out.UserAuditRepository;
 import com.menta.auth.application.usecase.ActivateAccountUseCaseImpl;
+import com.menta.auth.application.usecase.ActivationTokenIssuer;
+import com.menta.auth.application.usecase.ChangeUserRoleUseCaseImpl;
+import com.menta.auth.application.usecase.CreateUserUseCaseImpl;
+import com.menta.auth.application.usecase.GetCurrentUserUseCaseImpl;
+import com.menta.auth.application.usecase.ListUsersUseCaseImpl;
 import com.menta.auth.application.usecase.LoginUseCaseImpl;
 import com.menta.auth.application.usecase.LogoutUseCaseImpl;
 import com.menta.auth.application.usecase.RefreshTokenUseCaseImpl;
@@ -38,6 +50,7 @@ import com.menta.auth.application.usecase.RegisterUserUseCaseImpl;
 import com.menta.auth.application.usecase.RequestPasswordResetUseCaseImpl;
 import com.menta.auth.application.usecase.ResendActivationUseCaseImpl;
 import com.menta.auth.application.usecase.ResetPasswordUseCaseImpl;
+import com.menta.auth.application.usecase.ResolveUserDisplayNamesUseCaseImpl;
 import com.menta.auth.application.usecase.ValidateActivationTokenUseCaseImpl;
 import com.menta.auth.domain.repository.UserRepository;
 import com.menta.auth.infrastructure.activation.AesGcmActivationDeliveryCipher;
@@ -55,6 +68,8 @@ import com.menta.auth.infrastructure.security.RedisLoginRateLimitPort;
 import com.menta.auth.infrastructure.security.Sha256TokenHasher;
 import com.menta.auth.infrastructure.security.TokenBlacklistPortImpl;
 import com.menta.auth.infrastructure.transaction.TransactionalActivateAccountUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalChangeUserRoleUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalCreateUserUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLoginUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLogoutUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalRefreshTokenUseCase;
@@ -197,8 +212,8 @@ public class AuthConfiguration {
     }
 
     @Bean
-    public AccessTokenIssuer accessTokenIssuer() {
-        return new JwtService(jwtBase64Secret, Duration.ofSeconds(accessTokenTtlSeconds));
+    public AccessTokenIssuer accessTokenIssuer(Clock clock) {
+        return new JwtService(jwtBase64Secret, Duration.ofSeconds(accessTokenTtlSeconds), clock);
     }
 
     /**
@@ -236,29 +251,38 @@ public class AuthConfiguration {
         );
     }
 
+    /**
+     * The shared generate/hash/encrypt/persist/outbox sequence behind every activation email: registration,
+     * resend and account creation by an administrator.
+     */
     @Bean
-    public RegisterUserUseCase registerUserUseCase(
-        UserRepository userRepository,
-        PasswordEncoderPort passwordEncoder,
+    public ActivationTokenIssuer activationTokenIssuer(
         ActivationTokenRepository activationTokenRepository,
         ActivationTokenGenerator activationTokenGenerator,
         ActivationTokenHasher activationTokenHasher,
         ActivationDeliveryCipher activationDeliveryCipher,
-        ActivationRateLimitPort activationRateLimitPort,
-        OutboxAppender outboxAppender,
-        Clock clock
+        OutboxAppender outboxAppender
     ) {
-        RegisterUserUseCaseImpl implementation = new RegisterUserUseCaseImpl(
-            userRepository,
-            passwordEncoder,
+        return new ActivationTokenIssuer(
             activationTokenRepository,
             activationTokenGenerator,
             activationTokenHasher,
             activationDeliveryCipher,
-            activationRateLimitPort,
             outboxAppender,
-            clock,
             activationTokenTtl
+        );
+    }
+
+    @Bean
+    public RegisterUserUseCase registerUserUseCase(
+        UserRepository userRepository,
+        PasswordEncoderPort passwordEncoder,
+        ActivationRateLimitPort activationRateLimitPort,
+        ActivationTokenIssuer activationTokenIssuer,
+        Clock clock
+    ) {
+        RegisterUserUseCaseImpl implementation = new RegisterUserUseCaseImpl(
+            userRepository, passwordEncoder, activationRateLimitPort, activationTokenIssuer, clock
         );
         return new TransactionalRegisterUserUseCase(implementation);
     }
@@ -268,10 +292,11 @@ public class AuthConfiguration {
         ActivationTokenRepository activationTokenRepository,
         ActivationTokenHasher activationTokenHasher,
         UserRepository userRepository,
+        PasswordEncoderPort passwordEncoder,
         Clock clock
     ) {
         return new TransactionalActivateAccountUseCase(new ActivateAccountUseCaseImpl(
-            activationTokenRepository, activationTokenHasher, userRepository, clock
+            activationTokenRepository, activationTokenHasher, userRepository, passwordEncoder, clock
         ));
     }
 
@@ -291,23 +316,12 @@ public class AuthConfiguration {
     public ResendActivationUseCase resendActivationUseCase(
         UserRepository userRepository,
         ActivationTokenRepository activationTokenRepository,
-        ActivationTokenGenerator activationTokenGenerator,
-        ActivationTokenHasher activationTokenHasher,
-        ActivationDeliveryCipher activationDeliveryCipher,
         ActivationRateLimitPort activationRateLimitPort,
-        OutboxAppender outboxAppender,
+        ActivationTokenIssuer activationTokenIssuer,
         Clock clock
     ) {
         ResendActivationUseCaseImpl implementation = new ResendActivationUseCaseImpl(
-            userRepository,
-            activationTokenRepository,
-            activationTokenGenerator,
-            activationTokenHasher,
-            activationDeliveryCipher,
-            activationRateLimitPort,
-            outboxAppender,
-            clock,
-            activationTokenTtl
+            userRepository, activationTokenRepository, activationRateLimitPort, activationTokenIssuer, clock
         );
         return new TransactionalResendActivationUseCase(implementation);
     }
@@ -444,7 +458,8 @@ public class AuthConfiguration {
         RefreshTokenRepository refreshTokenRepository,
         AuthDegradedGuard authDegradedGuard,
         LoginRateLimitPort loginRateLimitPort,
-        LoginAttemptAuditPort loginAttemptAuditPort
+        LoginAttemptAuditPort loginAttemptAuditPort,
+        Clock clock
     ) {
         LoginUseCaseImpl implementation = new LoginUseCaseImpl(
             userRepository,
@@ -454,7 +469,8 @@ public class AuthConfiguration {
             refreshTokenRepository,
             authDegradedGuard,
             loginRateLimitPort,
-            loginAttemptAuditPort
+            loginAttemptAuditPort,
+            clock
         );
         return new TransactionalLoginUseCase(implementation);
     }
@@ -466,7 +482,8 @@ public class AuthConfiguration {
         AccessTokenIssuer accessTokenIssuer,
         TokenHasher tokenHasher,
         OutboxAppender outboxAppender,
-        AuthDegradedGuard authDegradedGuard
+        AuthDegradedGuard authDegradedGuard,
+        Clock clock
     ) {
         RefreshTokenUseCaseImpl implementation = new RefreshTokenUseCaseImpl(
             userRepository,
@@ -474,7 +491,8 @@ public class AuthConfiguration {
             accessTokenIssuer,
             tokenHasher,
             outboxAppender,
-            authDegradedGuard
+            authDegradedGuard,
+            clock
         );
         return new TransactionalRefreshTokenUseCase(implementation);
     }
@@ -485,16 +503,71 @@ public class AuthConfiguration {
         RefreshTokenRepository refreshTokenRepository,
         TokenHasher tokenHasher,
         OutboxAppender outboxAppender,
-        AuthDegradedGuard authDegradedGuard
+        AuthDegradedGuard authDegradedGuard,
+        Clock clock
     ) {
         LogoutUseCaseImpl implementation = new LogoutUseCaseImpl(
             userRepository,
             refreshTokenRepository,
             tokenHasher,
             outboxAppender,
-            authDegradedGuard
+            authDegradedGuard,
+            clock
         );
         return new TransactionalLogoutUseCase(implementation);
+    }
+
+    // -- Administration of users (#378) --------------------------------------
+
+    @Bean
+    public ListUsersUseCase listUsersUseCase(UserAdminRepository userAdminRepository) {
+        return new ListUsersUseCaseImpl(userAdminRepository);
+    }
+
+    /** #749: the authenticated user's own account; read-only, no transaction. */
+    @Bean
+    public GetCurrentUserUseCase getCurrentUserUseCase(UserRepository userRepository) {
+        return new GetCurrentUserUseCaseImpl(userRepository);
+    }
+
+    /** #355: how the staff-facing roster of a physical session names its students; read-only, no transaction. */
+    @Bean
+    public ResolveUserDisplayNamesUseCase resolveUserDisplayNamesUseCase(UserAdminRepository userAdminRepository) {
+        return new ResolveUserDisplayNamesUseCaseImpl(userAdminRepository);
+    }
+
+    @Bean
+    public CreateUserUseCase createUserUseCase(
+        UserRepository userRepository,
+        PasswordEncoderPort passwordEncoder,
+        ActivationTokenIssuer activationTokenIssuer,
+        UserAuditRepository userAuditRepository,
+        Clock clock
+    ) {
+        CreateUserUseCaseImpl implementation = new CreateUserUseCaseImpl(
+            userRepository, passwordEncoder, activationTokenIssuer, userAuditRepository, clock
+        );
+        return new TransactionalCreateUserUseCase(implementation);
+    }
+
+    @Bean
+    public ChangeUserRoleUseCase changeUserRoleUseCase(
+        UserAdminRepository userAdminRepository,
+        UserRepository userRepository,
+        RefreshTokenRepository refreshTokenRepository,
+        OutboxAppender outboxAppender,
+        UserAuditRepository userAuditRepository,
+        Clock clock
+    ) {
+        ChangeUserRoleUseCaseImpl implementation = new ChangeUserRoleUseCaseImpl(
+            userAdminRepository,
+            userRepository,
+            refreshTokenRepository,
+            outboxAppender,
+            userAuditRepository,
+            clock
+        );
+        return new TransactionalChangeUserRoleUseCase(implementation);
     }
 
     /**

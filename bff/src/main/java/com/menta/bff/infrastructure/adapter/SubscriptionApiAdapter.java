@@ -1,11 +1,15 @@
 package com.menta.bff.infrastructure.adapter;
 
+import com.menta.bff.application.dto.CancelledSubscription;
 import com.menta.bff.application.dto.CurrentSubscription;
 import com.menta.bff.application.dto.SubscriptionCheckout;
+import com.menta.bff.application.dto.SubscriptionHistoryEntry;
 import com.menta.bff.application.port.out.BillingApiClient;
 import com.menta.bff.application.port.out.SubscriptionApiClient;
 import com.menta.bff.infrastructure.config.BillingApiProperties;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
@@ -32,9 +36,12 @@ import reactor.core.publisher.Mono;
 public class SubscriptionApiAdapter implements SubscriptionApiClient {
 
     private static final String ME = "/api/v1/billing/subscriptions/me";
+    private static final String HISTORY = "/api/v1/billing/subscriptions/me/history";
     private static final String SUBSCRIPTIONS = "/api/v1/billing/subscriptions";
     private static final String PAYMENT_METHOD = "MERCADO_PAGO";
     private static final String NO_SUBSCRIPTION = "NO_SUBSCRIPTION";
+    private static final String NOT_CANCELLABLE = "SUBSCRIPTION_NOT_FOUND";
+    private static final String CANCEL_CONFLICT = "SUBSCRIPTION_CONFLICT";
     private static final String ALREADY_ACTIVE = "SUBSCRIPTION_ALREADY_ACTIVE";
     private static final String PLAN_NOT_AVAILABLE = "PLAN_NOT_AVAILABLE";
 
@@ -69,6 +76,26 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
     }
 
     @Override
+    public List<SubscriptionHistoryEntry> listSubscriptionHistory(String accessToken) {
+        try {
+            HistoryWire[] wire = webClient.get().uri(HISTORY)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .exchangeToMono(SubscriptionApiAdapter::readHistory)
+                    .timeout(properties.getTimeout())
+                    .block();
+            if (wire == null) {
+                throw unavailable("subscription history has no body");
+            }
+            return Arrays.stream(wire).map(SubscriptionApiAdapter::toEntry).toList();
+        } catch (BillingApiClient.ServiceUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Billing API subscription history call failed: {}", e.getClass().getSimpleName());
+            throw new BillingApiClient.ServiceUnavailableException("Billing API unavailable", e);
+        }
+    }
+
+    @Override
     public SubscriptionCheckout createSubscriptionCheckout(String accessToken, String planId, String key) {
         try {
             CheckoutWire checkout = webClient.post().uri(SUBSCRIPTIONS)
@@ -88,6 +115,48 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
             log.error("Billing API subscription checkout call failed: {}", e.getClass().getSimpleName());
             throw new BillingApiClient.ServiceUnavailableException("Billing API unavailable", e);
         }
+    }
+
+    @Override
+    public CancelledSubscription cancelSubscription(String accessToken) {
+        try {
+            CancelWire wire = webClient.delete().uri(ME)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .exchangeToMono(SubscriptionApiAdapter::readCancel)
+                    .timeout(properties.getTimeout())
+                    .block();
+            if (wire == null || wire.accessEndsAt() == null) {
+                throw unavailable("cancel response is incomplete");
+            }
+            return new CancelledSubscription(wire.accessEndsAt());
+        } catch (SubscriptionApiClient.SubscriptionFailureException
+                 | BillingApiClient.ServiceUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Billing API subscription cancel call failed: {}", e.getClass().getSimpleName());
+            throw new BillingApiClient.ServiceUnavailableException("Billing API unavailable", e);
+        }
+    }
+
+    private static Mono<CancelWire> readCancel(ClientResponse response) {
+        int status = response.statusCode().value();
+        if (response.statusCode().is2xxSuccessful()) {
+            return response.bodyToMono(CancelWire.class);
+        }
+        return response.bodyToMono(ProblemWire.class)
+                .onErrorResume(e -> Mono.empty())
+                .defaultIfEmpty(new ProblemWire(null, null))
+                .flatMap(problem -> Mono.error(mapCancelError(status, problem)));
+    }
+
+    private static RuntimeException mapCancelError(int status, ProblemWire problem) {
+        if (status == 404 && NOT_CANCELLABLE.equals(problem.code())) {
+            return new SubscriptionApiClient.NoCancellableSubscriptionException("No cancellable subscription");
+        }
+        if (status == 409 && CANCEL_CONFLICT.equals(problem.code())) {
+            return new SubscriptionApiClient.SubscriptionConflictException("Subscription changed concurrently");
+        }
+        return unavailable("answered " + status);
     }
 
     private Mono<CheckoutWire> readCheckout(ClientResponse response) {
@@ -131,14 +200,32 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
         return Mono.error(unavailable("answered " + status));
     }
 
+    private static Mono<HistoryWire[]> readHistory(ClientResponse response) {
+        if (response.statusCode().is2xxSuccessful()) {
+            return response.bodyToMono(HistoryWire[].class);
+        }
+        return response.releaseBody()
+                .then(Mono.error(unavailable("answered " + response.statusCode().value())));
+    }
+
+    private static SubscriptionHistoryEntry toEntry(HistoryWire wire) {
+        HistoryWire item = required(wire);
+        return new SubscriptionHistoryEntry(
+                required(item.planId()),
+                ApiEnums.parse(SubscriptionHistoryEntry.Status.class, required(item.status())),
+                item.startDate(), item.endDate(),
+                ApiEnums.parse(SubscriptionHistoryEntry.Type.class, required(item.type())));
+    }
+
     private static CurrentSubscription toDomain(CurrentWire wire) {
         if (wire.status() == null) {
             throw unavailable("subscription status is missing");
         }
         return switch (wire.status()) {
-            case "ACTIVE" -> new CurrentSubscription.Active(required(wire.endDate()));
-            case "EXPIRED" -> new CurrentSubscription.Expired(required(wire.endDate()));
-            case "PENDING" -> new CurrentSubscription.Pending(required(wire.subscriptionId()));
+            case "ACTIVE" -> new CurrentSubscription.Active(wire.planId(), required(wire.endDate()),
+                    wire.daysRemaining(), Boolean.TRUE.equals(wire.expiringSoon()));
+            case "EXPIRED" -> new CurrentSubscription.Expired(wire.planId(), required(wire.endDate()));
+            case "PENDING" -> new CurrentSubscription.Pending(required(wire.subscriptionId()), wire.planId());
             default -> throw unavailable("unknown subscription status");
         };
     }
@@ -154,7 +241,25 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
         return new BillingApiClient.ServiceUnavailableException("Billing API unavailable: " + reason);
     }
 
-    private record CurrentWire(String subscriptionId, String status, Instant endDate) {
+    /**
+     * The fields of {@code GET /me} the BFF reads; the rest of the body ({@code startDate}, {@code
+     * checkoutUrl}, {@code plansUrl}, anything added later) is ignored. Only {@code status} and the
+     * fields the state cannot exist without are required; the others are enrichment.
+     */
+    private record CurrentWire(
+            String subscriptionId, String planId, String status, Instant endDate,
+            Long daysRemaining, Boolean expiringSoon) {
+    }
+
+    /**
+     * The fields of a history item the BFF reads; {@code id} and anything added later are ignored.
+     * The dates are {@code null} while the subscription is pending payment, so they are optional.
+     */
+    private record HistoryWire(String planId, String status, Instant startDate, Instant endDate, String type) {
+    }
+
+    /** The only field of the cancel answer the BFF reads; the rest of the body is ignored. */
+    private record CancelWire(Instant accessEndsAt) {
     }
 
     private record CheckoutRequest(String planId, String paymentMethod, String idempotencyKey) {

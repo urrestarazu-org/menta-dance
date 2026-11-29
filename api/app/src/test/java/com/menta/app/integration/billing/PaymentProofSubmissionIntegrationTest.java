@@ -30,6 +30,7 @@ import com.menta.billing.application.port.out.PaymentProviderPort;
 import com.menta.billing.domain.model.Money;
 import com.menta.billing.domain.model.Payment;
 import com.menta.billing.domain.model.PaymentId;
+import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PaymentTarget;
 import com.menta.billing.infrastructure.persistence.mapper.PaymentJpaMapper;
 import com.menta.billing.infrastructure.persistence.repository.PaymentJpaRepository;
@@ -44,7 +45,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -144,7 +144,8 @@ class PaymentProofSubmissionIntegrationTest extends AbstractBillingMySqlIntegrat
 
     private UUID seedStudent() {
         User user = User.create(
-            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT
+            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -155,7 +156,7 @@ class PaymentProofSubmissionIntegrationTest extends AbstractBillingMySqlIntegrat
         PaymentId paymentId = PaymentId.generate();
         Payment payment = Payment.awaitingManualVerification(
             paymentId, ownerId, Money.of(new BigDecimal("15000.00"), "ARS"), "SUB-" + paymentId,
-            "0000003100000000000000", new PaymentTarget.Virtual("plan-1"), Instant.now()
+            "0000003100000000000000", PaymentMethod.BANK_TRANSFER, new PaymentTarget.Virtual("plan-1"), Instant.now()
         );
         paymentRepository.save(PaymentJpaMapper.toEntity(payment));
         return paymentId.toString();
@@ -164,7 +165,7 @@ class PaymentProofSubmissionIntegrationTest extends AbstractBillingMySqlIntegrat
     private static User principal(UUID userId) {
         return new User(
             UserId.of(userId), Email.of("token@example.com"), "hash", Role.STUDENT, UserStatus.ACTIVE,
-            LocalDateTime.now(), LocalDateTime.now()
+            Instant.now(), Instant.now()
         );
     }
 

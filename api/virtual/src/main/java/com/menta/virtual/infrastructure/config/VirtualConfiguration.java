@@ -1,17 +1,25 @@
 package com.menta.virtual.infrastructure.config;
 
 import com.menta.shared.billing.VirtualCourseEntitlementPort;
+import com.menta.shared.billing.VirtualCourseReferencePort;
 import com.menta.virtual.application.port.in.CompleteLessonUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualCourseUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualLessonUseCase;
 import com.menta.virtual.application.port.in.CreateVirtualModuleUseCase;
+import com.menta.virtual.application.port.in.DeleteLibraryVideoUseCase;
 import com.menta.virtual.application.port.in.DeleteVirtualCourseUseCase;
+import com.menta.virtual.application.port.in.DeleteVirtualLessonUseCase;
 import com.menta.virtual.application.port.in.GetCourseProgressUseCase;
 import com.menta.virtual.application.port.in.GetLessonProgressUseCase;
+import com.menta.virtual.application.port.in.GetLibraryVideoStreamUseCase;
 import com.menta.virtual.application.port.in.GetPublicLessonStreamUseCase;
 import com.menta.virtual.application.port.in.GetPublicLessonUseCase;
+import com.menta.virtual.application.port.in.GetVirtualCourseAdminDetailUseCase;
+import com.menta.virtual.application.port.in.ListInProgressCoursesUseCase;
+import com.menta.virtual.application.port.in.ListLibraryVideosUseCase;
 import com.menta.virtual.application.port.in.ListManagedVirtualCoursesUseCase;
 import com.menta.virtual.application.port.in.PublishVirtualCourseUseCase;
+import com.menta.virtual.application.port.in.RenameLibraryVideoUseCase;
 import com.menta.virtual.application.port.in.ReorderVirtualModulesUseCase;
 import com.menta.virtual.application.port.in.SaveLessonProgressUseCase;
 import com.menta.virtual.application.port.in.UnpublishVirtualCourseUseCase;
@@ -22,23 +30,32 @@ import com.menta.virtual.application.port.in.VirtualCourseCatalogPort;
 import com.menta.virtual.application.port.out.BunnyNetSignatureService;
 import com.menta.virtual.application.port.out.Clock;
 import com.menta.virtual.application.port.out.LessonProgressRepository;
+import com.menta.virtual.application.port.out.VideoLibraryPort;
 import com.menta.virtual.application.port.out.VirtualCourseAuditRepository;
 import com.menta.virtual.application.port.out.VirtualCourseRepository;
 import com.menta.virtual.application.port.out.VirtualLessonRepository;
 import com.menta.virtual.application.port.out.VirtualModuleRepository;
+import com.menta.virtual.application.port.out.VirtualVideoAuditRepository;
 import com.menta.virtual.application.usecase.CompleteLessonUseCaseImpl;
 import com.menta.virtual.application.usecase.CourseProgressAccessPolicy;
 import com.menta.virtual.application.usecase.CreateVirtualCourseUseCaseImpl;
 import com.menta.virtual.application.usecase.CreateVirtualLessonUseCaseImpl;
 import com.menta.virtual.application.usecase.CreateVirtualModuleUseCaseImpl;
+import com.menta.virtual.application.usecase.DeleteLibraryVideoUseCaseImpl;
 import com.menta.virtual.application.usecase.DeleteVirtualCourseUseCaseImpl;
+import com.menta.virtual.application.usecase.DeleteVirtualLessonUseCaseImpl;
 import com.menta.virtual.application.usecase.GetCourseProgressUseCaseImpl;
 import com.menta.virtual.application.usecase.GetLessonProgressUseCaseImpl;
+import com.menta.virtual.application.usecase.GetLibraryVideoStreamUseCaseImpl;
 import com.menta.virtual.application.usecase.GetPublicLessonStreamUseCaseImpl;
 import com.menta.virtual.application.usecase.GetPublicLessonUseCaseImpl;
+import com.menta.virtual.application.usecase.GetVirtualCourseAdminDetailUseCaseImpl;
 import com.menta.virtual.application.usecase.LessonAccessPolicy;
+import com.menta.virtual.application.usecase.ListInProgressCoursesUseCaseImpl;
+import com.menta.virtual.application.usecase.ListLibraryVideosUseCaseImpl;
 import com.menta.virtual.application.usecase.ListManagedVirtualCoursesUseCaseImpl;
 import com.menta.virtual.application.usecase.PublishVirtualCourseUseCaseImpl;
+import com.menta.virtual.application.usecase.RenameLibraryVideoUseCaseImpl;
 import com.menta.virtual.application.usecase.ReorderVirtualModulesUseCaseImpl;
 import com.menta.virtual.application.usecase.SaveLessonProgressUseCaseImpl;
 import com.menta.virtual.application.usecase.UnpublishVirtualCourseUseCaseImpl;
@@ -47,7 +64,10 @@ import com.menta.virtual.application.usecase.UpdateVirtualLessonUseCaseImpl;
 import com.menta.virtual.application.usecase.UpdateVirtualModuleUseCaseImpl;
 import com.menta.virtual.application.usecase.VirtualCourseCatalogPortImpl;
 import com.menta.virtual.infrastructure.cdn.BunnyNetProperties;
-import com.menta.virtual.infrastructure.cdn.StringFormatBunnyNetSignatureService;
+import com.menta.virtual.infrastructure.cdn.BunnyStreamVideoLibrary;
+import com.menta.virtual.infrastructure.cdn.ProbingBunnyNetSignatureService;
+import com.menta.virtual.infrastructure.cdn.TokenAuthBunnyNetSignatureService;
+import com.menta.virtual.infrastructure.cdn.local.InMemoryVideoLibrary;
 import com.menta.virtual.infrastructure.cdn.local.LocalBunnyNetSignatureService;
 import com.menta.virtual.infrastructure.transaction.RetryOnDuplicateKeyCompleteLessonUseCase;
 import com.menta.virtual.infrastructure.transaction.RetryOnDuplicateKeySaveLessonProgressUseCase;
@@ -56,6 +76,7 @@ import com.menta.virtual.infrastructure.transaction.TransactionalCreateVirtualCo
 import com.menta.virtual.infrastructure.transaction.TransactionalCreateVirtualLessonUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalCreateVirtualModuleUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalDeleteVirtualCourseUseCase;
+import com.menta.virtual.infrastructure.transaction.TransactionalDeleteVirtualLessonUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalPublishVirtualCourseUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalReorderVirtualModulesUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalSaveLessonProgressUseCase;
@@ -63,14 +84,17 @@ import com.menta.virtual.infrastructure.transaction.TransactionalUnpublishVirtua
 import com.menta.virtual.infrastructure.transaction.TransactionalUpdateVirtualCourseUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalUpdateVirtualLessonUseCase;
 import com.menta.virtual.infrastructure.transaction.TransactionalUpdateVirtualModuleUseCase;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 
 /**
  * Wires Virtual's use cases. Adapters are {@code @Component}-scanned; the
@@ -94,6 +118,8 @@ import org.springframework.core.env.Environment;
 @ConfigurationPropertiesScan(basePackages = "com.menta.virtual.infrastructure.cdn")
 public class VirtualConfiguration {
 
+    private static final Logger LOG = LoggerFactory.getLogger(VirtualConfiguration.class);
+
     /**
      * Production {@link java.time.Clock} adapter for the application-layer
      * {@link Clock} port. Mirrors the {@code AuthConfiguration}/{@code
@@ -115,49 +141,157 @@ public class VirtualConfiguration {
     private static final Set<String> PRODUCTION_LIKE_PROFILES = Set.of("prod", "production", "staging");
 
     /**
-     * US-VIRTUAL-004 / ADR-0040. Deterministic, credential-free local
-     * adapter for local development and E2E acceptance testing. The prod
-     * guard lives HERE, inside the factory method itself, rather than in
-     * a separate {@code @PostConstruct} or {@code ApplicationRunner}: a
-     * {@code @Bean} factory throw aborts context refresh before the web
-     * server starts accepting requests, and this method only runs at all
-     * when {@code e2e-bunny-net} or {@code demo} is active (its own
-     * {@code @Profile} guards registration), so the check only has to defend
-     * against those profiles combining with a production-like one. The
-     * {@code demo} profile seeds Bunny-less video references that only this
-     * adapter can sign.
+     * US-VIRTUAL-004 / ADR-0040 (amended 2026-11-14, #751). The single
+     * {@link BunnyNetSignatureService} bean; exactly one adapter exists in any
+     * context. Selection, evaluated in this order:
+     * <ol>
+     *   <li>{@code e2e-bunny-net} active: {@link LocalBunnyNetSignatureService}, always (never reaches the real
+     *       CDN, even if a security key is present).</li>
+     *   <li>{@code demo} active: {@link TokenAuthBunnyNetSignatureService} when
+     *       {@code app.cdn.bunny-net.security-key} is non-blank (a developer who wants to watch a real video),
+     *       otherwise {@link LocalBunnyNetSignatureService}.</li>
+     *   <li>Any other profile set: {@link TokenAuthBunnyNetSignatureService}.</li>
+     * </ol>
+     * Whenever the real adapter is chosen, {@link BunnyNetProperties#requireRealCdnConfiguration()} aborts the
+     * boot if the key, host or library are missing or still placeholders. The local adapter (cases 1 and 2) is
+     * guarded against production-like profiles. Both guards live HERE, inside the factory method, rather than in
+     * an {@code ApplicationRunner}: a {@code @Bean} factory throw aborts context refresh before the web server
+     * accepts requests. A single method (instead of two complementary {@code @Profile} methods) is needed because
+     * a profile expression cannot test whether a property is blank.
+     *
+     * <p>With {@code app.cdn.bunny-net.diagnostic-probe=true} the real adapter is wrapped in
+     * {@link ProbingBunnyNetSignatureService} (a logging-only HEAD probe); the bean stays single. The local
+     * adapter is never wrapped.</p>
      */
     @Bean
-    @Profile("e2e-bunny-net | demo")
-    public BunnyNetSignatureService localBunnyNetSignatureService(
+    public BunnyNetSignatureService bunnyNetSignatureService(
         BunnyNetProperties properties, Environment environment
     ) {
-        failClosedIfProductionLike(environment);
-        return new LocalBunnyNetSignatureService(properties);
+        boolean e2e = environment.acceptsProfiles(Profiles.of("e2e-bunny-net"));
+        boolean demo = environment.acceptsProfiles(Profiles.of("demo"));
+        boolean hasSecurityKey = properties.getSecurityKey() != null && !properties.getSecurityKey().isBlank();
+        if (e2e || (demo && !hasSecurityKey)) {
+            failClosedIfProductionLike(environment);
+            LOG.info("Bunny.net signature adapter: local (no real CDN is contacted)");
+            return new LocalBunnyNetSignatureService(properties);
+        }
+        if (demo) {
+            failClosedIfProductionLike(environment);
+        }
+        properties.requireRealCdnConfiguration();
+        LOG.info("Bunny.net signature adapter: token authentication (real CDN)");
+        LOG.info("Bunny.net configuration: host={} libraryId={} file={} securityKey=configured diagnosticProbe={} "
+                + "probeReferer={}",
+            properties.pullZoneHost(), properties.getVideoLibraryId(), properties.getFileName(),
+            properties.isDiagnosticProbe() ? "on" : "off",
+            properties.probeReferer() == null ? "none" : properties.probeReferer());
+        BunnyNetSignatureService real = new TokenAuthBunnyNetSignatureService(properties);
+        return properties.isDiagnosticProbe() ? new ProbingBunnyNetSignatureService(real, properties) : real;
+    }
+
+    /** Profiles whose library is always the in-memory double: the e2e journey and the automated tests. */
+    private static final List<String> IN_MEMORY_LIBRARY_PROFILES = List.of(
+        "e2e-bunny-net", "e2e-catalog-content", "test", "integration-test"
+    );
+
+    /**
+     * ADR-0049 / #840. The single {@link VideoLibraryPort} bean. Selection, like the signer's and evaluated in this
+     * order:
+     * <ol>
+     *   <li>{@code e2e-bunny-net}, {@code e2e-catalog-content}, {@code test} or
+     *       {@code integration-test} active: {@link InMemoryVideoLibrary},
+     *       always (never reaches Bunny, even if an API key is present).</li>
+     *   <li>{@code demo} active: {@link BunnyStreamVideoLibrary} when {@code app.cdn.bunny-net.api-key} is
+     *       non-blank, otherwise {@link InMemoryVideoLibrary}.</li>
+     *   <li>Any other profile set: {@link BunnyStreamVideoLibrary}.</li>
+     * </ol>
+     * Whenever the real client is chosen, {@link BunnyNetProperties#requireRealLibraryConfiguration()} aborts the
+     * boot if the API key is missing (or equal to the token signing key). The in-memory double is guarded against
+     * production-like profiles. The library key is a different secret from the signing key and is never logged.
+     */
+    @Bean
+    public VideoLibraryPort videoLibraryPort(BunnyNetProperties properties, Environment environment) {
+        boolean inMemoryProfile = IN_MEMORY_LIBRARY_PROFILES.stream()
+            .anyMatch(profile -> environment.acceptsProfiles(Profiles.of(profile)));
+        boolean demo = environment.acceptsProfiles(Profiles.of("demo"));
+        boolean hasApiKey = properties.getApiKey() != null && !properties.getApiKey().isBlank();
+        if (inMemoryProfile || (demo && !hasApiKey)) {
+            failClosedIfProductionLike(environment);
+            LOG.info("Bunny.net video library adapter: in-memory (no real library is contacted)");
+            return new InMemoryVideoLibrary();
+        }
+        if (demo) {
+            failClosedIfProductionLike(environment);
+        }
+        properties.requireRealLibraryConfiguration();
+        LOG.info("Bunny.net video library adapter: management API (real library)");
+        LOG.info("Bunny.net library configuration: baseUrl={} libraryId={} apiKey=configured connectTimeoutMs={} "
+                + "readTimeoutMs={}",
+            properties.getApiBaseUrl(), properties.getVideoLibraryId(), properties.getApiConnectTimeoutMs(),
+            properties.getApiReadTimeoutMs());
+        return new BunnyStreamVideoLibrary(properties);
+    }
+
+    /** ADR-0049 / #840. Read-only, so it skips the transactional decorators, like the other listings. */
+    @Bean
+    public ListLibraryVideosUseCase listLibraryVideosUseCase(
+        VideoLibraryPort videoLibraryPort, VirtualCourseRepository courseRepository,
+        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
+        BunnyNetSignatureService bunnyNetSignatureService, Clock clock
+    ) {
+        return new ListLibraryVideosUseCaseImpl(
+            videoLibraryPort, courseRepository, moduleRepository, lessonRepository, bunnyNetSignatureService, clock
+        );
     }
 
     /**
-     * US-VIRTUAL-004 placeholder. {@link StringFormatBunnyNetSignatureService}
-     * returns a {@code pullZone/videoLibrary/videoId} string — unsafe for
-     * production but structurally correct so a future HMAC-backed impl
-     * (or the official Bunny.net SDK, once accepted onto the dep tree)
-     * can replace THIS BEAN without touching the use case or the wire
-     * contract. ADR-0040 is the architectural note behind that
-     * isolation. Active whenever neither {@code e2e-bunny-net} nor {@code demo} is active — i.e. by
-     * default, including every production-like profile.
+     * ADR-0049 / #841. Not wrapped in a transactional decorator, on purpose: the use case calls the library over
+     * the network and a database transaction must not stay open across that call; each repository call is its own
+     * transaction.
      */
     @Bean
-    @Profile("!e2e-bunny-net & !demo")
-    public BunnyNetSignatureService defaultBunnyNetSignatureService(BunnyNetProperties properties) {
-        return new StringFormatBunnyNetSignatureService(properties);
+    public RenameLibraryVideoUseCase renameLibraryVideoUseCase(
+        VideoLibraryPort videoLibraryPort, VirtualCourseRepository courseRepository,
+        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
+        VirtualVideoAuditRepository videoAuditRepository, BunnyNetSignatureService bunnyNetSignatureService,
+        Clock clock
+    ) {
+        return new RenameLibraryVideoUseCaseImpl(
+            videoLibraryPort, courseRepository, moduleRepository, lessonRepository, videoAuditRepository,
+            bunnyNetSignatureService, clock
+        );
+    }
+
+    /** ADR-0049 / #841. Not transactional, for the same reason as {@link #renameLibraryVideoUseCase}. */
+    @Bean
+    public DeleteLibraryVideoUseCase deleteLibraryVideoUseCase(
+        VideoLibraryPort videoLibraryPort, VirtualCourseRepository courseRepository,
+        VirtualModuleRepository moduleRepository, VirtualLessonRepository lessonRepository,
+        VirtualVideoAuditRepository videoAuditRepository
+    ) {
+        return new DeleteLibraryVideoUseCaseImpl(
+            videoLibraryPort, courseRepository, moduleRepository, lessonRepository, videoAuditRepository
+        );
+    }
+
+    /**
+     * ADR-0049 / #864. A plain read (one library call, one local signature), so it skips the transactional
+     * decorators; it reuses the same signer and clock as the student stream.
+     */
+    @Bean
+    public GetLibraryVideoStreamUseCase getLibraryVideoStreamUseCase(
+        VideoLibraryPort videoLibraryPort, BunnyNetSignatureService bunnyNetSignatureService, Clock clock
+    ) {
+        return new GetLibraryVideoStreamUseCaseImpl(videoLibraryPort, bunnyNetSignatureService, clock);
     }
 
     private static void failClosedIfProductionLike(Environment environment) {
         for (String profile : environment.getActiveProfiles()) {
             if (PRODUCTION_LIKE_PROFILES.contains(profile.toLowerCase(Locale.ROOT))) {
                 throw new IllegalStateException(
-                    "SECURITY: local Bunny.net signature adapter (profiles e2e-bunny-net, demo) cannot run "
-                        + "alongside a production-like profile. Active profiles: "
+                    "SECURITY: local Bunny.net signature adapter, in-memory video library or demo profile "
+                        + "(profiles e2e-bunny-net, e2e-catalog-content, demo, test, integration-test) "
+                        + "cannot run alongside a production-like profile. Active profiles: "
                         + String.join(", ", environment.getActiveProfiles())
                 );
             }
@@ -242,6 +376,13 @@ public class VirtualConfiguration {
     }
 
     @Bean
+    public GetVirtualCourseAdminDetailUseCase getVirtualCourseAdminDetailUseCase(
+        VirtualCourseRepository courseRepository, VirtualCourseCatalogPort virtualCourseCatalogPort
+    ) {
+        return new GetVirtualCourseAdminDetailUseCaseImpl(courseRepository, virtualCourseCatalogPort);
+    }
+
+    @Bean
     public ListManagedVirtualCoursesUseCase listManagedVirtualCoursesUseCase(VirtualCourseRepository courseRepository) {
         return new ListManagedVirtualCoursesUseCaseImpl(courseRepository);
     }
@@ -258,11 +399,13 @@ public class VirtualConfiguration {
     @Bean
     public DeleteVirtualCourseUseCase deleteVirtualCourseUseCase(
         VirtualCourseRepository courseRepository, VirtualModuleRepository moduleRepository,
-        VirtualLessonRepository lessonRepository, VirtualCourseAuditRepository auditRepository
+        VirtualLessonRepository lessonRepository, LessonProgressRepository progressRepository,
+        VirtualCourseReferencePort courseReferencePort, VirtualCourseAuditRepository auditRepository
     ) {
-        return new TransactionalDeleteVirtualCourseUseCase(
-            new DeleteVirtualCourseUseCaseImpl(courseRepository, moduleRepository, lessonRepository, auditRepository)
-        );
+        return new TransactionalDeleteVirtualCourseUseCase(new DeleteVirtualCourseUseCaseImpl(
+            courseRepository, moduleRepository, lessonRepository, progressRepository, courseReferencePort,
+            auditRepository
+        ));
     }
 
     @Bean
@@ -322,6 +465,16 @@ public class VirtualConfiguration {
         return new TransactionalUpdateVirtualLessonUseCase(
             new UpdateVirtualLessonUseCaseImpl(lessonRepository, courseRepository, auditRepository)
         );
+    }
+
+    @Bean
+    public DeleteVirtualLessonUseCase deleteVirtualLessonUseCase(
+        VirtualLessonRepository lessonRepository, VirtualCourseRepository courseRepository,
+        LessonProgressRepository progressRepository, VirtualCourseAuditRepository auditRepository
+    ) {
+        return new TransactionalDeleteVirtualLessonUseCase(new DeleteVirtualLessonUseCaseImpl(
+            lessonRepository, courseRepository, progressRepository, auditRepository
+        ));
     }
 
     @Bean
@@ -397,5 +550,17 @@ public class VirtualConfiguration {
         CourseProgressAccessPolicy courseProgressAccessPolicy
     ) {
         return new GetCourseProgressUseCaseImpl(courseRepository, progressRepository, courseProgressAccessPolicy);
+    }
+
+    /**
+     * #765. Read-only like {@link #getCourseProgressUseCase}, so no transactional/retry decorator,
+     * and the same {@link CourseProgressAccessPolicy} bean: the listing applies exactly the access
+     * rule of the per-course progress.
+     */
+    @Bean
+    public ListInProgressCoursesUseCase listInProgressCoursesUseCase(
+        LessonProgressRepository progressRepository, CourseProgressAccessPolicy courseProgressAccessPolicy
+    ) {
+        return new ListInProgressCoursesUseCaseImpl(progressRepository, courseProgressAccessPolicy);
     }
 }

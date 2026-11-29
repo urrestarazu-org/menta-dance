@@ -2,12 +2,14 @@ package com.menta.physical.infrastructure.persistence.adapter;
 
 import com.menta.physical.application.dto.AssignedSessionRow;
 import com.menta.physical.application.dto.AttendanceHistoryRow;
+import com.menta.physical.application.dto.SessionRosterRow;
 import com.menta.physical.application.port.out.PhysicalCapacityAssignmentRepository;
 import com.menta.physical.domain.model.AttendanceKind;
 import com.menta.physical.domain.model.SessionId;
 import com.menta.physical.infrastructure.persistence.repository.AssignedSessionRowProjection;
-import com.menta.physical.infrastructure.persistence.repository.MonthlyAttendanceRowProjection;
+import com.menta.physical.infrastructure.persistence.repository.AttendanceRowProjection;
 import com.menta.physical.infrastructure.persistence.repository.PhysicalCapacityAssignmentJpaRepository;
+import com.menta.physical.infrastructure.persistence.repository.SessionRosterRowProjection;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -36,18 +38,16 @@ public class PhysicalCapacityAssignmentRepositoryAdapter
 
     @Override
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
-    public List<AttendanceHistoryRow> findMonthlyAttendance(UUID studentId, Instant monthStart, Instant monthNext) {
-        return toRows(assignmentRepository.findMonthlyAttendance(studentId, monthStart, monthNext, null));
+    public List<AttendanceHistoryRow> findAttendance(UUID studentId, Instant from, Instant to) {
+        return toRows(assignmentRepository.findAttendance(studentId, from, to, null));
     }
 
     @Override
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
-    public List<AttendanceHistoryRow> findMonthlyAttendanceInCoursesOwnedBy(
-        UUID studentId, Instant monthStart, Instant monthNext, UUID professorId
+    public List<AttendanceHistoryRow> findAttendanceInCoursesOwnedBy(
+        UUID studentId, Instant from, Instant to, UUID professorId
     ) {
-        return toRows(
-            assignmentRepository.findMonthlyAttendance(studentId, monthStart, monthNext, professorId)
-        );
+        return toRows(assignmentRepository.findAttendance(studentId, from, to, professorId));
     }
 
     @Override
@@ -58,6 +58,21 @@ public class PhysicalCapacityAssignmentRepositoryAdapter
             .toList();
     }
 
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
+    public List<SessionRosterRow> findRoster(SessionId sessionId) {
+        return assignmentRepository.findRoster(sessionId.getValue()).stream()
+            .map(PhysicalCapacityAssignmentRepositoryAdapter::toRosterRow)
+            .toList();
+    }
+
+    private static SessionRosterRow toRosterRow(SessionRosterRowProjection row) {
+        return new SessionRosterRow(
+            row.getStudentId(), row.getAssignmentType(), row.getCheckedInAt(),
+            row.getCheckInKind() == null ? null : AttendanceKind.valueOf(row.getCheckInKind())
+        );
+    }
+
     private static AssignedSessionRow toAssignedSessionRow(AssignedSessionRowProjection row) {
         return new AssignedSessionRow(
             row.getSessionId(), row.getCourseId(), row.getCourseName(), row.getInstructorName(),
@@ -65,7 +80,7 @@ public class PhysicalCapacityAssignmentRepositoryAdapter
         );
     }
 
-    private static List<AttendanceHistoryRow> toRows(List<MonthlyAttendanceRowProjection> projections) {
+    private static List<AttendanceHistoryRow> toRows(List<AttendanceRowProjection> projections) {
         return projections.stream()
             .map(row -> new AttendanceHistoryRow(
                 row.getSessionId(), row.getScheduledAt(), row.getCourseName(), row.getInstructorName(),

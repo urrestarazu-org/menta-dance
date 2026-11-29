@@ -5,17 +5,27 @@ openapi: 3.1.0
 # Escrito y versionado a mano, mismo criterio que auth-v1.yaml: el diff se
 # revisa en el PR igual que la colección Bruno.
 #
-# Sólo describe endpoints IMPLEMENTADOS. El resto del contrato de
-# docs/06-BILLING-API.md (pagos, pricing presencial y conciliación) no está
-# acá porque todavía no existe.
+# Sólo describe endpoints IMPLEMENTADOS. Cubre todas las rutas de producción
+# de los controllers de billing: planes, suscripciones, compras presenciales,
+# pagos (comprobante, verificación manual y corrección), precios y cotizaciones
+# presenciales y el webhook de Mercado Pago. Quedan fuera los endpoints de
+# soporte del perfil e2e-mercadopago (no son superficie de producción).
+#
+# La conciliación de docs/06-BILLING-API.md (GET .../admin/reconciliation y
+# POST .../admin/reconciliation/{paymentId}/resolve) está planificada y NO
+# existe todavía: no se documenta acá. Hoy un pago en RECONCILIATION_REQUIRED
+# se resuelve con POST /api/v1/admin/billing/payments/{paymentId}/corrections.
 
 info:
   title: Menta Dance — Billing API
   version: "1.0.0"
   description: |
-    Catálogo público de planes de suscripción (US-BILLING-001), inicio de
-    Checkout Pro (US-BILLING-010) y confirmación de pago por webhook de
-    Mercado Pago (US-BILLING-002).
+    Catálogo público de planes de suscripción (US-BILLING-001), alta de planes
+    por un admin (#762), inicio de checkout por Checkout Pro o transferencia
+    bancaria (US-BILLING-010, US-BILLING-003), confirmación de pago por webhook
+    de Mercado Pago (US-BILLING-002), comprobantes y verificación manual de
+    transferencias (#31, #33), y precios y cotizaciones de cursos presenciales
+    (US-BILLING-009, US-BILLING-006).
 
     ## Errores
 
@@ -37,6 +47,8 @@ servers:
 tags:
   - name: Planes
     description: Catálogo público de planes de suscripción.
+  - name: Gestión de planes
+    description: Alta de planes de facturación (ADMIN, #762).
   - name: Suscripciones
     description: Inicio de checkout y cancelación autogestionada de la propia suscripción.
   - name: Gestión de suscripciones
@@ -45,8 +57,14 @@ tags:
       (ADMIN).
   - name: Compras presenciales
     description: Compra de cursos presenciales (#41, US-PHYSICAL-004).
+  - name: Precios y cotizaciones presenciales
+    description: >-
+      Precio vigente de un curso presencial (lectura pública, edición ADMIN o profesor del curso)
+      y cotización de una compra por el alumno (US-BILLING-009, US-BILLING-006).
+  - name: Excepciones de compras presenciales
+    description: Inventario y cierre auditable de compras presenciales en EXCEPTION (#237, #539).
   - name: Pagos
-    description: Consulta del estado de los pagos propios (#559).
+    description: Listado de los pagos propios (#767) y consulta del estado de uno (#559).
   - name: Webhooks
     description: Notificaciones asíncronas de proveedores de pago.
   - name: Verificación manual de pagos
@@ -121,18 +139,90 @@ paths:
         '503':
           $ref: '#/components/responses/BillingDegraded'
 
+  /api/v1/admin/billing/plans:
+    post:
+      tags: [Gestión de planes]
+      summary: Crear un plan (ADMIN)
+      description: |
+        Crea un plan de facturación con un `id` generado por el servidor y responde con el mismo
+        contrato que el detalle público (`GET /api/v1/billing/plans/{planId}`). Un plan `ACTIVE`
+        aparece desde ese momento en el catálogo público; uno `INACTIVE` se guarda pero nunca se
+        lista ni se muestra públicamente.
+
+        Los `courseIds` son ids de cursos de Virtual o Physical, tomados por valor: Billing no
+        valida que existan. Un curso que no se puede resolver se devuelve con `name: null`, igual
+        que en el catálogo público. La lista puede ser vacía.
+
+        No hay tabla de auditoría para planes: el alta queda registrada en el log de la API con el
+        id del plan y el del admin.
+      operationId: createPlan
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlanRequest'
+      responses:
+        '201':
+          description: Plan creado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanDetailResponse'
+        '400':
+          description: >-
+            Cuerpo incompleto o ilegible, precio cero o negativo, más de dos decimales o más de
+            ocho dígitos enteros, moneda que no es un código ISO-4217, `durationDays` cero o
+            negativo, `status` o medio de pago desconocidos, sin medios de pago, o un `courseId`
+            en blanco o de más de 64 caracteres. No se crea ningún plan.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                datos_invalidos:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
+        '401':
+          description: Falta un access token válido.
+        '403':
+          description: El caller autenticado no tiene rol ADMIN.
+
   /api/v1/billing/subscriptions:
     post:
       tags: [Suscripciones]
-      summary: Iniciar Checkout Pro para una suscripción
+      summary: Iniciar el checkout de una suscripción (Checkout Pro o transferencia bancaria)
       description: |
-        Crea localmente un pago y una suscripción `PENDING` antes de pedir la
-        preferencia a Mercado Pago. El usuario siempre se obtiene del access
-        token, nunca del body. Repetir la misma `idempotencyKey` para ese
-        usuario devuelve el checkout original y no crea un segundo cobro.
+        El usuario siempre se obtiene del access token, nunca del body.
 
-        `checkoutUrl` sólo sirve para navegar al Checkout Pro. La confirmación
-        financiera llega exclusivamente por el webhook firmado.
+        Con `paymentMethod: MERCADO_PAGO` crea localmente un pago y una suscripción `PENDING`
+        antes de pedir la preferencia a Mercado Pago. Repetir la misma `idempotencyKey` para ese
+        usuario devuelve el checkout original y no crea un segundo cobro. `checkoutUrl` sólo sirve
+        para navegar al Checkout Pro. La confirmación financiera llega exclusivamente por el
+        webhook firmado.
+
+        Con `paymentMethod: BANK_TRANSFER` (#31, US-BILLING-003) el pago nace en espera de
+        verificación manual y la respuesta trae `bankTransferInstructions`; `providerPreferenceId`,
+        `checkoutUrl` y `overlapNotice` van en `null` y no se llama a Mercado Pago. Consume el cupo
+        diario de 10 creaciones por transferencia y usuario, compartido con
+        `POST /api/v1/billing/physical/purchases`; el comprobante se sube después con
+        `POST /api/v1/billing/payments/{paymentId}/proof`.
+
+        Repetir la misma `idempotencyKey` con `BANK_TRANSFER` (#793) también devuelve el checkout
+        original con `201`: las mismas `bankTransferInstructions`, con el monto y la referencia
+        del pago original aunque el precio del plan haya cambiado, sin crear otro pago ni otra
+        suscripción y sin consumir cupo. El replay se resuelve antes que el `409`, así que un
+        reintento nunca choca con la suscripción que él mismo creó, aunque ya haya liberado el
+        cupo del usuario. Como en `MERCADO_PAGO`, el replay ignora el resto del body: una clave
+        usada primero con `MERCADO_PAGO` devuelve ese checkout de Checkout Pro (con su
+        `checkoutUrl` y su `providerPreferenceId`), nunca instrucciones de transferencia para ese
+        pago.
       operationId: createSubscriptionCheckout
       requestBody:
         required: true
@@ -142,17 +232,28 @@ paths:
               $ref: '#/components/schemas/CreateSubscriptionCheckoutRequest'
       responses:
         '201':
-          description: Suscripción pendiente y preferencia de Checkout Pro creadas.
+          description: >-
+            Suscripción pendiente creada, con la preferencia de Checkout Pro (`MERCADO_PAGO`) o con
+            las instrucciones de transferencia (`BANK_TRANSFER`). Un replay por `idempotencyKey`
+            responde también `201`, con el checkout original.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SubscriptionCheckoutResponse'
         '400':
-          description: Body inválido o `planId` mal formado.
+          description: Cuerpo ilegible o inválido, o `planId` mal formado.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+              examples:
+                solicitud_invalida:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
         '401':
           description: Falta un access token válido.
         '409':
@@ -202,8 +303,18 @@ paths:
                     detail: El plan no acepta el método de pago solicitado.
                     code: PAYMENT_METHOD_NOT_ACCEPTED
                     acceptedPaymentMethods: [MERCADO_PAGO]
+        '429':
+          $ref: '#/components/responses/BankTransferRateLimited'
         '503':
-          description: No fue posible crear la preferencia; no se creó un cobro.
+          description: >-
+            `PAYMENT_PREFERENCE_UNAVAILABLE` (`MERCADO_PAGO`): no fue posible crear la preferencia;
+            no se creó un cobro. `BILLING_DEGRADED` (`BANK_TRANSFER`): el limitador de Redis no
+            está disponible y la ruta falla cerrada, con `Retry-After`.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Segundos hasta poder reintentar; sólo con `BILLING_DEGRADED`.
           content:
             application/problem+json:
               schema:
@@ -216,8 +327,66 @@ paths:
                     status: 503
                     detail: No pudimos iniciar el pago en este momento. Intentá de nuevo en unos minutos.
                     code: PAYMENT_PREFERENCE_UNAVAILABLE
+                billing_degraded:
+                  value:
+                    type: https://menta.dance/problems/billing_degraded
+                    title: Service Unavailable
+                    status: 503
+                    detail: El servicio de facturación no está disponible temporalmente.
+                    code: BILLING_DEGRADED
 
   /api/v1/billing/subscriptions/me:
+    get:
+      tags: [Suscripciones]
+      summary: Consultar la propia suscripción
+      description: |
+        Devuelve la suscripción vigente del usuario autenticado (US-BILLING-004). El usuario sale
+        del token: no hay parámetro de usuario. Resuelve un único estado, en este orden: la
+        suscripción `PENDING` o `ACTIVE` que ocupa el lugar del alumno y, si no tiene ninguna, la
+        `EXPIRED` más reciente. Una suscripción `CANCELLED` nunca se resuelve aquí, aunque todavía
+        otorgue acceso: se lee desde `GET /me/history`.
+
+        `type` (#766) distingue una prueba asignada por un admin (`TRIAL`) de una suscripción
+        pagada (`PAID`). Es un campo agregado: ningún otro campo cambió, y un cliente que lo
+        ignora sigue funcionando.
+      operationId: getOwnSubscription
+      responses:
+        '200':
+          description: Suscripción vigente del usuario, en estado `ACTIVE`, `EXPIRED` o `PENDING`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentSubscriptionResponse'
+              examples:
+                prueba_activa:
+                  value:
+                    subscriptionId: 6f1c2a9e-0d4b-4a57-9a43-2f6f3c1d8e10
+                    planId: 0b6e9d3a-5c1f-4e2b-8a7d-1c9f0e2d3b4a
+                    status: ACTIVE
+                    startDate: '2026-11-10T12:00:00Z'
+                    endDate: '2026-11-17T12:00:00Z'
+                    daysRemaining: 7
+                    expiringSoon: true
+                    checkoutUrl: null
+                    plansUrl: null
+                    type: TRIAL
+        '401':
+          description: Falta un access token válido.
+        '404':
+          description: El usuario no tiene ninguna suscripción `PENDING`, `ACTIVE` ni `EXPIRED`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sin_suscripcion:
+                  value:
+                    type: https://menta.dance/problems/no_subscription
+                    title: Not Found
+                    status: 404
+                    detail: No tenés ninguna suscripción.
+                    code: NO_SUBSCRIPTION
+                    plansUrl: /api/v1/billing/plans
     delete:
       tags: [Suscripciones]
       summary: Cancelar la propia suscripción activa
@@ -270,6 +439,30 @@ paths:
                     detail: La suscripción fue modificada por otra operación. Reintentá la solicitud.
                     code: SUBSCRIPTION_CONFLICT
 
+  /api/v1/billing/subscriptions/me/history:
+    get:
+      tags: [Suscripciones]
+      summary: Listar el historial de suscripciones propio
+      description: |
+        Devuelve todas las suscripciones del usuario autenticado, de la más nueva a la más vieja
+        por fecha de creación, en cualquier estado (US-BILLING-004). El usuario sale del token.
+        Sin suscripciones responde `200 []`. Nunca incluye los cursos de cada suscripción.
+
+        `type` (#766) distingue una prueba asignada por un admin (`TRIAL`) de una suscripción
+        pagada (`PAID`) en cada elemento.
+      operationId: listOwnSubscriptionHistory
+      responses:
+        '200':
+          description: Suscripciones del usuario, de la más nueva a la más vieja; `[]` si no tiene.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SubscriptionHistoryItemResponse'
+        '401':
+          description: Falta un access token válido.
+
   /api/v1/admin/billing/subscriptions/{subscriptionId}:
     delete:
       tags: [Gestión de suscripciones]
@@ -303,7 +496,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CancelSubscriptionResponse'
         '400':
-          description: '`reason` ausente o en blanco. No se modifica la suscripción.'
+          description: '`reason` ausente o en blanco, o cuerpo ilegible. No se modifica la suscripción.'
           content:
             application/problem+json:
               schema:
@@ -384,8 +577,8 @@ paths:
                 $ref: '#/components/schemas/AssignTrialResponse'
         '400':
           description: >-
-            `reason` ausente o en blanco, o `days` ausente, cero o negativo. No se crea
-            ninguna suscripción.
+            `reason` ausente o en blanco, `days` ausente, cero o negativo, o cuerpo ilegible. No se
+            crea ninguna suscripción.
           content:
             application/problem+json:
               schema:
@@ -502,7 +695,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalPurchaseCheckoutResponse'
         '400':
-          description: Body inválido, `quoteId` ausente o `idempotencyKey` ausente.
+          description: Cuerpo ilegible o inválido, `quoteId` ausente o `idempotencyKey` ausente.
           content:
             application/problem+json:
               schema:
@@ -577,25 +770,17 @@ paths:
                     detail: La cotización expiró o no existe. Solicitá una nueva.
                     code: PHYSICAL_COURSE_QUOTE_EXPIRED
         '429':
-          description: >-
-            Sólo para `BANK_TRANSFER` (#36, design D4): se agotó el cupo compartido de 10
-            creaciones por transferencia/usuario/día — el mismo contador que
-            `POST /api/v1/billing/subscriptions` con `BANK_TRANSFER` consume
-            (`consumeBankTransferCreation`), no uno independiente por endpoint.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-              examples:
-                bank_transfer_rate_limited:
-                  value:
-                    type: https://menta.dance/problems/bank_transfer_rate_limited
-                    title: Too Many Requests
-                    status: 429
-                    detail: Demasiadas solicitudes de transferencia bancaria; reintentá más tarde.
-                    code: BANK_TRANSFER_RATE_LIMITED
+          $ref: '#/components/responses/BankTransferRateLimited'
         '503':
-          description: No fue posible crear la preferencia; no se creó un cobro.
+          description: >-
+            `PAYMENT_PREFERENCE_UNAVAILABLE` (`MERCADO_PAGO`): no fue posible crear la preferencia;
+            no se creó un cobro. `BILLING_DEGRADED` (`BANK_TRANSFER`): el limitador de Redis no
+            está disponible y la ruta falla cerrada, con `Retry-After`.
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Segundos hasta poder reintentar; sólo con `BILLING_DEGRADED`.
           content:
             application/problem+json:
               schema:
@@ -608,6 +793,239 @@ paths:
                     status: 503
                     detail: No pudimos iniciar el pago en este momento. Intentá de nuevo en unos minutos.
                     code: PAYMENT_PREFERENCE_UNAVAILABLE
+                billing_degraded:
+                  value:
+                    type: https://menta.dance/problems/billing_degraded
+                    title: Service Unavailable
+                    status: 503
+                    detail: El servicio de facturación no está disponible temporalmente.
+                    code: BILLING_DEGRADED
+
+  /api/v1/billing/physical/courses/{courseId}/pricing:
+    get:
+      tags: [Precios y cotizaciones presenciales]
+      summary: Consultar el precio vigente de un curso presencial
+      description: |
+        Devuelve el precio mensual vigente, el recargo por clase individual y la versión del precio
+        publicado para el curso (US-BILLING-009). Lectura pública: no requiere cuenta.
+      operationId: getPhysicalCoursePricing
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CourseIdPath'
+      responses:
+        '200':
+          description: Precio vigente del curso.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhysicalCoursePricingResponse'
+        '404':
+          description: Todavía no se publicó un precio para el curso.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sin_precio:
+                  value:
+                    type: https://menta.dance/problems/physical_course_pricing_not_found
+                    title: Not Found
+                    status: 404
+                    detail: Todavía no se publicó un precio para este curso.
+                    code: PHYSICAL_COURSE_PRICING_NOT_FOUND
+    put:
+      tags: [Precios y cotizaciones presenciales]
+      summary: Publicar o revisar el precio de un curso presencial (ADMIN o profesor del curso)
+      description: |
+        Crea la versión 1 del precio o publica la versión siguiente, y deja una revisión auditable
+        con el `reason` (US-BILLING-009). Lo puede hacer un ADMIN o un INSTRUCTOR que sea el
+        profesor responsable del curso. `currency` es opcional y por defecto `ARS`.
+      operationId: updatePhysicalCoursePricing
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CourseIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePhysicalCoursePricingRequest'
+      responses:
+        '200':
+          description: Precio publicado; `version` es la nueva.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhysicalCoursePricingResponse'
+        '400':
+          description: >-
+            Cuerpo incompleto o ilegible, `monthlyPrice` negativo, `currency` que no es un código
+            ISO-4217 de tres letras mayúsculas, o `reason` ausente o en blanco.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                datos_invalidos:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          description: >-
+            `ACCESS_DENIED`: el caller no es ADMIN ni INSTRUCTOR. `PRICING_NOT_OWNED`: es
+            INSTRUCTOR pero no el profesor responsable del curso.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                no_es_el_profesor:
+                  value:
+                    type: https://menta.dance/problems/pricing_not_owned
+                    title: Forbidden
+                    status: 403
+                    detail: No sos el profesor responsable de este curso.
+                    code: PRICING_NOT_OWNED
+        '404':
+          description: El curso presencial no existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                curso_inexistente:
+                  value:
+                    type: https://menta.dance/problems/physical_course_not_found
+                    title: Not Found
+                    status: 404
+                    detail: El curso presencial no existe.
+                    code: PHYSICAL_COURSE_NOT_FOUND
+        '422':
+          description: '`individualSurchargePercent` es cero o negativo. No se publica ninguna versión.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                recargo_invalido:
+                  value:
+                    type: https://menta.dance/problems/invalid_individual_surcharge
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: El recargo individual debe ser mayor a cero.
+                    code: INVALID_INDIVIDUAL_SURCHARGE
+
+  /api/v1/billing/physical/quotes:
+    post:
+      tags: [Precios y cotizaciones presenciales]
+      summary: Cotizar la compra de un curso presencial
+      description: |
+        Calcula, con el precio vigente del curso, lo que costaría una compra `MONTHLY` (todas las
+        sesiones del mes calendario en curso, en UTC) o `INDIVIDUAL` (una sesión elegida), y guarda
+        la cotización durante 1 hora (US-BILLING-006). El `id` devuelto es el `quoteId` de
+        `POST /api/v1/billing/physical/purchases`. `selectedSessionId` es obligatorio con
+        `INDIVIDUAL` y está prohibido con `MONTHLY`. `availability` es informativa: nunca reserva
+        cupo. El usuario sale del token y sólo se usa para saber qué sesiones ya tiene.
+      operationId: createPhysicalCourseQuote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePhysicalCourseQuoteRequest'
+      responses:
+        '201':
+          description: Cotización creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhysicalCourseQuoteResponse'
+        '400':
+          description: Cuerpo incompleto o ilegible, `courseId` en blanco o `purchaseType` ausente o desconocido.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                datos_invalidos:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '404':
+          description: >-
+            `PHYSICAL_COURSE_PRICING_NOT_FOUND`: el curso no tiene precio publicado.
+            `PHYSICAL_SESSION_NOT_FOUND`: la sesión elegida no existe en el período cotizado.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sin_precio:
+                  value:
+                    type: https://menta.dance/problems/physical_course_pricing_not_found
+                    title: Not Found
+                    status: 404
+                    detail: Todavía no se publicó un precio para este curso.
+                    code: PHYSICAL_COURSE_PRICING_NOT_FOUND
+                sesion_inexistente:
+                  value:
+                    type: https://menta.dance/problems/physical_session_not_found
+                    title: Not Found
+                    status: 404
+                    detail: La sesión seleccionada no existe en el período cotizado.
+                    code: PHYSICAL_SESSION_NOT_FOUND
+        '409':
+          description: >-
+            `NO_NEW_SESSIONS`: el alumno ya tiene lugar en todas las sesiones que cubriría la
+            mensualidad, o en la sesión elegida; no hay nada para comprar. Sólo cambia el `detail`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                no_new_sessions:
+                  value:
+                    type: https://menta.dance/problems/no_new_sessions
+                    title: Conflict
+                    status: 409
+                    detail: Ya tenés lugar en todas las sesiones que cubriría esta mensualidad.
+                    code: NO_NEW_SESSIONS
+        '422':
+          description: >-
+            Una de `NO_SCHEDULED_SESSIONS` (el período no tiene sesiones programadas),
+            `INDIVIDUAL_SURCHARGE_TOO_SMALL` (el recargo no cambia el precio tras el redondeo),
+            `SELECTED_SESSION_REQUIRED` (`INDIVIDUAL` sin `selectedSessionId`) o
+            `SELECTED_SESSION_NOT_ALLOWED` (`MONTHLY` con `selectedSessionId`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sin_sesiones:
+                  value:
+                    type: https://menta.dance/problems/no_scheduled_sessions
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: No hay sesiones programadas para este período.
+                    code: NO_SCHEDULED_SESSIONS
+                sesion_requerida:
+                  value:
+                    type: https://menta.dance/problems/selected_session_required
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: Debés indicar una sesión para una cotización individual.
+                    code: SELECTED_SESSION_REQUIRED
 
   /api/v1/admin/billing/payments:
     get:
@@ -775,8 +1193,8 @@ paths:
                 $ref: '#/components/schemas/PurchaseResolutionResponse'
         '400':
           description: >-
-            `resolution` ausente o desconocida, `note` vacía o de más de 500 caracteres, o
-            `purchaseId` que no es un UUID.
+            `resolution` ausente o desconocida, `note` vacía o de más de 500 caracteres, cuerpo
+            ilegible, o `purchaseId` que no es un UUID (`INVALID_REQUEST`).
           content:
             application/problem+json:
               schema:
@@ -787,7 +1205,7 @@ paths:
                     type: https://menta.dance/problems/invalid_request
                     title: Bad Request
                     status: 400
-                    detail: La solicitud es inválida.
+                    detail: La solicitud contiene datos inválidos.
                     code: INVALID_REQUEST
         '401':
           description: Falta un access token válido.
@@ -838,7 +1256,8 @@ paths:
       description: |
         Devuelve el pago, su comprador y su plan/curso destino. Cuando existe un comprobante
         subido, incluye `proofUrl`: una URL firmada con expiración embebida de 15 minutos,
-        recién emitida en cada llamada — nunca una URL cacheada o persistida.
+        recién emitida en cada llamada — nunca una URL cacheada o persistida. Es una ruta relativa
+        a la API.
       operationId: getPaymentDetail
       security:
         - bearerAuth: []
@@ -851,11 +1270,13 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Detalle del pago, con `proofUrl` presente sólo si hay un comprobante subido.
+          description: Detalle del pago, con `proofUrl` en `null` si no hay un comprobante subido.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentDetailResponse'
+        '400':
+          $ref: '#/components/responses/InvalidPaymentId'
         '401':
           description: Falta un access token válido.
         '403':
@@ -909,11 +1330,21 @@ paths:
         '200':
           description: Corrección aplicada; el pago pasó a su estado terminal elegido.
         '400':
-          description: '`reason` o `evidence` ausentes o en blanco.'
+          description: >-
+            `reason` o `evidence` ausentes o en blanco, cuerpo ilegible, o `paymentId` que no es un
+            UUID (`INVALID_REQUEST`).
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+              examples:
+                datos_invalidos:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
         '401':
           description: Falta un access token válido.
         '403':
@@ -940,6 +1371,142 @@ paths:
                     status: 409
                     detail: El pago no está en un estado que admita esta operación.
                     code: ILLEGAL_PAYMENT_STATE_TRANSITION
+
+  /api/v1/admin/billing/payments/{paymentId}/approve:
+    post:
+      tags: [Verificación manual de pagos]
+      summary: Aprobar un pago por transferencia en verificación manual (ADMIN)
+      description: |
+        Pasa el pago de `AWAITING_MANUAL_VERIFICATION` a `COMPLETED`, asegura el cumplimiento de
+        lo comprado, registra la aprobación en `billing_audit_log` y avisa por email al comprador
+        (#31, US-BILLING-003). No lleva body: el admin sale del token.
+      operationId: approvePayment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PaymentIdPath'
+      responses:
+        '200':
+          description: Pago aprobado. Sin body.
+        '400':
+          $ref: '#/components/responses/InvalidPaymentId'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/PaymentNotFound'
+        '409':
+          $ref: '#/components/responses/IllegalPaymentStateTransition'
+
+  /api/v1/admin/billing/payments/{paymentId}/reject:
+    post:
+      tags: [Verificación manual de pagos]
+      summary: Rechazar un pago por transferencia en verificación manual (ADMIN)
+      description: |
+        Pasa el pago de `AWAITING_MANUAL_VERIFICATION` a `REJECTED`, libera el cupo retenido,
+        registra el rechazo con su `reason` en `billing_audit_log` y avisa por email al comprador
+        (#31, US-BILLING-003). `reason` es obligatorio.
+      operationId: rejectPayment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PaymentIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectPaymentRequest'
+      responses:
+        '200':
+          description: Pago rechazado. Sin body.
+        '400':
+          description: >-
+            `paymentId` que no es un UUID, `reason` ausente o en blanco, o cuerpo ilegible
+            (`INVALID_REQUEST`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                payment_id_invalido:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud es inválida.
+                    code: INVALID_REQUEST
+                datos_invalidos:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/PaymentNotFound'
+        '409':
+          $ref: '#/components/responses/IllegalPaymentStateTransition'
+
+  /api/v1/billing/payments/me:
+    get:
+      tags: [Pagos]
+      summary: Listar los pagos propios
+      description: |
+        Devuelve los pagos del usuario autenticado, del más nuevo al más viejo (por fecha de
+        creación y, ante el mismo instante, por `paymentId` descendente). El usuario sale del
+        token: no hay parámetro de usuario, así que nunca se ven los pagos de otro. Sin pagos
+        responde `200 []`.
+
+        Incluye todos los estados y los dos medios de pago (Mercado Pago y transferencia). `item`
+        indica qué se compró: una suscripción a un plan (`id` del plan y su nombre) o un curso
+        presencial (`id` del curso; `name` siempre `null`, porque el nombre vive en el módulo
+        presencial y no se resuelve con otra consulta).
+
+        Nunca expone el comprobante de una transferencia ni su archivo, identificadores ni
+        respuestas del proveedor de pago, la referencia externa, la cuenta de cobro ni el motivo
+        de una conciliación.
+      operationId: listOwnPayments
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Cantidad máxima de pagos a devolver.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Pagos del usuario, del más nuevo al más viejo; `[]` si no tiene.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OwnPaymentResponse'
+        '400':
+          description: "`limit` no es un entero entre 1 y 100."
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                limit_invalido:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: El parámetro limit debe ser un número entre 1 y 100.
+                    code: INVALID_REQUEST
+        '401':
+          description: Falta un access token válido.
 
   /api/v1/billing/payments/{paymentId}:
     get:
@@ -973,6 +1540,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaymentStatusResponse'
+        '400':
+          $ref: '#/components/responses/InvalidPaymentId'
         '401':
           description: Falta un access token válido.
         '404':
@@ -1024,12 +1593,24 @@ paths:
           description: Token HMAC firmado, emitido por el detalle del pago (ADMIN). Ausente ⇒ `401`.
       responses:
         '200':
-          description: "Bytes del comprobante, con `Content-Disposition: inline` y `Cache-Control: no-store`."
+          description: >-
+            Bytes del comprobante, con `Content-Disposition: inline` y `Cache-Control: no-store`. El
+            `Content-Type` es el que se declaró al subirlo.
           content:
-            application/octet-stream:
+            image/png:
               schema:
                 type: string
                 format: binary
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/InvalidPaymentId'
         '401':
           description: El parámetro `token` está ausente.
         '403':
@@ -1048,6 +1629,68 @@ paths:
                     status: 403
                     detail: El enlace de comprobante no es válido o expiró.
                     code: INVALID_PROOF_TOKEN
+
+    post:
+      tags: [Verificación manual de pagos]
+      summary: Subir o reemplazar el comprobante de una transferencia propia
+      description: |
+        El dueño del pago sube el comprobante (PNG, JPEG o PDF, hasta 5 MB, con firma de contenido
+        coincidente con el tipo declarado) mientras el pago está en `AWAITING_MANUAL_VERIFICATION`
+        (#31, US-BILLING-003). Un comprobante nuevo reemplaza al anterior. La cuota de subidas
+        sólo se consume si el archivo es válido: por defecto 3 subidas cada 72 horas por pago.
+
+        Un pago inexistente, de otro usuario o que ya no espera verificación responden el mismo
+        `404 PAYMENT_NOT_FOUND` (anti-enumeración): nunca `403`.
+      operationId: submitPaymentProof
+      parameters:
+        - $ref: '#/components/parameters/PaymentIdPath'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Comprobante, `image/png`, `image/jpeg` o `application/pdf`.
+      responses:
+        '200':
+          description: Comprobante guardado. Sin body.
+        '400':
+          description: >-
+            `PAYMENT_PROOF_REJECTED`: tipo no permitido, archivo vacío o de más de 5 MB, o contenido
+            que no coincide con el tipo declarado. `INVALID_REQUEST`: `paymentId` que no es un UUID
+            o solicitud sin la parte `file`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                comprobante_rechazado:
+                  value:
+                    type: https://menta.dance/problems/payment_proof_rejected
+                    title: Bad Request
+                    status: 400
+                    detail: "El comprobante no cumple los requisitos: debe ser PNG, JPG/JPEG o PDF de hasta 5MB."
+                    code: PAYMENT_PROOF_REJECTED
+                archivo_ausente:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: Falta una parte requerida de la solicitud.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '404':
+          $ref: '#/components/responses/PaymentNotFound'
+        '429':
+          $ref: '#/components/responses/BankTransferRateLimited'
+        '503':
+          $ref: '#/components/responses/BillingDegraded'
 
   /api/v1/billing/payments/mercadopago/webhook:
     post:
@@ -1114,7 +1757,124 @@ components:
       bearerFormat: JWT
       description: Access token JWT emitido por Auth.
 
+  parameters:
+    PaymentIdPath:
+      name: paymentId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CourseIdPath:
+      name: courseId
+      in: path
+      required: true
+      description: Id del curso presencial.
+      schema:
+        type: string
+
   responses:
+    AuthenticationRequired:
+      description: Falta un access token válido.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            authentication_required:
+              value:
+                type: https://menta.dance/problems/authentication_required
+                title: Unauthorized
+                status: 401
+                detail: Authentication is required.
+                code: AUTHENTICATION_REQUIRED
+
+    AccessDenied:
+      description: El caller autenticado no tiene rol ADMIN.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            access_denied:
+              value:
+                type: https://menta.dance/problems/access_denied
+                title: Forbidden
+                status: 403
+                detail: You are not authorized to access this resource.
+                code: ACCESS_DENIED
+
+    InvalidPaymentId:
+      description: '`paymentId` no es un UUID.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            payment_id_invalido:
+              value:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: La solicitud es inválida.
+                code: INVALID_REQUEST
+
+    PaymentNotFound:
+      description: >-
+        El pago no existe. En las rutas del alumno también cuando es de otro usuario o ya no espera
+        verificación (anti-enumeración).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            pago_no_encontrado:
+              value:
+                type: https://menta.dance/problems/payment_not_found
+                title: Not Found
+                status: 404
+                detail: No se encontró el pago indicado.
+                code: PAYMENT_NOT_FOUND
+
+    IllegalPaymentStateTransition:
+      description: >-
+        El pago no está en `AWAITING_MANUAL_VERIFICATION` (por ejemplo, ya fue aprobado o rechazado).
+        No se modifica nada.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            estado_no_admite_la_operacion:
+              value:
+                type: https://menta.dance/problems/illegal_payment_state_transition
+                title: Conflict
+                status: 409
+                detail: El pago no está en un estado que admita esta operación.
+                code: ILLEGAL_PAYMENT_STATE_TRANSITION
+
+    BankTransferRateLimited:
+      description: >-
+        Se agotó el cupo por transferencia bancaria: las creaciones por usuario (compartidas entre
+        suscripciones y compras presenciales) o las subidas de comprobante por pago.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Segundos hasta poder reintentar.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            bank_transfer_rate_limited:
+              value:
+                type: https://menta.dance/problems/bank_transfer_rate_limited
+                title: Too Many Requests
+                status: 429
+                detail: Demasiadas solicitudes de suscripción por transferencia; reintentá más tarde.
+                code: BANK_TRANSFER_RATE_LIMITED
+
     PlanRateLimited:
       description: Presupuesto de 60 req/min por IP agotado.
       headers:
@@ -1181,6 +1941,9 @@ components:
           description: Medios de pago que acepta el plan cuando se rechaza el solicitado.
           items:
             type: string
+        plansUrl:
+          type: string
+          description: Ruta del catálogo de planes; sólo en el `404 NO_SUBSCRIPTION`.
 
     CreateSubscriptionCheckoutRequest:
       type: object
@@ -1191,8 +1954,10 @@ components:
           format: uuid
         paymentMethod:
           type: string
-          enum: [MERCADO_PAGO]
-          description: Este endpoint implementa exclusivamente Checkout Pro. La transferencia bancaria se incorporará con su propio flujo en US-BILLING-003.
+          enum: [MERCADO_PAGO, BANK_TRANSFER]
+          description: >-
+            `MERCADO_PAGO` usa Checkout Pro. `BANK_TRANSFER` (US-BILLING-003) deja el pago en espera
+            de verificación manual y devuelve `bankTransferInstructions`.
         idempotencyKey:
           type: string
           minLength: 1
@@ -1200,10 +1965,12 @@ components:
 
     SubscriptionCheckoutResponse:
       type: object
+      description: |
+        Todos los campos están siempre presentes; los que no aplican al medio de pago van en `null`.
       required:
         [
           subscriptionId, paymentId, planId, status, providerPreferenceId, externalReference, checkoutUrl,
-          overlapNotice,
+          overlapNotice, bankTransferInstructions,
         ]
       properties:
         subscriptionId:
@@ -1217,25 +1984,35 @@ components:
           format: uuid
         status:
           type: string
-          enum: [PENDING]
+          enum: [PENDING, ACTIVE, EXPIRED, CANCELLED]
+          description: >-
+            `PENDING` al crear el checkout. Un replay por `idempotencyKey` devuelve la suscripción
+            con su estado actual, que puede haber avanzado.
         providerPreferenceId:
-          type: string
-          description: Identificador de la preferencia de Checkout Pro, no del pago.
+          type: ["string", "null"]
+          description: >-
+            Identificador de la preferencia de Checkout Pro, no del pago. `null` en un checkout
+            `BANK_TRANSFER`.
         externalReference:
           type: string
           description: Referencia local usada para correlacionar el webhook verificado.
         checkoutUrl:
-          type: string
+          type: ["string", "null"]
           format: uri
-          description: URL de redirección al Checkout Pro.
+          description: URL de redirección al Checkout Pro. `null` en un checkout `BANK_TRANSFER`.
         overlapNotice:
           description: |
             Presente y no bloqueante (`null` en caso contrario) cuando este checkout se
             superpone con una suscripción `CANCELLED` del mismo plan cuyo `endDate` todavía no
             venció (US-BILLING-011 D3). Se recalcula también en la respuesta de un replay por
-            `idempotencyKey`.
+            `idempotencyKey`. Siempre `null` con `BANK_TRANSFER`.
           oneOf:
             - $ref: "#/components/schemas/OverlapNotice"
+            - type: "null"
+        bankTransferInstructions:
+          description: Presente sólo con `BANK_TRANSFER` (US-BILLING-003); `null` con Checkout Pro.
+          oneOf:
+            - $ref: "#/components/schemas/BankTransferInstructions"
             - type: "null"
 
     OverlapNotice:
@@ -1251,6 +2028,82 @@ components:
           description: >-
             `endDate` de la suscripción cancelada más reciente que aún otorga acceso para
             este plan.
+
+    CurrentSubscriptionResponse:
+      type: object
+      description: |
+        Un único objeto plano discriminado por `status`. Todos los campos están siempre presentes;
+        los que no aplican a un estado van en `null`, nunca se omiten:
+
+        - `ACTIVE`: `startDate`, `endDate`, `daysRemaining` y `expiringSoon` con valor;
+          `checkoutUrl` y `plansUrl` en `null`.
+        - `EXPIRED`: `startDate`, `endDate` y `plansUrl` (catálogo de planes, para renovar) con
+          valor; `daysRemaining`, `expiringSoon` y `checkoutUrl` en `null`.
+        - `PENDING`: sólo `checkoutUrl`; fechas y campos calculados en `null`.
+
+        `type` tiene valor en los tres estados.
+      required:
+        [subscriptionId, planId, status, startDate, endDate, daysRemaining, expiringSoon, checkoutUrl, plansUrl, type]
+      properties:
+        subscriptionId:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [ACTIVE, EXPIRED, PENDING]
+        startDate:
+          type: ["string", "null"]
+          format: date-time
+        endDate:
+          type: ["string", "null"]
+          format: date-time
+        daysRemaining:
+          type: ["integer", "null"]
+          description: Días que faltan hasta `endDate`; sólo en `ACTIVE`.
+        expiringSoon:
+          type: ["boolean", "null"]
+          description: "`true` si faltan 7 días o menos para `endDate`; sólo en `ACTIVE`."
+        checkoutUrl:
+          type: ["string", "null"]
+          format: uri
+          description: URL de Checkout Pro para completar el pago; sólo en `PENDING`.
+        plansUrl:
+          type: ["string", "null"]
+          description: Ruta del catálogo de planes, para renovar; sólo en `EXPIRED`.
+        type:
+          type: string
+          enum: [PAID, TRIAL]
+          description: "`TRIAL`: prueba asignada por un admin. `PAID`: suscripción pagada."
+
+    SubscriptionHistoryItemResponse:
+      type: object
+      description: |
+        Una suscripción del historial. `startDate` y `endDate` van en `null` (nunca se omiten)
+        mientras la suscripción está `PENDING`.
+      required: [id, planId, status, startDate, endDate, type]
+      properties:
+        id:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, ACTIVE, EXPIRED, CANCELLED]
+        startDate:
+          type: ["string", "null"]
+          format: date-time
+        endDate:
+          type: ["string", "null"]
+          format: date-time
+        type:
+          type: string
+          enum: [PAID, TRIAL]
+          description: "`TRIAL`: prueba asignada por un admin. `PAID`: suscripción pagada."
 
     CancelSubscriptionResponse:
       type: object
@@ -1397,7 +2250,10 @@ components:
           description: Referencia de `PaymentTarget.Physical` — la cotización comprada, no una sesión (design A5).
         status:
           type: string
-          enum: [PENDING]
+          enum: [PENDING, COMPLETED, REJECTED, CANCELLED, EXPIRED]
+          description: >-
+            `PENDING` al crear el checkout. Un replay por `idempotencyKey` devuelve el pago con su
+            estado actual, que puede haber avanzado.
         providerPreferenceId:
           type: [string, "null"]
           description: >-
@@ -1498,6 +2354,65 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PlanCourseResponse'
+
+    CreatePlanRequest:
+      type: object
+      required:
+        [
+          name, description, price, currency, durationDays, featured, status, termsAndConditions,
+          cancellationPolicy, paymentMethods, courseIds,
+        ]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          minLength: 1
+          maxLength: 16000
+        price:
+          type: number
+          format: decimal
+          exclusiveMinimum: 0
+          description: Mayor a cero, con hasta ocho dígitos enteros y dos decimales.
+          example: 15000.00
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          description: Código ISO-4217.
+          example: ARS
+        durationDays:
+          type: integer
+          minimum: 1
+        featured:
+          type: boolean
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE]
+          description: Sólo un plan `ACTIVE` aparece en el catálogo público.
+        termsAndConditions:
+          type: string
+          minLength: 1
+          maxLength: 16000
+        cancellationPolicy:
+          type: string
+          minLength: 1
+          maxLength: 16000
+        paymentMethods:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            enum: [MERCADO_PAGO, BANK_TRANSFER]
+        courseIds:
+          type: array
+          description: Ids de cursos de Virtual o Physical que cubre el plan; puede ser vacía.
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
 
     PendingVerificationItemResponse:
       type: object
@@ -1658,6 +2573,52 @@ components:
           items:
             type: string
 
+    OwnPaymentResponse:
+      type: object
+      description: |
+        Un pago propio (#767). Monto y moneda van planos, como en el resto de Billing. Nunca
+        expone datos internos del pago ni de su comprobante.
+      required: [paymentId, status, amount, currency, paymentMethod, createdAt, item]
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            [AWAITING_PROVIDER, AWAITING_MANUAL_VERIFICATION, RECONCILIATION_REQUIRED, COMPLETED, REJECTED, CANCELLED, EXPIRED]
+        amount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          description: Código ISO-4217.
+        paymentMethod:
+          type: string
+          enum: [MERCADO_PAGO, BANK_TRANSFER]
+          description: Medio con el que se creó el pago; se guarda con el pago, no se deduce al leer.
+        createdAt:
+          type: string
+          format: date-time
+        item:
+          $ref: '#/components/schemas/OwnPaymentItem'
+
+    OwnPaymentItem:
+      type: object
+      description: Qué se compró con el pago.
+      required: [type, id, name]
+      properties:
+        type:
+          type: string
+          enum: [SUBSCRIPTION, PHYSICAL_COURSE]
+          description: "`SUBSCRIPTION`: suscripción a un plan virtual. `PHYSICAL_COURSE`: compra de un curso presencial."
+        id:
+          type: string
+          description: Id del plan (`SUBSCRIPTION`) o del curso presencial (`PHYSICAL_COURSE`).
+        name:
+          type: ["string", "null"]
+          description: Nombre del plan; siempre `null` para un curso presencial.
+
     PaymentStatusResponse:
       type: object
       description: |
@@ -1684,10 +2645,11 @@ components:
     PaymentDetailResponse:
       type: object
       description: |
-        `proofUrl` es `null` cuando nunca se subió un comprobante; en caso contrario embebe un
-        token firmado recién emitido con expiración de 15 minutos, nunca uno cacheado.
+        `proofUrl` siempre se serializa: es `null` cuando nunca se subió un comprobante; en caso
+        contrario embebe un token firmado recién emitido con expiración de 15 minutos, nunca uno
+        cacheado.
       required:
-        [paymentId, userId, targetModality, targetReference, amount, currency, statusType, createdAt]
+        [paymentId, userId, targetModality, targetReference, amount, currency, statusType, createdAt, proofUrl]
       properties:
         paymentId:
           type: string
@@ -1714,7 +2676,9 @@ components:
           format: date-time
         proofUrl:
           type: ["string", "null"]
-          description: Presente sólo si el pago tiene un comprobante subido.
+          description: >-
+            Ruta relativa a la API (`/api/v1/billing/payments/{paymentId}/proof?token=...`) con el
+            token firmado; `null` si el pago no tiene un comprobante subido.
 
     CorrectPaymentRequest:
       type: object
@@ -1734,6 +2698,121 @@ components:
           type: string
           minLength: 1
           description: Evidencia verificable presentada por el admin — compuesta en `billing_audit_log` (D4).
+
+    RejectPaymentRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          description: Motivo del rechazo — obligatorio, auditable y enviado al comprador por email.
+
+    PhysicalCoursePricingResponse:
+      type: object
+      description: Precio vigente de un curso presencial. Todos los campos están siempre presentes.
+      required: [courseId, monthlyPrice, currency, individualSurchargePercent, version, updatedAt]
+      properties:
+        courseId:
+          type: string
+        monthlyPrice:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          description: Código ISO-4217.
+          example: ARS
+        individualSurchargePercent:
+          type: number
+          format: decimal
+          description: Recargo porcentual de una clase individual sobre su parte del precio mensual.
+        version:
+          type: integer
+          description: Número de versión del precio; la primera publicación es la 1.
+        updatedAt:
+          type: string
+          format: date-time
+
+    UpdatePhysicalCoursePricingRequest:
+      type: object
+      required: [monthlyPrice, individualSurchargePercent, reason]
+      properties:
+        monthlyPrice:
+          type: number
+          format: decimal
+          minimum: 0
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+          default: ARS
+          description: Código ISO-4217. Si se omite o va en blanco, `ARS`.
+        individualSurchargePercent:
+          type: number
+          format: decimal
+          exclusiveMinimum: 0
+          description: Debe ser mayor a cero; si no, `422 INVALID_INDIVIDUAL_SURCHARGE`.
+        reason:
+          type: string
+          minLength: 1
+          description: Motivo del cambio — obligatorio y auditable.
+
+    CreatePhysicalCourseQuoteRequest:
+      type: object
+      required: [courseId, purchaseType]
+      properties:
+        courseId:
+          type: string
+          minLength: 1
+        purchaseType:
+          type: string
+          enum: [MONTHLY, INDIVIDUAL]
+        selectedSessionId:
+          type: string
+          description: Obligatorio con `INDIVIDUAL`; prohibido con `MONTHLY`.
+
+    PhysicalCourseQuoteResponse:
+      type: object
+      description: Cotización vigente durante 1 hora. Todos los campos están siempre presentes.
+      required:
+        [
+          id, courseId, purchaseType, scheduledSessionCount, selectedSessionId, amount, currency, availability,
+          pricingVersion, createdAt, expiresAt,
+        ]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Es el `quoteId` de `POST /api/v1/billing/physical/purchases`.
+        courseId:
+          type: string
+        purchaseType:
+          type: string
+          enum: [MONTHLY, INDIVIDUAL]
+        scheduledSessionCount:
+          type: integer
+          description: Sesiones programadas del período cotizado.
+        selectedSessionId:
+          type: ["string", "null"]
+          description: La sesión elegida; `null` con `MONTHLY`.
+        amount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          example: ARS
+        availability:
+          type: string
+          enum: [AVAILABLE, UNAVAILABLE]
+          description: Informativa; nunca reserva cupo.
+        pricingVersion:
+          type: integer
+          description: Versión del precio con la que se calculó `amount`.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
 
 security:
   - bearerAuth: []

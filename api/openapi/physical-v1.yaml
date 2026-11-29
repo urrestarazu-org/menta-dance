@@ -2,24 +2,33 @@ openapi: 3.1.0
 
 # Contrato HTTP de la superficie Physical v1.
 #
-# Escrito y versionado a mano, mismo criterio que auth-v1.yaml/billing-v1.yaml:
-# el diff se revisa en el PR igual que la colección Bruno.
+# Escrito y versionado a mano, mismo criterio que auth-v1.yaml/billing-v1.yaml/
+# virtual-v1.yaml: el diff se revisa en el PR igual que la colección Bruno.
 #
-# Sólo describe endpoints IMPLEMENTADOS. El catálogo de sólo lectura de
-# Physical vive compuesto en api:app (docs/07-CATALOG-API.md, #95). Este
-# contrato cubre la gestión ADMIN/PROFESOR (US-PHYSICAL-005, US-PHYSICAL-006)
-# y, desde US-PHYSICAL-001, el primer endpoint público de Physical: el flujo
-# de check-in con QR para el alumno y el lector de puerta.
+# Sólo describe endpoints IMPLEMENTADOS. Cubre todas las rutas de producción
+# de los controllers de physical (19): gestión de cursos y sesiones
+# (ADMIN/INSTRUCTOR), agenda y roster del staff (también RECEPTIONIST), las
+# sesiones, el QR y el historial de asistencia del alumno, el check-in (QR del
+# lector de puerta y MANUAL de recepción) y el registro de dispositivos
+# (ADMIN). El catálogo de sólo lectura de Physical vive compuesto en api:app
+# (docs/07-CATALOG-API.md, #95) y no está en este contrato.
+#
+# Un test (PhysicalOpenApiContractTest) lee los controllers y los records reales
+# y falla si una ruta, un campo, un enum o el conjunto de respuestas cambian sin
+# este contrato.
 
 info:
   title: Menta Dance — Physical API
   version: "1.0.0"
   description: |
     Gestión de cursos y sesiones presenciales (US-PHYSICAL-005,
-    US-PHYSICAL-006) para ADMIN/PROFESOR, más el check-in con QR
-    (US-PHYSICAL-001) para el alumno confirmado y el lector de puerta, y el
-    check-in MANUAL (#45, US-PHYSICAL-008) para el recepcionista/ADMIN
-    cuando el flujo QR no es viable.
+    US-PHYSICAL-006) para ADMIN/PROFESOR, agenda y roster de las sesiones para
+    el staff (#355), sesiones e historial de asistencia del propio alumno
+    (#356, #39), el check-in con QR (US-PHYSICAL-001) para el alumno
+    confirmado y el lector de puerta, el check-in MANUAL (#45,
+    US-PHYSICAL-008) para el recepcionista/ADMIN cuando el flujo QR no es
+    viable, y el registro de los lectores de puerta (#44, US-PHYSICAL-007,
+    sólo ADMIN).
 
     ## Errores
 
@@ -27,7 +36,17 @@ info:
     miembro adicional `code` estable. Los clientes deben discriminar por
     `code`, no por `detail`.
 
+    ## Fechas
+
+    Los instantes van en UTC, ISO-8601 con `Z`. El `dayOfWeek` y el
+    `startTime` de un curso también son UTC; el cliente convierte a la zona del
+    usuario (ADR-0048). `startTime` se responde como `HH:mm` y sólo lleva
+    `:ss` cuando los segundos no son cero.
+
     ## Autorización
+
+    Sin token, toda ruta protegida responde `401 AUTHENTICATION_REQUIRED`; con
+    un rol sin acceso, `403 ACCESS_DENIED`.
 
     `/api/v1/admin/physical/courses/**` y `/api/v1/admin/physical/sessions/**`
     aceptan tanto `ADMIN` como `INSTRUCTOR` (rol interno de `PROFESOR`) — la
@@ -35,6 +54,23 @@ info:
     del curso dueño de la sesión se verifica en el caso de uso (`403
     COURSE_NOT_OWNED`). Una sesión no tiene `professorId` propio: la
     autorización siempre se resuelve a través de su curso padre.
+
+    Excepción (#355): `GET /api/v1/admin/physical/sessions?from=&to=` (listado
+    de las sesiones de un rango de instantes UTC, de todos los cursos) también admite a
+    `RECEPTIONIST`. La regla es exacta por método y ruta: el resto de
+    `/api/v1/admin/physical/sessions/**` (p. ej. el `PATCH` de una sesión)
+    sigue siendo sólo `ADMIN`/`INSTRUCTOR`.
+
+    Segunda excepción (#355): `GET /api/v1/admin/physical/sessions/{sessionId}/roster`
+    (alumnos con cupo confirmado de una sesión y su asistencia) también admite a
+    `RECEPTIONIST`, con la misma regla exacta por método y ruta: recepción sigue sin
+    poder modificar la sesión (`PATCH .../sessions/{sessionId}`): el resto de
+    `/api/v1/admin/physical/sessions/**` sigue siendo sólo `ADMIN`/`INSTRUCTOR`.
+
+    `GET /api/v1/physical/sessions/me` es sólo `STUDENT`. `GET
+    /api/v1/physical/attendance/me` acepta cualquier rol autenticado y
+    `GET /api/v1/admin/physical/attendance/{studentId}` acepta `ADMIN` e
+    `INSTRUCTOR`. `/api/v1/admin/physical/devices/**` es sólo `ADMIN`.
 
     `POST /api/v1/physical/sessions/{sessionId}/access-qr` requiere sólo un
     Bearer token válido (sin rol específico) — el alumno autenticado es su
@@ -48,8 +84,7 @@ info:
     el recepcionista/ADMIN (variante MANUAL, #45) sí envía un Bearer token
     de usuario, pero su rol se verifica DENTRO del caso de uso, no en el
     filtro de seguridad — `RoleAuthorizationManager` sólo discrimina por
-    prefijo de URL y no puede leer el body para elegir entre variantes
-    (`SecurityConfig` no se modifica por este endpoint).
+    prefijo de URL y no puede leer el body para elegir entre variantes.
 
 servers:
   - url: http://localhost:8081
@@ -81,7 +116,7 @@ tags:
       Lectura del historial de asistencia mensual (#39, US-PHYSICAL-002).
       Un endpoint self-service para el alumno y uno elevado para
       ADMIN/PROFESOR, ambos de sólo lectura — sin paginación, acotados a un
-      mes calendario.
+      rango de a lo sumo 92 días.
   - name: Gestión de dispositivos
     description: |
       Registro, rotación y revocación de lectores QR de puerta, más el
@@ -97,13 +132,21 @@ paths:
       tags: [Gestión de cursos]
       summary: Crear un curso presencial
       description: |
-        `professorId` es opcional: un PROFESOR que lo omite queda asignado
-        a sí mismo; si lo envía debe coincidir con su propio id, o responde
-        `400 PROFESSOR_MISMATCH`. Sólo un ADMIN puede asignar el curso a un
-        `professorId` arbitrario. `professorName` no forma parte del diseño
+        `professorId` es opcional para un PROFESOR y **obligatorio para un
+        ADMIN**. Un PROFESOR que lo omite queda asignado a sí mismo; si lo
+        envía debe coincidir con su propio id, o responde `400
+        PROFESSOR_MISMATCH`. Un ADMIN que lo omite recibe `400
+        PROFESSOR_REQUIRED` (el curso ya no se le asigna por omisión); sólo un
+        ADMIN puede asignar el curso a un `professorId` arbitrario.
+        `professorName` no forma parte del diseño
         original de la historia — se agregó porque no existe (todavía)
         ningún puerto que resuelva el nombre de un profesor a partir de su
         id desde Physical.
+
+        **`dayOfWeek` y `startTime` son UTC.** El cliente de gestión convierte
+        el día y la hora locales a UTC antes de enviarlos: martes 22:00 en
+        Buenos Aires (UTC-3) se envía como `WEDNESDAY` y `01:00:00`. Ver
+        ADR-0048.
       operationId: createPhysicalCourse
       requestBody:
         required: true
@@ -119,9 +162,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalCourseManagementResponse'
         '400':
-          $ref: '#/components/responses/InvalidRequest'
+          $ref: '#/components/responses/InvalidCourseRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso a este prefijo (ni ADMIN ni INSTRUCTOR).
+          $ref: '#/components/responses/AccessDenied'
 
     get:
       tags: [Gestión de cursos]
@@ -138,8 +183,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PhysicalCourseManagementListResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso a este prefijo (ni ADMIN ni INSTRUCTOR).
+          $ref: '#/components/responses/AccessDenied'
 
   /api/v1/admin/physical/courses/{courseId}:
     patch:
@@ -149,6 +196,10 @@ paths:
         Sólo los campos presentes en el body cambian. Desactivar
         (`status: INACTIVE`) un curso con sesiones futuras que ya tienen
         cupos asignados responde `409 COURSE_HAS_ACTIVE_ASSIGNMENTS`.
+
+        `dayOfWeek` y `startTime`, si se envían, son UTC (ver
+        `CreatePhysicalCourseRequest`): el cliente convierte el día y la hora
+        locales antes de enviarlos.
       operationId: updatePhysicalCourse
       parameters:
         - name: courseId
@@ -171,37 +222,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalCourseManagementResponse'
         '400':
-          $ref: '#/components/responses/InvalidRequest'
+          $ref: '#/components/responses/InvalidBodyRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: |
-            Rol sin acceso a este prefijo, o un PROFESOR autenticado que no
-            es dueño de este curso (`COURSE_NOT_OWNED`).
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-              examples:
-                no_es_dueno:
-                  value:
-                    type: https://menta.dance/problems/course_not_owned
-                    title: Forbidden
-                    status: 403
-                    detail: You do not own this course.
-                    code: COURSE_NOT_OWNED
+          $ref: '#/components/responses/NotOwned'
         '404':
-          description: Curso inexistente.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-              examples:
-                no_encontrado:
-                  value:
-                    type: https://menta.dance/problems/course_not_found
-                    title: Not Found
-                    status: 404
-                    detail: Course not found.
-                    code: COURSE_NOT_FOUND
+          $ref: '#/components/responses/CourseNotFound'
         '409':
           description: Desactivación rechazada por sesiones futuras con cupos asignados.
           content:
@@ -223,6 +250,16 @@ paths:
       summary: Crear una sesión
       description: |
         `capacity` es opcional — si se omite, hereda la capacidad del curso.
+
+        **`date` y `startTime` son UTC.** La sesión se crea en
+        `scheduledAt = date + startTime` como instante UTC. El cliente de
+        gestión convierte la fecha y la hora locales a UTC antes de enviarlas
+        (martes 2026-11-17 22:00 en Buenos Aires, UTC-3, es `date: 2026-11-18`
+        y `startTime: 01:00:00`). Ver ADR-0048.
+
+        Si el curso ya tiene una sesión en ese mismo instante UTC exacto, en
+        cualquier estado (una `CANCELLED` cuenta como existente), responde
+        `409 SESSION_ALREADY_EXISTS` con la fecha en `conflictingDates`.
       operationId: createPhysicalSession
       parameters:
         - name: courseId
@@ -244,10 +281,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PhysicalSessionManagementResponse'
+        '400':
+          $ref: '#/components/responses/InvalidBodyRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso, o PROFESOR que no es dueño del curso (`COURSE_NOT_OWNED`).
+          $ref: '#/components/responses/NotOwned'
         '404':
-          description: Curso inexistente.
+          $ref: '#/components/responses/CourseNotFound'
+        '409':
+          $ref: '#/components/responses/SessionAlreadyExists'
 
     get:
       tags: [Gestión de sesiones]
@@ -285,8 +328,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PhysicalSessionManagementListResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso, o PROFESOR que no es dueño del curso (`COURSE_NOT_OWNED`).
+          $ref: '#/components/responses/NotOwned'
+        '404':
+          $ref: '#/components/responses/CourseNotFound'
 
   /api/v1/admin/physical/courses/{courseId}/sessions/batch:
     post:
@@ -296,6 +345,21 @@ paths:
         Genera una sesión por cada fecha en `[fromDate, toDate]` que caiga
         en el día de recurrencia del curso, con su horario y capacidad. Sin
         exclusión de feriados: el proyecto no tiene ese concepto todavía.
+
+        **Todo es UTC.** `fromDate` y `toDate` son fechas UTC, y el día de la
+        recurrencia (`dayOfWeek`) y la hora (`startTime`) del curso también: se
+        genera una sesión por cada fecha UTC cuyo día de la semana UTC coincide
+        con `dayOfWeek`, en `scheduledAt = fecha + startTime` (UTC). El cliente de
+        gestión convierte el rango local a fechas UTC. Ver ADR-0048.
+
+        **Todo o nada.** Antes de guardar se buscan las sesiones del curso en
+        todos los instantes que se van a generar. Si alguno ya existe (en
+        cualquier estado: una `CANCELLED` cuenta como existente) responde
+        `409 SESSION_ALREADY_EXISTS` con las fechas repetidas en
+        `conflictingDates` y no crea ninguna, tampoco las fechas libres. Un
+        rango invertido (`fromDate` posterior a `toDate`) o sin ninguna fecha
+        en el día de la semana del curso responde `400 INVALID_REQUEST` en
+        lugar de una lista vacía.
       operationId: batchCreatePhysicalSessions
       parameters:
         - name: courseId
@@ -317,10 +381,143 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PhysicalSessionManagementListResponse'
+        '400':
+          description: >-
+            `courseId` malformado, body inválido, ilegible (JSON mal formado), vacío o con una fecha
+            mal formada, rango invertido o sin ninguna fecha en el día de la semana del curso
+            (`INVALID_REQUEST`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                id_malformado:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: Malformed request.
+                    code: INVALID_REQUEST
+                body_invalido:
+                  summary: Body inválido, JSON ilegible, cuerpo vacío o fecha mal formada
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
+                rango_sin_fechas:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: The range must have fromDate not after toDate and include a date on the course's day of week.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso, o PROFESOR que no es dueño del curso (`COURSE_NOT_OWNED`).
+          $ref: '#/components/responses/NotOwned'
         '404':
-          description: Curso inexistente.
+          $ref: '#/components/responses/CourseNotFound'
+        '409':
+          $ref: '#/components/responses/SessionAlreadyExists'
+
+  /api/v1/admin/physical/sessions:
+    get:
+      tags: [Gestión de sesiones]
+      summary: Listar las sesiones de un rango de instantes, de todos los cursos (staff)
+      description: |
+        Sesiones que empiezan en el rango `[from, to)` de TODOS los cursos
+        presenciales, ordenadas por hora de inicio y luego por nombre de curso
+        (#355). Pensado para que `ADMIN`, `INSTRUCTOR` y `RECEPTIONIST` vean la
+        agenda de un día; `STUDENT` recibe `403`. Es de sólo lectura y no se
+        acota por propiedad del curso: un `INSTRUCTOR` ve también las sesiones
+        de cursos ajenos.
+
+        **Todas las fechas del backend son UTC; el día local lo calcula el
+        cliente.** `from` y `to` son instantes en UTC: el cliente convierte el
+        día local de la persona al rango correspondiente y el backend no aplica
+        ninguna zona horaria. Ejemplo: el día 2026-11-12 en Buenos Aires
+        (UTC-3) es `from=2026-11-12T03:00:00Z&to=2026-11-13T03:00:00Z`. Los
+        instantes de la respuesta también están en UTC.
+
+        **El rango.** `from` y `to` son obligatorios, instantes ISO-8601
+        estrictos (`Instant.parse`): con segundos y con `Z` o con un offset
+        numérico (`2026-11-12T00:00:00-03:00`), que se normaliza al mismo
+        instante UTC. Un offset con `+` debe ir codificado en la URL (`%2B`),
+        si no el `+` llega como espacio y el valor es inválido. Es semiabierto:
+        lista las sesiones con `scheduledAt >= from` y `scheduledAt < to`, así
+        que dos días consecutivos no repiten ni pierden la sesión de la
+        medianoche. `from` debe ser anterior a `to` y el rango puede abarcar a
+        lo sumo **7 días** (`to - from <= 7 días`; exactamente 7 días es
+        válido), porque el listado no tiene paginación. Un parámetro ausente o
+        mal formado, un rango vacío o invertido, o uno más ancho que 7 días,
+        responde `400 INVALID_REQUEST`. Un rango sin sesiones responde `200` con
+        `sessions: []`.
+
+        **Qué se lista.** Sesiones de cualquier estado (las `CANCELLED`
+        incluidas, con su `status`) y de cursos en cualquier estado, igual que
+        la lectura de gestión por curso.
+
+        **`endsAt`.** Inicio más la duración actual del curso
+        (`durationMinutes`); la sesión no persiste un fin propio.
+
+        **`occupied`.** Cupos que cuentan contra la capacidad: asignaciones
+        confirmadas (`physical_capacity_assignments`) más los holds vigentes,
+        es decir, no convertidos y no vencidos. Un hold es lo que reserva el
+        cupo mientras un pago está pendiente. Es exactamente lo que resta de
+        `capacity` la disponibilidad de la sesión (`capacity - occupied` =
+        `availableSpots`), salvo que `occupied` no se trunca en cero si la
+        sesión estuviera sobrevendida. Un hold vencido o ya convertido no
+        suma. Por eso `occupied` puede ser mayor que la cantidad de alumnos con
+        asignación confirmada.
+      operationId: listPhysicalSessionsByRange
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: Inicio del rango (inclusive), instante en UTC; el cliente convierte el día local al rango.
+          schema:
+            type: string
+            format: date-time
+            example: "2026-11-12T03:00:00Z"
+        - name: to
+          in: query
+          required: true
+          description: >-
+            Fin del rango (exclusivo), instante en UTC; debe ser posterior a `from` y
+            a lo sumo 7 días después.
+          schema:
+            type: string
+            format: date-time
+            example: "2026-11-13T03:00:00Z"
+      responses:
+        '200':
+          description: Sesiones del rango, ordenadas por inicio y nombre de curso.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhysicalRangeSessionsResponse'
+        '400':
+          description: >-
+            `from` o `to` ausentes o que no son un instante ISO-8601 válido, `from` no anterior
+            a `to`, o rango mayor a 7 días (`INVALID_REQUEST`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                rango_invalido:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: The range must have from before to and span at most 7 days.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
 
   /api/v1/admin/physical/sessions/{sessionId}:
     patch:
@@ -353,10 +550,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PhysicalSessionManagementResponse'
+        '400':
+          $ref: '#/components/responses/InvalidBodyRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso, o PROFESOR que no es dueño del curso de la sesión (`COURSE_NOT_OWNED`).
+          $ref: '#/components/responses/NotOwned'
         '404':
-          description: Sesión inexistente.
+          $ref: '#/components/responses/SessionNotFound'
         '409':
           description: Capacidad por debajo de lo asignado, o la sesión ya ocurrió.
           content:
@@ -379,23 +580,99 @@ paths:
                     detail: Session has already occurred and cannot be modified.
                     code: SESSION_ALREADY_OCCURRED
 
+  /api/v1/admin/physical/sessions/{sessionId}/roster:
+    get:
+      tags: [Gestión de sesiones]
+      summary: Roster de una sesión — alumnos con cupo confirmado y su asistencia (staff)
+      description: |
+        Lista a los alumnos con una **asignación de cupo confirmada** (mensual o
+        individual) para la sesión, con su estado de asistencia (#355). Pensado para
+        que recepción sepa a quién hacerle el check-in `MANUAL` (que exige
+        `studentId`) y para que el profesor vea quién asistió. Lo pueden usar `ADMIN`,
+        `INSTRUCTOR` y `RECEPTIONIST`; `STUDENT` recibe `403` y sin token `401`. Es de
+        sólo lectura y no se acota por propiedad del curso.
+
+        **Qué entra y qué no.** Entran únicamente las filas de
+        `physical_capacity_assignments`. **No** aparecen los holds (ni vigentes, ni
+        vencidos, ni convertidos: un hold es lo que reserva el cupo mientras un pago
+        está pendiente y todavía no es un alumno inscripto) ni los pagos pendientes.
+        Por eso `session.studentCount` puede ser menor que la ocupación `occupied` del
+        listado por rango. La sesión se puede leer en cualquier estado: una sesión
+        `CANCELLED` conserva su roster y lo informa en `session.status`.
+
+        **Encabezado.** `session` trae lo mínimo útil para mostrar junto a la lista:
+        `sessionId`, `courseId`, `courseName`, `scheduledAt`, `status`, `capacity` y
+        `studentCount` (alumnos del roster).
+
+        **Asistencia.** `attendanceStatus` es `PRESENT` si el alumno hizo check-in en
+        ESTA sesión y `PENDING` si no (no se dice "ausente": la sesión puede no haber
+        ocurrido todavía). En `PRESENT`, `checkedInAt` es el instante del check-in y
+        `checkInKind` su variante (`QR` o `MANUAL`); en `PENDING` ambos son `null`
+        explícito.
+
+        **Todas las fechas del backend son UTC.** `scheduledAt` y `checkedInAt` son
+        instantes ISO-8601 con `Z`; el cliente los convierte a su hora local.
+
+        **Nombre y orden.** `displayName` es nombre y apellido del perfil del alumno;
+        si la cuenta no tiene perfil, su email (el roster lo ven sólo roles de staff).
+        Un alumno que `auth` no conoce no rompe el roster: se muestra como
+        `Alumno <8 primeros caracteres del id>`. El orden es estable: por `displayName`
+        (alfabético en español, sin distinguir mayúsculas ni acentos) y luego por
+        `studentId`. No hay paginación: el cupo de una sesión es chico y está acotado
+        por su `capacity`.
+      operationId: getPhysicalSessionRoster
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Roster de la sesión.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhysicalSessionRosterResponse'
+        '400':
+          description: '`sessionId` malformado (`INVALID_REQUEST`).'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                id_malformado:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: Malformed request.
+                    code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/SessionNotFound'
+
   /api/v1/physical/sessions/me:
     get:
       tags: [Mis sesiones]
-      summary: Listar las propias sesiones próximas con cupo confirmado
+      summary: Listar las propias sesiones de un rango UTC con cupo confirmado
       description: |
         Sesiones donde el alumno autenticado tiene una asignación de cupo
         confirmada (`physical_capacity_assignments`), ordenadas por
         `scheduledAt` ascendente (#356, US-PHYSICAL-001). Sólo rol `STUDENT`:
         cualquier otro rol recibe `403`.
 
-        **Rango acotado.** Desde el inicio del día actual en la zona horaria
-        de la academia (`physical.attendance.zone-id`, por defecto
-        `America/Argentina/Buenos_Aires`) —así la clase de hoy sigue
-        apareciendo aunque ya haya empezado— hasta `physical.sessions.window-days`
-        días después (por defecto **60**), intervalo semiabierto `[from, to)`.
-        El rango efectivo se devuelve en `from` y `to`. No hay paginación.
-        Una sesión fuera del rango no se lista aunque tenga asignación.
+        **Rango UTC calculado por el cliente (#729, ADR-0048).** `from` y `to`
+        son obligatorios: instantes en UTC, intervalo semiabierto `[from, to)`
+        (una sesión justo en `from` entra, una justo en `to` no) de a lo sumo
+        **92 días**. El backend no usa ninguna zona horaria: el cliente
+        convierte el día o el mes local de su usuario al rango. El rango pedido
+        se devuelve igual en `from` y `to`. No hay paginación. Una sesión fuera
+        del rango no se lista aunque tenga asignación.
 
         **Qué cuenta.** Sólo asignaciones confirmadas: los holds técnicos de
         capacidad y las compras pendientes de pago no aparecen. Las sesiones
@@ -411,22 +688,25 @@ paths:
         El id del alumno sale siempre del token — este endpoint no tiene
         parámetro `studentId`; si se envía uno, se ignora.
 
-        Pendiente: la sala o ubicación y el tipo de asignación
-        (mensual/individual) no se exponen porque el modelo de physical no los
-        persiste hoy (la sesión no tiene sala y la asignación no guarda el
-        tipo de compra).
+        Cada sesión informa cómo se obtuvo el lugar en `assignmentType`. La sala
+        o ubicación no se expone: la sesión no tiene sala.
       operationId: listOwnPhysicalSessions
+      parameters:
+        - $ref: '#/components/parameters/StudentRangeFrom'
+        - $ref: '#/components/parameters/StudentRangeTo'
       responses:
         '200':
-          description: Sesiones próximas del alumno.
+          description: Sesiones del alumno en el rango pedido.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MySessionsResponse'
+        '400':
+          $ref: '#/components/responses/InvalidRange'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: El rol del token no es `STUDENT`.
+          $ref: '#/components/responses/AccessDenied'
 
   /api/v1/physical/sessions/{sessionId}/access-qr:
     post:
@@ -454,14 +734,42 @@ paths:
               schema:
                 $ref: '#/components/schemas/AccessQrResponse'
         '400':
-          description: '`sessionId` malformado (`INVALID_REQUEST`).'
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
           description: |
             Sesión cancelada (`SESSION_CANCELLED`), fuera de la ventana de
             check-in (`OUTSIDE_CHECK_IN_WINDOW`), o sin asignación de cupo
             confirmada (`CAPACITY_ASSIGNMENT_REQUIRED`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                sesion_cancelada:
+                  value:
+                    type: https://menta.dance/problems/session_cancelled
+                    title: Forbidden
+                    status: 403
+                    detail: This session has been cancelled and no longer accepts check-ins.
+                    code: SESSION_CANCELLED
+                fuera_de_ventana:
+                  value:
+                    type: https://menta.dance/problems/outside_check_in_window
+                    title: Forbidden
+                    status: 403
+                    detail: Check-in is not open for this session.
+                    code: OUTSIDE_CHECK_IN_WINDOW
+                sin_cupo:
+                  value:
+                    type: https://menta.dance/problems/capacity_assignment_required
+                    title: Forbidden
+                    status: 403
+                    detail: Confirmed capacity assignment is required to check in.
+                    code: CAPACITY_ASSIGNMENT_REQUIRED
         '404':
-          description: Sesión inexistente (`SESSION_NOT_FOUND`).
+          $ref: '#/components/responses/SessionNotFound'
 
   /api/v1/physical/sessions/{sessionId}/check-ins:
     post:
@@ -574,13 +882,22 @@ paths:
           description: |
             Body inválido (`INVALID_REQUEST`) — `type` distinto de `QR`
             o `MANUAL`, un body mixto que mezcla campos de ambas variantes,
-            o un `studentId` mal formado; o, sólo para QR, `qrCredentials`
+            un JSON ilegible (mal formado), un cuerpo vacío,
+            un `sessionId` o un `studentId` mal formado; o, sólo para QR, `qrCredentials`
             malformado o de otra sesión (`INVALID_QR_CREDENTIAL`).
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
               examples:
+                body_invalido:
+                  summary: Body inválido o mixto, JSON ilegible o cuerpo vacío
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
                 credencial_invalida:
                   value:
                     type: https://menta.dance/problems/invalid_qr_credential
@@ -745,31 +1062,28 @@ paths:
   /api/v1/physical/attendance/me:
     get:
       tags: [Historial de asistencia]
-      summary: Leer el propio historial de asistencia mensual
+      summary: Leer el propio historial de asistencia de un rango UTC
       description: |
-        Historial del propio alumno autenticado para un mes calendario
-        (#39, US-PHYSICAL-002 P1). `scheduledSessionCount` es el conteo de
-        asignaciones (`physical_capacity_assignments`) cuya sesión cae en
-        `[monthStart, monthNext)` del mes solicitado, resuelto en la zona
-        horaria configurada (`physical.attendance.zone-id`, por defecto
-        `America/Argentina/Buenos_Aires`) — nunca en la ventana de
-        cobertura de la compra. `includeAbsent=false` (default) omite las
+        Historial del propio alumno autenticado para un rango de instantes
+        (#39, US-PHYSICAL-002 P1, #729). `from` y `to` son obligatorios:
+        instantes en UTC, intervalo semiabierto `[from, to)` de a lo sumo
+        **92 días**; el cliente convierte el mes local de su usuario al rango
+        (ADR-0048) y el backend no usa ninguna zona horaria. La respuesta repite
+        el rango pedido en `from` y `to`. `scheduledSessionCount` es el conteo de
+        asignaciones (`physical_capacity_assignments`) cuya sesión empieza en
+        `[from, to)` — nunca la ventana de cobertura de la compra.
+        `includeAbsent=false` (default) omite las
         asignaciones sin check-in de `sessions[]`; los cuatro agregados
         (`scheduledSessionCount`, `attended`, `absent`, `attendanceRate`)
         se calculan siempre sobre el conjunto completo, sin importar el
-        flag. Un mes sin asignaciones responde `200` con todo en cero,
-        nunca `404`. No hay paginación: el mes completo viene en una sola
+        flag. Un rango sin asignaciones responde `200` con todo en cero,
+        nunca `404`. No hay paginación: el rango completo viene en una sola
         respuesta. El id del alumno sale siempre del token — este endpoint
         no tiene parámetro `studentId` que se pueda abusar.
       operationId: getOwnAttendanceHistory
       parameters:
-        - name: month
-          in: query
-          required: true
-          schema:
-            type: string
-            pattern: '^\d{4}-\d{2}$'
-            example: "2026-09"
+        - $ref: '#/components/parameters/StudentRangeFrom'
+        - $ref: '#/components/parameters/StudentRangeTo'
         - name: includeAbsent
           in: query
           required: false
@@ -778,34 +1092,38 @@ paths:
             default: false
       responses:
         '200':
-          description: Historial del mes solicitado.
+          description: Historial del rango solicitado.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AttendanceHistoryResponse'
         '400':
-          description: '`month` malformado, no `YYYY-MM` (`INVALID_REQUEST`).'
+          $ref: '#/components/responses/InvalidRange'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
 
   /api/v1/admin/physical/attendance/{studentId}:
     get:
       tags: [Historial de asistencia]
-      summary: Leer el historial de asistencia mensual de otro alumno (elevado)
+      summary: Leer el historial de asistencia de otro alumno en un rango UTC (elevado)
       description: |
         Lectura elevada del historial de OTRO alumno (#39, US-PHYSICAL-002
-        P2). `ADMIN` ve el mes del alumno sin restricción, idéntico en
+        P2, #729). `ADMIN` ve el rango del alumno sin restricción, idéntico en
         forma al endpoint self-service. `INSTRUCTOR` (rol interno de
-        PROFESOR) ve el mismo mes filtrado server-side a las sesiones de
+        PROFESOR) ve el mismo rango filtrado server-side a las sesiones de
         cursos que ese profesor dicta — tanto `sessions[]` como los cuatro
         agregados reflejan sólo ese subconjunto, nunca el historial
         completo del alumno; el filtro se aplica en la consulta (join
         contra `professorId` del curso), nunca post-filtrado. Un alumno sin
         ninguna sesión en cursos del profesor responde el mismo `200`
-        vacío que un alumno sin asignaciones ese mes — el endpoint nunca
+        vacío que un alumno sin asignaciones en ese rango — el endpoint nunca
         distingue ambos casos por código de estado ni forma de la
         respuesta (anti-enumeración). `STUDENT` no puede alcanzar este
         endpoint en absoluto.
+
+        `from` y `to` son los mismos del endpoint self-service: instantes en UTC,
+        intervalo semiabierto `[from, to)` de a lo sumo **92 días**, calculados
+        por el cliente (ADR-0048).
       operationId: getElevatedAttendanceHistory
       parameters:
         - name: studentId
@@ -814,13 +1132,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: month
-          in: query
-          required: true
-          schema:
-            type: string
-            pattern: '^\d{4}-\d{2}$'
-            example: "2026-09"
+        - $ref: '#/components/parameters/StudentRangeFrom'
+        - $ref: '#/components/parameters/StudentRangeTo'
         - name: includeAbsent
           in: query
           required: false
@@ -830,7 +1143,7 @@ paths:
       responses:
         '200':
           description: |
-            Historial del mes solicitado — sin restricción para ADMIN,
+            Historial del rango solicitado — sin restricción para ADMIN,
             filtrado a cursos propios para INSTRUCTOR. Idéntico en forma al
             endpoint self-service.
           content:
@@ -838,11 +1151,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/AttendanceHistoryResponse'
         '400':
-          description: '`studentId` o `month` malformado (`INVALID_REQUEST`).'
+          $ref: '#/components/responses/InvalidRange'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol sin acceso a este endpoint (ni ADMIN ni INSTRUCTOR).
+          $ref: '#/components/responses/AccessDenied'
 
   /api/v1/admin/physical/devices:
     post:
@@ -870,11 +1183,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalDeviceSecretResponse'
         '400':
-          description: Body inválido (bean validation).
+          description: >-
+            Body inválido, ilegible (JSON mal formado), vacío o con un `expiresAt` que no es un
+            instante ISO-8601 (`INVALID_REQUEST`). El `detail` es genérico y no repite lo enviado.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                body_invalido:
+                  summary: Body inválido, JSON ilegible, cuerpo vacío o valor que no se puede interpretar
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud contiene datos inválidos.
+                    code: INVALID_REQUEST
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol autenticado distinto de ADMIN.
+          $ref: '#/components/responses/AccessDenied'
 
     get:
       tags: [Gestión de dispositivos]
@@ -892,9 +1220,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalDeviceListResponse'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol autenticado distinto de ADMIN.
+          $ref: '#/components/responses/AccessDenied'
 
   /api/v1/admin/physical/devices/{deviceId}:
     get:
@@ -919,25 +1247,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalDeviceResponse'
         '400':
-          description: '`deviceId` malformado (`INVALID_REQUEST`).'
+          $ref: '#/components/responses/InvalidRequest'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol autenticado distinto de ADMIN.
+          $ref: '#/components/responses/AccessDenied'
         '404':
-          description: Dispositivo inexistente (`DEVICE_NOT_FOUND`).
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-              examples:
-                no_encontrado:
-                  value:
-                    type: https://menta.dance/problems/device_not_found
-                    title: Not Found
-                    status: 404
-                    detail: Device not found.
-                    code: DEVICE_NOT_FOUND
+          $ref: '#/components/responses/DeviceNotFound'
 
   /api/v1/admin/physical/devices/{deviceId}/rotate-secret:
     post:
@@ -967,13 +1283,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalDeviceSecretResponse'
         '400':
-          description: '`deviceId` malformado (`INVALID_REQUEST`).'
+          $ref: '#/components/responses/InvalidRequest'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol autenticado distinto de ADMIN.
+          $ref: '#/components/responses/AccessDenied'
         '404':
-          description: Dispositivo inexistente (`DEVICE_NOT_FOUND`).
+          $ref: '#/components/responses/DeviceNotFound'
         '409':
           description: Dispositivo `REVOKED` — la rotación está terminantemente rechazada.
           content:
@@ -1013,13 +1329,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/PhysicalDeviceResponse'
         '400':
-          description: '`deviceId` malformado (`INVALID_REQUEST`).'
+          $ref: '#/components/responses/InvalidRequest'
         '401':
-          description: Sin credencial de autenticación.
+          $ref: '#/components/responses/AuthenticationRequired'
         '403':
-          description: Rol autenticado distinto de ADMIN.
+          $ref: '#/components/responses/AccessDenied'
         '404':
-          description: Dispositivo inexistente (`DEVICE_NOT_FOUND`).
+          $ref: '#/components/responses/DeviceNotFound'
         '409':
           description: Dispositivo ya `REVOKED` — rechazado, no un no-op.
           content:
@@ -1051,14 +1367,113 @@ components:
         (`security: [{}, {bearerAuth: []}]`): la variante QR no lo envía y la
         variante MANUAL sí.
 
+  parameters:
+    StudentRangeFrom:
+      name: from
+      in: query
+      required: true
+      description: >-
+        Inicio del rango (inclusive), instante ISO-8601 en UTC. Todas las fechas del backend
+        son UTC: el cliente convierte el día o el mes local de la persona al rango, p. ej. el
+        12/11/2026 en Buenos Aires (UTC-3) es `from=2026-11-12T03:00:00Z`. Se acepta un
+        offset numérico (`2026-11-12T00:00:00-03:00`), que se normaliza al mismo instante
+        UTC; un `+` debe ir codificado como `%2B`.
+      schema:
+        type: string
+        format: date-time
+        example: "2026-11-12T03:00:00Z"
+    StudentRangeTo:
+      name: to
+      in: query
+      required: true
+      description: >-
+        Fin del rango (exclusivo), instante ISO-8601 en UTC; debe ser posterior a `from` y
+        a lo sumo 92 días después (exactamente 92 días es válido). El día 12/11/2026 en
+        Buenos Aires termina en `to=2026-11-13T03:00:00Z`; noviembre completo en
+        `from=2026-11-01T03:00:00Z&to=2026-12-01T03:00:00Z`.
+      schema:
+        type: string
+        format: date-time
+        example: "2026-11-13T03:00:00Z"
+
   responses:
-    InvalidRequest:
-      description: Body inválido (bean validation) o `professorId` no coincide con el actor.
+    InvalidRange:
+      description: >-
+        `from` o `to` ausentes o que no son un instante ISO-8601 válido, `from` no anterior
+        a `to`, o rango mayor a 92 días (`INVALID_REQUEST`). En el endpoint con `studentId`,
+        también un `studentId` malformado.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
           examples:
+            rango_invalido:
+              value:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: The range must have from before to and span at most 92 days.
+                code: INVALID_REQUEST
+    InvalidRequest:
+      description: >-
+        Un id del path no es un UUID (`INVALID_REQUEST`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            id_invalido:
+              value:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: Malformed request.
+                code: INVALID_REQUEST
+    InvalidBodyRequest:
+      description: >-
+        Un id del path no es un UUID, o el body no pasa la validación, es ilegible (JSON mal
+        formado), está vacío o trae un valor que no se puede interpretar (un `status` o un `level`
+        inexistente, una fecha o una hora mal formada) (`INVALID_REQUEST`). El `detail` de un body
+        inválido es genérico y no repite lo enviado.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            id_invalido:
+              value:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: Malformed request.
+                code: INVALID_REQUEST
+            body_invalido:
+              summary: Body inválido, JSON ilegible, cuerpo vacío o valor que no se puede interpretar
+              value:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: La solicitud contiene datos inválidos.
+                code: INVALID_REQUEST
+    InvalidCourseRequest:
+      description: >-
+        `professorId` malformado, o body inválido, ilegible (JSON mal formado), vacío o con un valor
+        que no se puede interpretar (un `dayOfWeek` o un `level` inexistente, una hora mal formada)
+        (`INVALID_REQUEST`); `professorId` no coincide con el actor (`PROFESSOR_MISMATCH`) o un ADMIN
+        que omite `professorId` (`PROFESSOR_REQUIRED`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            body_invalido:
+              summary: Body inválido, JSON ilegible, cuerpo vacío o valor que no se puede interpretar
+              value:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: La solicitud contiene datos inválidos.
+                code: INVALID_REQUEST
             professor_mismatch:
               value:
                 type: https://menta.dance/problems/professor_mismatch
@@ -1066,6 +1481,134 @@ components:
                 status: 400
                 detail: professorId must match the authenticated instructor.
                 code: PROFESSOR_MISMATCH
+            professor_required:
+              value:
+                type: https://menta.dance/problems/professor_required
+                title: Bad Request
+                status: 400
+                detail: professorId is required when an administrator creates a course.
+                code: PROFESSOR_REQUIRED
+    AuthenticationRequired:
+      description: Falta el token o no es válido.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            sin_token:
+              value:
+                type: https://menta.dance/problems/authentication_required
+                title: Unauthorized
+                status: 401
+                detail: Authentication is required.
+                code: AUTHENTICATION_REQUIRED
+    AccessDenied:
+      description: >-
+        El rol del token no tiene acceso a la ruta (`ACCESS_DENIED`); los roles que la ven están en
+        la descripción de la operación.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            acceso_denegado:
+              value:
+                type: https://menta.dance/problems/access_denied
+                title: Forbidden
+                status: 403
+                detail: You are not authorized to access this resource.
+                code: ACCESS_DENIED
+    NotOwned:
+      description: >-
+        El rol del token no tiene acceso a la ruta (`ACCESS_DENIED`), o es un PROFESOR que no es dueño
+        del curso (`COURSE_NOT_OWNED`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            no_es_dueno:
+              value:
+                type: https://menta.dance/problems/course_not_owned
+                title: Forbidden
+                status: 403
+                detail: You do not own this course.
+                code: COURSE_NOT_OWNED
+            acceso_denegado:
+              value:
+                type: https://menta.dance/problems/access_denied
+                title: Forbidden
+                status: 403
+                detail: You are not authorized to access this resource.
+                code: ACCESS_DENIED
+    CourseNotFound:
+      description: Curso inexistente (`COURSE_NOT_FOUND`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            no_encontrado:
+              value:
+                type: https://menta.dance/problems/course_not_found
+                title: Not Found
+                status: 404
+                detail: Course not found.
+                code: COURSE_NOT_FOUND
+    SessionNotFound:
+      description: Sesión inexistente (`SESSION_NOT_FOUND`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            sesion_inexistente:
+              value:
+                type: https://menta.dance/problems/session_not_found
+                title: Not Found
+                status: 404
+                detail: Session not found.
+                code: SESSION_NOT_FOUND
+    DeviceNotFound:
+      description: Dispositivo inexistente (`DEVICE_NOT_FOUND`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          examples:
+            no_encontrado:
+              value:
+                type: https://menta.dance/problems/device_not_found
+                title: Not Found
+                status: 404
+                detail: Device not found.
+                code: DEVICE_NOT_FOUND
+    SessionAlreadyExists:
+      description: >-
+        El curso ya tiene una sesión, en cualquier estado (una `CANCELLED` cuenta como existente), en uno
+        o más de los instantes UTC pedidos (`SESSION_ALREADY_EXISTS`). `conflictingDates` lista esos
+        instantes, ordenados. En el lote es todo o nada: no se crea ninguna sesión.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/SessionConflictProblem'
+          examples:
+            lote_repetido:
+              value:
+                type: https://menta.dance/problems/session_already_exists
+                title: Conflict
+                status: 409
+                detail: The course already has a session at one or more of the requested dates.
+                code: SESSION_ALREADY_EXISTS
+                conflictingDates: ["2026-12-02T20:00:00Z", "2026-12-09T20:00:00Z"]
+            sesion_suelta:
+              value:
+                type: https://menta.dance/problems/session_already_exists
+                title: Conflict
+                status: 409
+                detail: The course already has a session at one or more of the requested dates.
+                code: SESSION_ALREADY_EXISTS
+                conflictingDates: ["2026-12-09T20:00:00Z"]
 
   schemas:
     Problem:
@@ -1086,6 +1629,21 @@ components:
         code:
           type: string
 
+    SessionConflictProblem:
+      description: >-
+        `Problem` con la lista de instantes que ya tienen una sesión del curso (#743).
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [conflictingDates]
+          properties:
+            conflictingDates:
+              type: array
+              description: Instantes UTC (ISO-8601 con `Z`) con una sesión existente, ordenados de menor a mayor.
+              items:
+                type: string
+                format: date-time
+
     CreatePhysicalCourseRequest:
       type: object
       required: [title, description, professorName, dayOfWeek, startTime, durationMinutes, level, capacity]
@@ -1097,15 +1655,29 @@ components:
         professorId:
           type: [string, "null"]
           format: uuid
-          description: Omitido por un PROFESOR (se asigna a sí mismo); requerido para que un ADMIN asigne a otro profesor.
+          description: >-
+            Opcional para un PROFESOR (si se omite, se asigna a sí mismo). **Obligatorio para un ADMIN**:
+            si falta responde `400 PROFESSOR_REQUIRED`.
         professorName:
           type: string
         dayOfWeek:
           type: string
           enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+          description: >-
+            Día de la semana de la recurrencia, **en UTC**. El cliente de gestión
+            convierte el día local a UTC antes de enviarlo: puede cambiar respecto
+            del día local (martes 22:00 en Buenos Aires, UTC-3, es `WEDNESDAY` a las
+            `01:00:00`). Ver ADR-0048.
+          example: WEDNESDAY
         startTime:
           type: string
-          example: "20:00:00"
+          description: >-
+            Hora de inicio de cada clase, `HH:mm:ss` **en UTC**. El cliente de
+            gestión convierte la hora local a UTC antes de enviarla y, al mostrarla,
+            la convierte de vuelta junto con `dayOfWeek` (martes 22:00 en Buenos
+            Aires, UTC-3, es `01:00:00` del miércoles). Una recurrencia fijada en
+            UTC es exacta sólo para zonas sin horario de verano. Ver ADR-0048.
+          example: "01:00:00"
         durationMinutes:
           type: integer
           minimum: 1
@@ -1127,8 +1699,21 @@ components:
         dayOfWeek:
           type: string
           enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+          description: >-
+            Día de la semana de la recurrencia, **en UTC**. El cliente de gestión
+            convierte el día local a UTC antes de enviarlo: puede cambiar respecto
+            del día local (martes 22:00 en Buenos Aires, UTC-3, es `WEDNESDAY` a las
+            `01:00:00`). Ver ADR-0048.
+          example: WEDNESDAY
         startTime:
           type: string
+          description: >-
+            Hora de inicio de cada clase, `HH:mm:ss` **en UTC**. El cliente de
+            gestión convierte la hora local a UTC antes de enviarla y, al mostrarla,
+            la convierte de vuelta junto con `dayOfWeek` (martes 22:00 en Buenos
+            Aires, UTC-3, es `01:00:00` del miércoles). Una recurrencia fijada en
+            UTC es exacta sólo para zonas sin horario de verano. Ver ADR-0048.
+          example: "01:00:00"
         durationMinutes:
           type: integer
           minimum: 1
@@ -1160,16 +1745,26 @@ components:
           type: string
         dayOfWeek:
           type: string
+          enum: [MONDAY, TUESDAY, WEDNESDAY, THURSDAY, FRIDAY, SATURDAY, SUNDAY]
+          description: Día de la semana de la recurrencia, **en UTC**. El cliente lo convierte a la zona de la academia para mostrarlo (ADR-0048).
+          example: WEDNESDAY
         startTime:
           type: string
+          description: >-
+            Hora de inicio de cada clase **en UTC**, `HH:mm`; sólo lleva `:ss` cuando los segundos no son cero
+            (se responde `LocalTime.toString()`). El cliente la convierte a la zona de la academia, junto con
+            `dayOfWeek`, para mostrarla (ADR-0048).
+          example: "01:00"
         durationMinutes:
           type: integer
         level:
           type: string
+          enum: [BEGINNER, INTERMEDIATE, ADVANCED]
         capacity:
           type: integer
         status:
           type: string
+          enum: [ACTIVE, INACTIVE]
 
     PhysicalCourseManagementListResponse:
       type: object
@@ -1187,9 +1782,12 @@ components:
         date:
           type: string
           format: date
+          description: Fecha de la sesión, **en UTC**. Si la hora local cruza la medianoche UTC, la fecha UTC es la del día siguiente (martes 2026-11-17 22:00 en Buenos Aires es `2026-11-18` a las `01:00:00`).
+          example: "2026-11-18"
         startTime:
           type: string
-          example: "19:00:00"
+          description: Hora de inicio, `HH:mm:ss` **en UTC**. `scheduledAt` de la sesión es `date` + `startTime` como instante UTC.
+          example: "01:00:00"
         capacity:
           type: [integer, "null"]
           minimum: 1
@@ -1204,9 +1802,13 @@ components:
         fromDate:
           type: string
           format: date
+          description: Primera fecha del rango, **en UTC** (inclusive). El cliente convierte el rango local a fechas UTC.
+          example: "2026-11-01"
         toDate:
           type: string
           format: date
+          description: Última fecha del rango, **en UTC** (inclusive).
+          example: "2026-11-30"
 
     UpdatePhysicalSessionRequest:
       type: object
@@ -1215,8 +1817,12 @@ components:
         date:
           type: string
           format: date
+          description: Fecha de la sesión, **en UTC** (ver `CreatePhysicalSessionRequest`).
+          example: "2026-11-18"
         startTime:
           type: string
+          description: Hora de inicio, `HH:mm:ss` **en UTC**.
+          example: "01:00:00"
         capacity:
           type: integer
           minimum: 1
@@ -1229,7 +1835,7 @@ components:
     PhysicalSessionManagementResponse:
       type: object
       required:
-        [sessionId, courseId, scheduledAt, capacity, assignedSpots, activeCapacityHolds, availableSpots, status]
+        [sessionId, courseId, scheduledAt, capacity, assignedSpots, activeCapacityHolds, availableSpots, status, notes]
       properties:
         sessionId:
           type: string
@@ -1250,6 +1856,7 @@ components:
           type: integer
         status:
           type: string
+          enum: [SCHEDULED, CANCELLED]
         notes:
           type: [string, "null"]
 
@@ -1261,6 +1868,115 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PhysicalSessionManagementResponse'
+
+    PhysicalRangeSessionsResponse:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/PhysicalRangeSessionResponse'
+
+    PhysicalRangeSessionResponse:
+      type: object
+      required: [sessionId, courseId, courseName, scheduledAt, endsAt, status, capacity, occupied]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        courseId:
+          type: string
+          format: uuid
+        courseName:
+          type: string
+          description: Título del curso.
+        scheduledAt:
+          type: string
+          format: date-time
+          description: Inicio de la sesión, en UTC.
+        endsAt:
+          type: string
+          format: date-time
+          description: Fin de la sesión, en UTC. Inicio más la duración actual del curso.
+        status:
+          type: string
+          enum: [SCHEDULED, CANCELLED]
+        capacity:
+          type: integer
+          description: Cupo total de la sesión.
+        occupied:
+          type: integer
+          minimum: 0
+          description: |
+            Asignaciones confirmadas más holds vigentes (no convertidos ni
+            vencidos). `capacity - occupied` es la disponibilidad de la sesión.
+
+    PhysicalSessionRosterResponse:
+      type: object
+      required: [session, students]
+      properties:
+        session:
+          type: object
+          required: [sessionId, courseId, courseName, scheduledAt, status, capacity, studentCount]
+          properties:
+            sessionId:
+              type: string
+              format: uuid
+            courseId:
+              type: string
+              format: uuid
+            courseName:
+              type: string
+              description: Título del curso.
+            scheduledAt:
+              type: string
+              format: date-time
+              description: Inicio de la sesión, en UTC.
+            status:
+              type: string
+              enum: [SCHEDULED, CANCELLED]
+            capacity:
+              type: integer
+              description: Cupo total de la sesión.
+            studentCount:
+              type: integer
+              minimum: 0
+              description: Alumnos con asignación confirmada, es decir, el tamaño de `students`.
+        students:
+          type: array
+          description: Ordenados por `displayName` y luego por `studentId`. Sin paginación.
+          items:
+            $ref: '#/components/schemas/PhysicalRosterStudentResponse'
+
+    PhysicalRosterStudentResponse:
+      type: object
+      required: [studentId, displayName, assignmentType, attendanceStatus, checkedInAt, checkInKind]
+      properties:
+        studentId:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+          description: |
+            Nombre y apellido; el email si la cuenta no tiene perfil; `Alumno <8 primeros
+            caracteres del id>` si `auth` no conoce al usuario.
+        assignmentType:
+          type: string
+          enum: [MONTHLY, INDIVIDUAL]
+          description: Cómo obtuvo el alumno el lugar (plan mensual o clase individual).
+        attendanceStatus:
+          type: string
+          enum: [PRESENT, PENDING]
+          description: "`PRESENT` si hizo check-in en esta sesión; `PENDING` si todavía no."
+        checkedInAt:
+          type: [string, 'null']
+          format: date-time
+          description: Instante del check-in, en UTC. `null` mientras `attendanceStatus` sea `PENDING`.
+        checkInKind:
+          type: [string, 'null']
+          enum: [QR, MANUAL, null]
+          description: Variante del check-in. `null` mientras `attendanceStatus` sea `PENDING`.
 
     AccessQrResponse:
       type: object
@@ -1366,11 +2082,11 @@ components:
         from:
           type: string
           format: date-time
-          description: Inicio del rango (inclusive), el comienzo del día actual en la zona de la academia.
+          description: Inicio del rango pedido (inclusive), en UTC; es el `from` del request.
         to:
           type: string
           format: date-time
-          description: Fin del rango (exclusivo), `window-days` días después de `from`.
+          description: Fin del rango pedido (exclusivo), en UTC; es el `to` del request.
         sessions:
           type: array
           description: Ordenadas por `scheduledAt` ascendente.
@@ -1413,14 +2129,21 @@ components:
         Forma compartida por ambos endpoints de historial de asistencia
         (self y elevado) — deliberadamente idéntica: difieren en QUIÉN
         puede llamar, nunca en lo que se devuelve.
-      required: [period, scheduledSessionCount, attended, absent, attendanceRate, sessions]
+      required: [from, to, scheduledSessionCount, attended, absent, attendanceRate, sessions]
       properties:
-        period:
+        from:
           type: string
-          example: "2026-09"
+          format: date-time
+          description: Inicio del rango pedido (inclusive), en UTC; es el `from` del request.
+          example: "2026-09-01T03:00:00Z"
+        to:
+          type: string
+          format: date-time
+          description: Fin del rango pedido (exclusivo), en UTC; es el `to` del request.
+          example: "2026-10-01T03:00:00Z"
         scheduledSessionCount:
           type: integer
-          description: Conteo de asignaciones cuya sesión cae en el mes solicitado.
+          description: Conteo de asignaciones cuya sesión empieza en el rango pedido.
         attended:
           type: integer
         absent:
@@ -1436,7 +2159,7 @@ components:
 
     AttendanceSessionResponse:
       type: object
-      required: [sessionId, scheduledAt, courseName, instructorName, status]
+      required: [sessionId, scheduledAt, courseName, instructorName, status, recordedAt, kind]
       properties:
         sessionId:
           type: string
@@ -1480,7 +2203,7 @@ components:
     PhysicalDeviceResponse:
       type: object
       description: Nunca incluye secreto ni hash bajo ningún nombre de campo (#44, design C2).
-      required: [id, name, location, status, createdAt, updatedAt]
+      required: [id, name, location, status, expiresAt, createdAt, updatedAt]
       properties:
         id:
           type: string

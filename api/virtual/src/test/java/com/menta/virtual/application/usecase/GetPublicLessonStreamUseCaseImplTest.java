@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.menta.shared.billing.CourseAccessSnapshot;
@@ -27,7 +28,7 @@ import com.menta.virtual.domain.model.CourseId;
 import com.menta.virtual.domain.model.LessonId;
 import com.menta.virtual.domain.model.VirtualLesson;
 import com.menta.virtual.infrastructure.cdn.BunnyNetProperties;
-import com.menta.virtual.infrastructure.cdn.StringFormatBunnyNetSignatureService;
+import com.menta.virtual.infrastructure.cdn.TokenAuthBunnyNetSignatureService;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -35,6 +36,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Coverage for {@link GetPublicLessonStreamUseCaseImpl}. Pins {@code now}
@@ -80,7 +84,8 @@ class GetPublicLessonStreamUseCaseImplTest {
         BunnyNetProperties props = new BunnyNetProperties();
         props.setPullZoneHostname(PULL_ZONE_HOSTNAME);
         props.setVideoLibraryId(VIDEO_LIBRARY_ID);
-        return new StringFormatBunnyNetSignatureService(props);
+        props.setSecurityKey("test-security-key");
+        return new TokenAuthBunnyNetSignatureService(props);
     }
 
     private static VirtualLesson lesson(
@@ -217,6 +222,35 @@ class GetPublicLessonStreamUseCaseImplTest {
         verify(signatureService, never()).generateSignedUrl(any(), anyLong());
     }
 
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   ", "\t\n"})
+    void a_lesson_without_video_does_not_exist_for_the_public_surface_and_nothing_else_is_consulted(String noVideo) {
+        LessonId lessonId = LessonId.generate();
+        when(lessonRepository.findById(lessonId)).thenReturn(
+            Optional.of(lesson(lessonId, CourseId.generate(), noVideo, true, 10))
+        );
+
+        assertThatThrownBy(() -> useCase.get(lessonId.toString(), UUID.randomUUID()))
+            .isInstanceOf(LessonNotFoundException.class);
+        verifyNoInteractions(entitlementPort, signatureService);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   "})
+    void a_premium_lesson_without_video_is_not_found_not_denied_for_a_caller_without_subscription(String noVideo) {
+        // Existence goes before the access decision: no AccessDenied that would reveal a hidden lesson.
+        LessonId lessonId = LessonId.generate();
+        when(lessonRepository.findById(lessonId)).thenReturn(
+            Optional.of(lesson(lessonId, CourseId.generate(), noVideo, false, 10))
+        );
+
+        assertThatThrownBy(() -> useCase.get(lessonId.toString(), null))
+            .isInstanceOf(LessonNotFoundException.class);
+        verifyNoInteractions(entitlementPort, signatureService);
+    }
+
     @Test
     void malformed_lesson_id_collapses_to_LessonNotFoundException() {
         assertThatThrownBy(() -> useCase.get("", UUID.randomUUID()))
@@ -242,13 +276,14 @@ class GetPublicLessonStreamUseCaseImplTest {
     }
 
     @Test
-    void string_format_placeholder_service_builds_url_with_pull_zone_library_and_videoId() {
-        // Sanity check: the placeholder service produces the documented
-        // shape so a downstream test or future HMAC impl has a stable
-        // contract to migrate against.
-        BunnyNetSignatureService placeholder = configuredService();
+    void token_auth_service_builds_a_signed_mp4_url_from_pull_zone_and_videoId() {
+        // Sanity check: the real adapter produces the documented Bunny Stream shape (no library id in the
+        // path, token + absolute expiry as query parameters).
+        BunnyNetSignatureService service = configuredService();
 
-        assertThat(placeholder.generateSignedUrl("abc-123", 1_700_000_000L))
-            .isEqualTo(PULL_ZONE_HOSTNAME + "/" + VIDEO_LIBRARY_ID + "/" + "abc-123");
+        assertThat(service.generateSignedUrl("abc-123", 1_700_000_000L))
+            .startsWith("https://" + PULL_ZONE_HOSTNAME + "/abc-123/play_720p.mp4?token=HS256-")
+            .endsWith("&expires=1700000000")
+            .doesNotContain(VIDEO_LIBRARY_ID);
     }
 }

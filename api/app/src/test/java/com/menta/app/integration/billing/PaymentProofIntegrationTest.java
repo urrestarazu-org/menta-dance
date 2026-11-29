@@ -22,6 +22,7 @@ import com.menta.billing.application.port.out.PaymentProviderPort;
 import com.menta.billing.domain.model.Money;
 import com.menta.billing.domain.model.Payment;
 import com.menta.billing.domain.model.PaymentId;
+import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PaymentProof;
 import com.menta.billing.domain.model.PaymentProofId;
 import com.menta.billing.domain.model.PaymentTarget;
@@ -33,6 +34,7 @@ import com.menta.billing.infrastructure.proof.ProofAccessTokenSigner;
 import com.menta.physical.application.port.in.ProcessPhysicalCheckInUseCase;
 import com.menta.physical.application.port.out.CheckInRateLimitPort;
 import com.menta.shared.domain.vo.Email;
+import com.menta.testsupport.MySqlTestImage;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -79,7 +81,7 @@ class PaymentProofIntegrationTest {
     private static final byte[] PROOF_CONTENT = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
 
     @Container
-    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>("mysql:8.0.46")
+    private static final MySQLContainer<?> MYSQL = new MySQLContainer<>(MySqlTestImage.NAME)
         .withDatabaseName("menta_test")
         .withUsername("test")
         .withPassword("test");
@@ -136,7 +138,8 @@ class PaymentProofIntegrationTest {
 
     private UUID seedStudent() {
         User user = User.create(
-            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT
+            Email.of("student-" + UUID.randomUUID() + "@example.com"), "irrelevant-hash", Role.STUDENT,
+            java.time.Instant.now()
         );
         userRepository.save(user);
         return user.getId().getValue();
@@ -146,7 +149,7 @@ class PaymentProofIntegrationTest {
         PaymentId paymentId = PaymentId.generate();
         Payment payment = Payment.awaitingManualVerification(
             paymentId, ownerId, Money.of(new BigDecimal("15000.00"), "ARS"), "SUB-" + paymentId,
-            "0000003100000000000000", new PaymentTarget.Virtual("plan-1"), Instant.now()
+            "0000003100000000000000", PaymentMethod.BANK_TRANSFER, new PaymentTarget.Virtual("plan-1"), Instant.now()
         );
         paymentRepository.save(PaymentJpaMapper.toEntity(payment));
 

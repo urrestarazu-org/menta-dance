@@ -187,7 +187,7 @@ no requieren aprobación humana y los de `feature/*` a `develop` se integran con
 ## Imágenes de contenedor
 
 Las imágenes que se **descargan** de un registro se fijan a un **tag de versión
-exacta** (`mysql:8.0.46`, `redis:7.4.11-alpine`,
+exacta** (`mysql:8.4.11`, `redis:7.4.11-alpine`,
 `eclipse-temurin:21.0.12.1_1-jre-alpine-3.23`), no a una línea flotante
 (`mysql:8.0`, `redis:7-alpine`, `21-jre-alpine`) ni a `latest`. Rige en todos los
 lugares donde aparece una imagen: los `docker-compose*.yml`, los `FROM` de los
@@ -222,15 +222,26 @@ escaneo en verde en `develop` no garantiza que el release lo siga estando días 
 Esa parte de la línea se quita cuando la imagen base traiga `brotli-libs` 1.2.1-r0 o
 superior.
 
+Lo mismo pasó con `libfontenc` (#875): la imagen de Temurin trae 1.1.8-r0, con
+CVE-2026-109908 (HIGH, validación de archivos de fuentes), y Alpine 3.23 ya publica
+1.1.10-r0. Frenó el PR `release/0.4.0` → `main` (#874) y se agregó al mismo `RUN`. Esa
+parte se quita cuando la imagen base traiga `libfontenc` 1.1.10-r0 o superior.
+
 **Excepción:** `menta-api` y `menta-bff` pueden usar `latest` en los compose
 porque son imágenes que **se construyen localmente** y no se descargan de un
 registro. En producción se despliega el **digest inmutable** de la imagen
 publicada, nunca un tag (ver "Release a producción").
 
-**Deuda conocida:** `mysql:8.0.46` es la última versión de una línea que llegó a
-fin de vida el 2026-04-30 (#449). El tag exacto solo da reproducibilidad; no
-resuelve el soporte. Además, el literal de la imagen de MySQL está repetido en
-15 tests de integración y Dependabot no lo ve (#409).
+**MySQL único en todos los entornos (#449).** Producción, los `docker-compose*.yml`
+locales y los tests de Testcontainers usan la misma imagen, `mysql:8.4.11` (línea LTS).
+La imagen de los tests vive en una sola constante, `MySqlTestImage`
+(`config/test-support/java/`), que Gradle compila en el código de test de cada módulo
+`:api:*`. `scripts/verify-local-infrastructure-contract.sh` (parte de `./gradlew check`)
+falla si algún compose se separa de esa constante o vuelve a `8.0`. Ver ADR-0027.
+
+**Deuda conocida:** Dependabot no ve el literal de la imagen de MySQL ni en la
+constante de tests (#409); subir de versión es un cambio manual en los cuatro compose, el
+compose de producción y `MySqlTestImage`.
 
 ## Escaneo de imágenes (Trivy)
 
@@ -510,6 +521,35 @@ conserva el árbol de `develop` y agrega a `main` como padre. Con el merge commi
 incluye todos los commits de `develop`, pero `develop` no recibe el merge commit ni lo que `main`
 sumó por su cuenta (un hotfix, por ejemplo). Eso se corrige con el backport de abajo.
 
+### Actualizar una rama de release con `develop`
+
+Si con el PR `release/*` → `main` abierto falla algo que viene de `develop` (un CVE nuevo
+en Trivy, por ejemplo), el arreglo se hace en `develop` con un PR normal y después se lleva
+a la rama de release. No se commitea directo en `release/*`: la rama de release solo recibe
+lo que `develop` ya tiene, así las dos no divergen y no hace falta un backport extra.
+
+1. Se mergea el PR del arreglo a `develop`.
+2. `git fetch origin`.
+3. `git switch release/<versión>`.
+4. `git merge --ff-only origin/develop`.
+5. `git push origin release/<versión>`. El push reinicia los checks del PR a `main`.
+
+Si la rama de release no tiene commits propios, el paso 4 es un fast-forward: no crea merge
+commit y las dos ramas quedan idénticas (`git rev-list --left-right --count
+origin/develop...origin/release/<versión>` da `0 0`). `--ff-only` falla a propósito si la
+rama de release tiene algo propio (la `0.2.1` llevó cambios de documentación): en ese caso
+se decide a mano, normalmente con `git merge origin/develop`, que sí crea un merge commit.
+
+El botón "Update branch" del PR no sirve para esto: trae la rama base (`main`) a la rama de
+release, no `develop`.
+
+Pasó con la `0.3.0`: el PR #689 falló en `trivy-image` por CVE-2026-111497 (CRITICAL) en
+`brotli-libs`, publicado después de que `develop` pasara el escaneo. El arreglo entró a
+`develop` por el PR #691 (#690) y se llevó a `release/0.3.0` con este procedimiento. Un
+escaneo en verde en `develop` no garantiza que el release siga en verde días después: Trivy
+baja la base de datos de vulnerabilidades en cada corrida, así que un CVE publicado entremedio
+aparece recién en el escaneo siguiente.
+
 ### Backport de `main` a `develop`
 
 Después de cada merge de un release o de un hotfix a `main` hay que llevar `main` de vuelta a
@@ -554,11 +594,25 @@ GitHub Release.
 
 ## Release a producción
 
-> **Estado:** `release.yml` (#592) y `deploy.sh` (#593) están en el repositorio. El job `deploy` necesita además que `deploy.sh` esté instalado en el servidor y los secretos del Environment `production` (ver "Configuración en GitHub" y el runbook, sección 2.10); hasta entonces solo se puede probar con un tag con sufijo (`v0.1.0-rc.1`), que publica sin desplegar.
+> **Estado:** `release.yml` (#592), `release-tag.yml` (#639) y `deploy.sh` (#593) están en el repositorio. El job `deploy` necesita además que `deploy.sh` esté instalado en el servidor y los secretos del Environment `production` (ver "Configuración en GitHub" y el runbook, sección 2.10); hasta entonces solo se puede probar con un tag con sufijo (`v0.1.0-rc.1`), que publica sin desplegar.
 
-Tras el merge `release/* -> main` o `hotfix/* -> main`, se crea el tag SemVer
-`vX.Y.Z` sobre `main`. Ese tag dispara el workflow de release
-(`.github/workflows/release.yml`), que encadena cuatro jobs:
+**El camino completo, en pocas líneas.** Al mergear el PR `release/X.Y.Z` → `main`, se crea
+solo el tag `vX.Y.Z`, y ese tag lanza `release.yml`: compila
+los JAR de la API y del BFF una sola vez, construye las imágenes copiándolos, las escanea con
+Trivy y recién entonces las publica en GHCR, donde se lee el digest de cada una. Con esos
+digests crea la GitHub Release (con los dos JAR) y el job `deploy` entra por SSH al VPS y
+ejecuta `deploy.sh`, que levanta las imágenes por digest, nunca por tag. Cada tramo se detalla
+en otro lado: [Crear y publicar el tag](#crear-y-publicar-el-tag),
+[Contrato con `deploy.sh`](#contrato-con-deploysh), [Rollback](#rollback) y, en el runbook del
+VPS, [2.7 Lectura de imágenes desde GHCR](32-VPS-DONWEB-RUNBOOK.md#27-lectura-de-imágenes-desde-ghcr)
+y [2.10 Despliegue con deploy.sh](32-VPS-DONWEB-RUNBOOK.md#210-despliegue-con-deploysh-593).
+
+Tras el merge `release/X.Y.Z -> main` o `hotfix/X.Y.Z -> main`, el workflow
+`.github/workflows/release-tag.yml` crea el tag SemVer `vX.Y.Z` sobre el commit del merge, con
+la versión tomada del nombre de la rama, y lanza el workflow de release
+(`.github/workflows/release.yml`) para ese tag. Los pre-releases (`vX.Y.Z-rc.N`) se siguen
+creando a mano (todo en [Crear y publicar el tag](#crear-y-publicar-el-tag)). `release.yml`
+encadena cuatro jobs:
 
 1. **`build`**: valida el formato del tag, comprueba que un tag estable apunta a un
    commit de `main` y corre `build` (tests, Checkstyle y cobertura) de los módulos
@@ -582,11 +636,162 @@ queda marcada como pre-release) pero no `deploy`, y puede salir de una rama
 `release/*`. `concurrency: production` sin cancelación impide dos releases a la vez;
 GitHub conserva una sola ejecución en espera, así que si llegan dos tags mientras
 otro corre, el más viejo de los dos pendientes se descarta y hay que volver a
-empujarlo.
+lanzarlo (`gh workflow run release.yml --ref vX.Y.Z`; el tag ya existe y no se vuelve a
+empujar).
 
 Cada job declara los permisos mínimos: `build` y `publish` leen el contenido,
 `publish` además escribe paquetes, `release` escribe contenido y `deploy` no usa el
-`GITHUB_TOKEN`. Las acciones están fijadas por SHA.
+`GITHUB_TOKEN`. En `release-tag.yml`, el único job escribe contenido (empuja el tag) y
+acciones (lanza `release.yml`). Los dos workflows declaran `permissions: {}` arriba y los
+permisos en cada job, porque el `GITHUB_TOKEN` del repositorio es de solo lectura por defecto
+(`default_workflow_permissions: read`). Las acciones están fijadas por SHA.
+
+### Crear y publicar el tag
+
+**Release estable: automático (#639).** Al mergear a `main` un PR cuya rama de origen es
+`release/X.Y.Z` o `hotfix/X.Y.Z` (con "Create a merge commit", ver "Git Flow y releases"),
+`.github/workflows/release-tag.yml` crea el tag **anotado** `vX.Y.Z` sobre el commit del merge
+(el `merge_commit_sha` del PR) y lanza `release.yml` para ese tag. La versión sale del nombre
+de la rama (`scripts/resolve-release-version.sh`, probado en el job `shellcheck` de los dos
+workflows de PR): nadie la escribe a mano ni elige el commit. Es el último paso antes del
+backport de `main` a `develop`. Para seguirlo, el resumen de la ejecución de `release-tag.yml`
+muestra el tag, el commit y el enlace a la ejecución de `release.yml`.
+
+Salvaguardas de `release-tag.yml`:
+
+- Solo corre con el PR **mergeado** (cerrarlo sin mergear no hace nada), con base `main` y
+  desde una rama del propio repositorio, nunca desde un fork.
+- La rama tiene que ser exactamente `release/X.Y.Z` o `hotfix/X.Y.Z`, con `X`, `Y` y `Z`
+  numéricos (el mismo patrón que valida `release.yml`) y sin sufijo. Una rama `release/foo`,
+  `release/0.4` o `release/0.4.0-rc.1` hace fallar el workflow con un mensaje que explica el
+  formato, sin crear nada. El nombre de la rama lo elige el autor del PR: viaja como variable
+  de entorno y solo se compara con una expresión regular, nunca se ejecuta.
+- El commit del merge tiene que estar en `main` (`git merge-base --is-ancestor`).
+- Si el tag ya existe en el remoto, falla sin tocarlo. El push es solo de ese tag
+  (`git push origin refs/tags/vX.Y.Z`) y sin `--force`, así que tampoco pisa uno creado
+  entremedio. Dos merges de la misma rama no corren en paralelo (`concurrency` por rama, sin
+  cancelación).
+- El tag queda a nombre de `github-actions[bot]`.
+- El job `deploy` de `release.yml` sigue esperando la aprobación del Environment `production`
+  (ver "Configuración en GitHub"): crear el tag no despliega por sí solo.
+
+**Por qué `workflow_dispatch` y no el push del tag.** Un tag empujado con el `GITHUB_TOKEN` no
+dispara `release.yml` por `on: push`: según la documentación de GitHub ("Triggering a workflow
+from a workflow"), los eventos que genera el `GITHUB_TOKEN` no crean ejecuciones nuevas, con
+una excepción: `workflow_dispatch` y `repository_dispatch` siempre las crean. Por eso
+`release.yml` acepta también `workflow_dispatch` (sin inputs) y `release-tag.yml` lo lanza con
+`gh workflow run release.yml --ref vX.Y.Z`; la API acepta un tag como `ref`, y con un tag
+`github.ref_name` es el tag y `GITHUB_SHA` su commit, igual que con el push. Si se lanza sobre
+una rama, `release.yml` falla en el primer paso de `build` con un mensaje que lo explica. Así
+no hace falta un PAT ni una GitHub App: **no hay una credencial nueva** que venza o haya que
+rotar, solo el `GITHUB_TOKEN` del job. Que todo esto funcione de punta a punta (el evento del
+merge, el push del tag con el ruleset de abajo y el `workflow_dispatch` sobre un tag) es el
+comportamiento documentado de GitHub y se comprueba con el primer release automático.
+
+**Desde cuándo rige.** `release-tag.yml` llega a `main` con el merge de un release que lo
+incluya, y según la documentación de GitHub un `workflow_dispatch` solo llega si el workflow
+está en la rama por defecto del repositorio (`develop`). El primer release automático es,
+entonces, el primero cuya rama `release/*` ya incluya este cambio; hasta ese merge, el tag se
+crea a mano como se explica abajo.
+
+**Si el tag se creó pero `release.yml` no arrancó.** El paso que lo lanza falla y deja en el
+log y en el resumen el comando para lanzarlo a mano:
+
+```bash
+gh workflow run release.yml --ref vX.Y.Z
+```
+
+El tag no se borra (además, el ruleset de los tags `v*` lo impide): es correcto, solo falta
+el release. El mismo comando sirve si un release quedó descartado en la cola de
+`concurrency: production`.
+
+**Pre-releases y respaldo: a mano.** Los tags con sufijo (`vX.Y.Z-rc.N`) se siguen creando a
+mano y nunca despliegan (ver "Pre-releases" más abajo). El procedimiento manual también queda
+como respaldo para un release estable si `release-tag.yml` no creó el tag (por ejemplo, si el
+PR se mergeó desde una rama con un nombre inválido). Quien lo publica necesita permiso de push
+al repositorio, y el push de una persona sí dispara `release.yml` por `on: push`.
+
+```bash
+git fetch origin --tags
+git rev-list --parents -n1 origin/main      # <hash del merge> <padre 1> <padre 2>
+git tag -a vX.Y.Z <hash del merge> -m "vX.Y.Z"
+git push origin vX.Y.Z
+```
+
+1. `git fetch origin --tags` trae `main` y los tags existentes, para no etiquetar sobre una
+   copia vieja de `main` ni repetir un número.
+2. `git rev-list --parents -n1 origin/main` imprime el commit en el que está `main` seguido
+   de sus padres. Tienen que aparecer **tres hashes**: el primero es el merge commit del
+   release y los otros dos, los padres (la punta de `main` anterior y la de la rama de
+   release). Si aparecen dos, el último commit de `main` no es un merge: algo se mergeó con
+   squash o con rebase, o `main` avanzó después del release, y hay que revisar antes de
+   etiquetar. El primer hash es el que va en el comando siguiente.
+3. `git tag -a vX.Y.Z <hash> -m "vX.Y.Z"` crea el tag **anotado** sobre ese commit.
+4. `git push origin vX.Y.Z` lo sube. Para seguir el release:
+   `gh run list --workflow release.yml --limit 1`.
+
+**Por qué anotado (`-a`).** Los seis tags del repositorio (`v0.1.0` a `v0.3.0`, incluidos los
+`rc`) son anotados, y se mantiene la convención: un tag anotado es un objeto con autor,
+fecha y mensaje, y es el que `git describe` toma por defecto; uno liviano es solo un puntero
+a un commit. `release-tag.yml` también crea tags anotados. `release.yml` funciona con los dos
+(`gh release create --verify-tag` solo comprueba que el tag exista), así que es una regla de
+consistencia, no del workflow.
+
+**Por qué el hash explícito.** Sin él, `git tag` etiqueta el `HEAD` de la copia local, que
+puede ser `develop`, una rama de trabajo o un `main` desactualizado. El workflow no lo
+atrapa: para un tag estable solo exige que el commit sea **ancestro** de `main`
+(`git merge-base --is-ancestor`), no que sea el merge commit ni la punta. Como la rama
+de release sale de `develop` y se mergea a `main`, la punta de `develop` (si no avanzó desde
+entonces) es ancestro de `main`: pasa la verificación y la versión se publicaría sobre el
+commit equivocado. Por eso el
+paso 2 se hace a mano. `release-tag.yml` no tiene ese problema: etiqueta el `merge_commit_sha`
+que GitHub informa para el PR, no el `HEAD` de una copia.
+
+**`git push` no sube los tags.** Un `git push` común envía ramas, no tags: el tag solo viaja
+si se nombra (`git push origin vX.Y.Z`). No conviene `git push --tags`, que sube todos los
+tags locales, incluidos los que no se quieren publicar. En el camino manual, el push del tag
+es lo que dispara `release.yml` (`on.push.tags: v*.*.*`); el workflow además valida el formato
+`vX.Y.Z[-sufijo]` y rechaza un tag estable cuyo commit no esté en `main`, y en ese caso falla
+el job `build` y no se publica nada.
+
+**Pre-releases.** Un tag con sufijo, `vX.Y.Z-rc.N`, publica las imágenes y una GitHub Release
+marcada como pre-release, pero no despliega: sirve para probar el pipeline sin tocar
+producción. Puede salir de una rama `release/*`, así que en vez del merge commit de `main`
+se etiqueta la punta de la rama (`git rev-parse origin/release/X.Y.Z`). El procedimiento es
+el mismo, con `-m "vX.Y.Z-rc.N"`.
+
+**Un tag publicado no se mueve ni se reescribe.** No se usa `git tag -f`, ni se borra y se
+vuelve a subir, ni `git push --force` sobre un tag. La imagen, los JAR y la GitHub Release ya
+salieron de ese commit y el deploy referencia digests; un tag que cambia de commit hace que
+el nombre diga una cosa y lo publicado, otra. Además `git fetch` no actualiza un tag que ya
+existe en la copia local, así que cada clon quedaría apuntando a un commit distinto. Si el tag
+quedó mal, o el workflow falló, se corrige lo que haga falta y se crea uno nuevo: `vX.Y.Z+1`
+para un release estable o el `rc.N` siguiente para un pre-release. Así pasó con `v0.2.0-rc.1`:
+Trivy rechazó las imágenes, el tag quedó sin Release y la prueba siguió en `v0.2.0-rc.2`
+(runbook, sección 2.10).
+
+**Protección de los tags `v*`.** Un ruleset de GitHub ("Proteger tags de release (v*)", tipo
+tag, sobre `refs/tags/v*`) bloquea borrar un tag (`deletion`), moverlo (`update`) y reescribirlo
+con force push (`non_fast_forward`). No tiene actores de bypass, así que rige también para
+quien administra el repositorio: se probó el 2026-11-03 con un tag de prueba y tanto
+`git push origin :refs/tags/<tag>` como `git push --force` fueron rechazados
+(`push declined due to repository rule violations`). No incluye la regla `creation`, para que
+`git push origin vX.Y.Z` de un tag nuevo, el que dispara `release.yml`, siga funcionando (también
+se probó con una persona). Por la misma razón no bloquea a `release-tag.yml`, que crea el tag
+con el `GITHUB_TOKEN`; con `github-actions[bot]` se comprueba en el primer release automático.
+Antes de este ruleset (#703) no había ninguna protección: no existían rulesets y la
+protección legada de tags, que GitHub migró a rulesets en agosto de 2024, ya no responde por API.
+
+La definición está en `.github/rulesets/protect-release-tags.json`. Para recrearla en otro
+repositorio o tras borrarla: `gh api -X POST repos/<owner>/<repo>/rulesets --input
+.github/rulesets/protect-release-tags.json`. Si hay que cambiarla, se edita en Settings → Rules →
+Rulesets y se actualiza ese archivo. Si de verdad hay que borrar un tag (uno de prueba, por
+ejemplo), se desactiva el ruleset a propósito
+(`gh api -X PUT repos/<owner>/<repo>/rulesets/<id> -f enforcement=disabled`; el `<id>` sale de
+`gh api repos/<owner>/<repo>/rulesets`), se borra y se vuelve a activar con
+`-f enforcement=active` (así se limpiaron los tags de prueba de #703). Consecuencia buscada: un tag de
+release publicado con un error no se puede borrar y el error queda en el historial; se corrige
+con la versión siguiente.
 
 ### Configuración en GitHub (una vez)
 
@@ -611,12 +816,20 @@ aprobación manual ("Review deployments" en la página del run) antes de tocar p
 El revisor se agregó el 2026-10-19, cuando el repositorio pasó a ser público: con el
 repositorio privado la regla fallaba (`HTTP 422`: el plan no la soporta) y el Environment
 se había creado sin reglas de protección. `prevent_self_review` está apagado a propósito:
-el proyecto lo mantiene una sola persona, que es quien publica el tag y quien aprueba. Si
+el proyecto lo mantiene una sola persona, que es quien mergea el release (lo que crea el tag)
+y quien aprueba. Si
 se suma más gente, conviene encenderlo.
 
 La primera vez que se publican las imágenes, GHCR crea los paquetes `menta-api` y
 `menta-bff` vinculados al repositorio por la etiqueta `org.opencontainers.image.source`.
 El servidor las lee con el PAT de solo lectura de la sección 2.7 del runbook.
+
+Los paquetes no se pueden descargar sin credenciales. El 2026-11-03 se pidió al registro un
+token anónimo de lectura (`https://ghcr.io/token?scope=repository:urrestarazu-org/menta-api:pull`,
+y lo mismo para `menta-bff`): respondió `401 authentication required`, mientras que un
+paquete público de control (`github/super-linter`) devolvió 200. La configuración exacta de
+visibilidad de cada paquete no se consultó por la API de paquetes, porque pide un token con
+`read:packages` que la sesión de `gh` no tenía.
 
 ### Contrato con `deploy.sh`
 
@@ -649,6 +862,11 @@ script no revierte nada por su cuenta: imprime el comando para volver a la versi
 anterior (ver "Rollback"). `deploy.sh` no se actualiza solo: si el release trae una
 versión distinta de la instalada, lo avisa en el log y hay que reinstalarlo a mano
 (runbook, sección 2.10).
+
+El stack que levanta `deploy.sh` corre siempre con el perfil `prod`. La demo pública no
+usa el perfil `demo` (`DemoProfileGuard` no permite combinarlo con `prod`): sus datos se
+cargan a mano sobre este mismo despliegue (runbook, sección 2.15, y la enmienda #380 de
+[ADR-0045](adr/0045-despliegue-vps-donweb.md)).
 
 ### Rollback
 

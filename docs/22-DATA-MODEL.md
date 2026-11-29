@@ -15,6 +15,28 @@ como valor y se validan mediante puertos; no se crean FKs ni `JOIN`s cruzados.
   y `birth_date DATE`. Las cuatro columnas admiten `NULL` porque las cuentas
   anteriores (admin, demo, E2E) no tienen perfil; el registro público exige
   nombre, apellido y teléfono, y la fecha de nacimiento es opcional.
+- `auth_users.demo BOOLEAN NOT NULL DEFAULT FALSE` (V28, #698) marca las cuentas
+  de prueba o demo: no reciben correos salientes. La migración no marca ninguna
+  fila (no hay backfill ni emails fijos en migraciones): el perfil demo marca los
+  usuarios que crea, así que una base demo local sembrada antes de V28 hay que
+  recrearla o marcarla a mano con el `UPDATE` de la sección 2.13 del runbook del VPS.
+- `auth_user_audit` (V29, #378): registro de solo inserción de los cambios que un
+  administrador hace sobre una cuenta. Columnas: `id`, `user_id` (FK a
+  `auth_users`, con índice), `actor_id` (el admin que hizo el cambio, sin FK),
+  `action VARCHAR(50)`, `previous_value` y `new_value` (`VARCHAR(255)`, nulos) y
+  `created_at DATETIME(3)`. Las acciones son `ROLE_CHANGED`, con el rol anterior y
+  el nuevo, y `USER_CREATED` (alta de una cuenta de staff por el admin), con
+  `previous_value` nulo y el rol inicial en `new_value`. El rollback del operador
+  es `V29_1`, fuera de `db/migration`.
+- `auth_users.must_set_password BOOLEAN NOT NULL DEFAULT FALSE` (V30, #378) marca
+  las cuentas que creó un administrador y cuyo titular todavía no eligió
+  contraseña: su `password_hash` es el de un secreto aleatorio descartado
+  (distinto por cuenta; nadie puede autenticarse con él) y la activación exige la
+  contraseña real, que lo reemplaza y apaga la marca en la misma transacción. No
+  hay contraseña por defecto. Las filas existentes quedan en `FALSE` (sin
+  backfill). El rollback del operador es `V30_1`, fuera de `db/migration`; borra
+  la marca, así que antes hay que eliminar o recrear las cuentas pendientes de
+  ese tipo.
 - Roles iniciales: `ALUMNO`, `PROFESOR`, `RECEPCIONISTA`, `ADMIN`.
 - `auth_refresh_tokens`: `token_hash CHAR(64) UNIQUE`, `family_id`, `issued_at`,
   `expires_at`, `revoked_at`, `rotated_at` y metadatos de dispositivo.
@@ -57,6 +79,8 @@ como valor y se validan mediante puertos; no se crean FKs ni `JOIN`s cruzados.
   `CANCELLED`, `EXPIRED`; `substatus` sólo para pendientes:
   `AWAITING_PROVIDER`, `AWAITING_MANUAL_VERIFICATION`,
   `RECONCILIATION_REQUIRED`.
+- `billing_payments.payment_method`: `MERCADO_PAGO` o `BANK_TRANSFER`, obligatorio;
+  lo fija el caso de uso que crea el pago y no cambia (V32, #771).
 - `billing_purchases.fulfillment_status`: `PENDING_FULFILLMENT`, `ASSIGNED` o
   `EXCEPTION`; es independiente de la liquidación de `billing_payments`.
 - Cada pago guarda clave de idempotencia y referencia del proveedor. Una tarea de
@@ -73,8 +97,17 @@ como valor y se validan mediante puertos; no se crean FKs ni `JOIN`s cruzados.
 
 ## Virtual
 
-- `virtual_courses`, `virtual_modules`, `virtual_lessons`, `virtual_videos`,
-  `virtual_lesson_materials` y `virtual_course_audit`.
+- `virtual_courses`, `virtual_modules`, `virtual_lessons`,
+  `virtual_lesson_materials`, `virtual_course_audit` y `virtual_video_audit`.
+- **No existe una tabla de videos.** La lección guarda solo
+  `virtual_lessons.video_id` (`VARCHAR(128) NULL`, V11, con índice desde V33): el
+  identificador (`guid`) del video en la biblioteca de Bunny Stream. El video
+  mismo (título, estado, duración, miniatura) vive en Bunny y la API lo lee de
+  allí ([ADR-0049](adr/0049-gestion-de-videos-bunny-stream.md)).
+- `virtual_video_audit` (V34) es append-only: una fila por renombrado o borrado
+  de un video de la biblioteca (`RENAME_VIDEO`, `DELETE_VIDEO`), con `video_id`,
+  `actor_id`, valores anterior/nuevo y `created_at`; sin FKs, porque el video
+  vive fuera de la base.
 - `virtual_course_audit` es propiedad de Virtual y append-only. Guarda
   `course_id`, `actor_user_id` (referencia por valor a Auth), acción, motivo
   opcional, versión, valores anterior/nuevo y `created_at`; no tiene FKs ni

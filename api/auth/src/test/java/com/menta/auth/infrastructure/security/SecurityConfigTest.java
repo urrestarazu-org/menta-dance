@@ -6,8 +6,10 @@ import static org.mockito.Mockito.mock;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -212,6 +214,319 @@ class SecurityConfigTest {
     }
 
     /**
+     * #749. Before this matcher existed, this path fell through to
+     * {@code anyRequest().access(roleAuthorizationManager)}, which grants unmapped paths by
+     * default (see the class Javadoc) — an anonymous caller would NOT have been rejected here.
+     */
+    @Test
+    void an_unauthenticated_get_of_the_own_account_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get("/api/v1/users/me"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    /** #749. Every role reads its own account: all four reach the (unmapped) dispatcher, never 401/403. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void an_authenticated_get_of_the_own_account_route_passes_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get("/api/v1/users/me").with(user("someone").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #355. The staff day listing is not public: an anonymous caller gets {@code 401}. */
+    @Test
+    void an_unauthenticated_get_of_the_staff_sessions_by_date_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(STAFF_SESSIONS_URL).param("date", "2026-10-10"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * #355. ADMIN, INSTRUCTOR and RECEPTIONIST reach the (unmapped) dispatcher. Before the dedicated
+     * matcher, the {@code /api/v1/admin/physical/sessions/**} rule admitted only the first two.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR", "RECEPTIONIST"})
+    void a_staff_role_get_of_the_staff_sessions_by_date_route_passes_the_security_layer(String role)
+        throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(STAFF_SESSIONS_URL).param("date", "2026-10-10").with(user("staff").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #355. A student is authenticated but not staff: {@code 403}, never {@code 401}. */
+    @Test
+    void an_authenticated_student_get_of_the_staff_sessions_by_date_route_is_forbidden() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(STAFF_SESSIONS_URL).param("date", "2026-10-10").with(user("student").roles("STUDENT")))
+            .andExpect(status().isForbidden());
+    }
+
+    /**
+     * #355. The exact-path GET matcher of the listing must not widen the rest of
+     * {@code /admin/physical/sessions/**}: reception still cannot touch a single session, and the roster
+     * matcher is not a prefix either (nothing below or beside it opens).
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "/api/v1/admin/physical/sessions/00000000-0000-0000-0000-000000000001",
+        "/api/v1/admin/physical/sessions/00000000-0000-0000-0000-000000000001/roster/extra",
+        "/api/v1/admin/physical/sessions/00000000-0000-0000-0000-000000000001/other",
+        "/api/v1/admin/physical/sessions/00000000-0000-0000-0000-000000000001/x/roster",
+        "/api/v1/admin/physical/sessions/"
+    })
+    void a_receptionist_get_below_the_staff_sessions_route_is_still_forbidden(String url) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(url).with(user("reception").roles("RECEPTIONIST")))
+            .andExpect(status().isForbidden());
+    }
+
+    private static final String VIDEO_LISTING_URL = "/api/v1/admin/virtual/videos";
+
+    /** #840. The video listing is not public: an anonymous caller gets {@code 401}. */
+    @Test
+    void an_unauthenticated_get_of_the_video_listing_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(VIDEO_LISTING_URL)).andExpect(status().isUnauthorized());
+    }
+
+    /** #840. ADMIN and INSTRUCTOR reach the (unmapped) dispatcher; which videos each sees is the use case's call. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    void admin_and_instructor_get_of_the_video_listing_pass_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(VIDEO_LISTING_URL).with(user("staff").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #840. Students and reception are authenticated but not video managers: {@code 403}. */
+    @ParameterizedTest
+    @ValueSource(strings = {"STUDENT", "RECEPTIONIST"})
+    void other_roles_get_of_the_video_listing_are_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(VIDEO_LISTING_URL).with(user("other").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    /**
+     * #841. Of the video writes only the rename ({@code PUT /videos/{videoId}}) is opened to INSTRUCTOR (which videos
+     * they may rename is the use case's call). Any other method on the prefix keeps the generic
+     * {@code /api/v1/admin/**} rule, ADMIN only.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PATCH"})
+    void an_instructor_other_write_to_the_video_routes_is_forbidden(String method) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(request(HttpMethod.valueOf(method), VIDEO_LISTING_URL + "/some-guid")
+                .with(user("teacher").roles("INSTRUCTOR")))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(request(HttpMethod.valueOf(method), VIDEO_LISTING_URL + "/some-guid")
+                .with(user("boss").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+    }
+
+    private static final String VIDEO_PREVIEW_URL = VIDEO_LISTING_URL + "/some-guid/stream";
+
+    /** #864. The preview URL of a video is not public: an anonymous caller gets {@code 401}. */
+    @Test
+    void an_unauthenticated_get_of_the_video_preview_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(VIDEO_PREVIEW_URL)).andExpect(status().isUnauthorized());
+    }
+
+    /** #864. ADMIN and INSTRUCTOR reach the (unmapped) dispatcher; the preview applies to any video of the library. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    void admin_and_instructor_get_of_the_video_preview_pass_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(VIDEO_PREVIEW_URL).with(user("staff").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #864. Students and reception are not video managers: {@code 403} on the preview. */
+    @ParameterizedTest
+    @ValueSource(strings = {"STUDENT", "RECEPTIONIST"})
+    void other_roles_get_of_the_video_preview_are_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(VIDEO_PREVIEW_URL).with(user("other").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #864. Only the GET of the preview is opened to INSTRUCTOR: any other method on that path stays ADMIN-only. */
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PUT", "DELETE"})
+    void an_instructor_other_methods_on_the_video_preview_path_are_forbidden(String method) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(request(HttpMethod.valueOf(method), VIDEO_PREVIEW_URL)
+                .with(user("teacher").roles("INSTRUCTOR")))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #841. The rename is not public: an anonymous caller gets {@code 401}. */
+    @Test
+    void an_unauthenticated_rename_of_a_video_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(put(VIDEO_LISTING_URL + "/some-guid")).andExpect(status().isUnauthorized());
+    }
+
+    /** #841. ADMIN and INSTRUCTOR reach the (unmapped) dispatcher for the rename. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    void admin_and_instructor_rename_of_a_video_passes_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(put(VIDEO_LISTING_URL + "/some-guid").with(user("staff").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #841. Students and reception are not video managers: {@code 403} on the rename. */
+    @ParameterizedTest
+    @ValueSource(strings = {"STUDENT", "RECEPTIONIST"})
+    void other_roles_rename_of_a_video_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(put(VIDEO_LISTING_URL + "/some-guid").with(user("other").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #841. The delete is not public: an anonymous caller gets {@code 401}. */
+    @Test
+    void an_unauthenticated_delete_of_a_video_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(delete(VIDEO_LISTING_URL + "/some-guid")).andExpect(status().isUnauthorized());
+    }
+
+    /** #841. Only ADMIN deletes a video (decision of #832, option A): an INSTRUCTOR always gets {@code 403}. */
+    @Test
+    void admin_delete_of_a_video_passes_the_security_layer() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(delete(VIDEO_LISTING_URL + "/some-guid").with(user("boss").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void every_non_admin_delete_of_a_video_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(delete(VIDEO_LISTING_URL + "/some-guid").with(user("other").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #841. The instructor rule is exactly one segment: the collection itself and deeper paths stay ADMIN only. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/a/b"})
+    void an_instructor_put_outside_the_single_video_route_is_forbidden(String suffix) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(put(VIDEO_LISTING_URL + suffix).with(user("teacher").roles("INSTRUCTOR")))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #355. The roster is not public: an anonymous caller gets {@code 401}. */
+    @Test
+    void an_unauthenticated_get_of_the_session_roster_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(STAFF_SESSION_ROSTER_URL))
+            .andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * #355. ADMIN, INSTRUCTOR and RECEPTIONIST reach the (unmapped) dispatcher. Before the dedicated
+     * matcher, the {@code /api/v1/admin/physical/sessions/**} rule admitted only the first two.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR", "RECEPTIONIST"})
+    void a_staff_role_get_of_the_session_roster_route_passes_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(STAFF_SESSION_ROSTER_URL).with(user("staff").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #355. A student is authenticated but not staff: {@code 403}, never {@code 401}. */
+    @Test
+    void an_authenticated_student_get_of_the_session_roster_route_is_forbidden() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(STAFF_SESSION_ROSTER_URL).with(user("student").roles("STUDENT")))
+            .andExpect(status().isForbidden());
+    }
+
+    /**
+     * #355. Only {@code GET} of the roster was opened to reception: any other method on that exact path keeps
+     * the {@code /sessions/**} rule, ADMIN or INSTRUCTOR.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PUT", "PATCH", "DELETE"})
+    void a_receptionist_write_to_the_session_roster_route_is_still_forbidden(String method) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(request(HttpMethod.valueOf(method), STAFF_SESSION_ROSTER_URL)
+                .with(user("reception").roles("RECEPTIONIST")))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #355. The roster rule did not narrow the others: ADMIN and INSTRUCTOR keep the rest of the sessions. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    void a_session_manager_post_to_the_session_roster_route_still_passes_the_security_layer(String role)
+        throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(STAFF_SESSION_ROSTER_URL).with(user("manager").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /** #355. Only {@code GET} was opened: any other method on the exact path keeps ADMIN or INSTRUCTOR. */
+    @Test
+    void a_receptionist_post_of_the_staff_sessions_route_is_still_forbidden() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(STAFF_SESSIONS_URL).with(user("reception").roles("RECEPTIONIST")))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #355. The session PATCH keeps its authorization: reception (and students) cannot reschedule or cancel. */
+    @ParameterizedTest
+    @ValueSource(strings = {"RECEPTIONIST", "STUDENT"})
+    void a_non_staff_manager_patch_of_a_physical_session_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(patch(STAFF_SESSION_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #355. The session PATCH stays open to ADMIN and INSTRUCTOR (it reaches the unmapped dispatcher). */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR"})
+    void a_session_manager_patch_of_a_physical_session_passes_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(patch(STAFF_SESSION_URL).with(user("manager").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /**
      * Confirms the admin cancellation route needs no new matcher: the existing generic
      * {@code /api/v1/admin/**} → {@code hasRole("ADMIN")} rule already rejects a non-admin.
      */
@@ -236,6 +551,79 @@ class SecurityConfigTest {
             .andExpect(status().isNotFound());
     }
 
+    private static final String STAFF_SESSIONS_URL = "/api/v1/admin/physical/sessions";
+    private static final String STAFF_SESSION_URL =
+        "/api/v1/admin/physical/sessions/00000000-0000-0000-0000-000000000001";
+    private static final String STAFF_SESSION_ROSTER_URL = STAFF_SESSION_URL + "/roster";
+    private static final String ADMIN_USERS_URL = "/api/v1/admin/users";
+    private static final String ADMIN_USER_ROLE_URL =
+        "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/role";
+
+    /**
+     * #378. The user administration routes need no new matcher: the generic {@code /api/v1/admin/**} rule
+     * already requires ADMIN. These tests pin it, because granting any other role here would let it promote
+     * itself to ADMIN.
+     */
+    @Test
+    void an_unauthenticated_get_of_the_admin_user_listing_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_USERS_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void an_unauthenticated_patch_of_the_admin_user_role_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(patch(ADMIN_USER_ROLE_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void a_non_admin_get_of_the_admin_user_listing_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_USERS_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void a_non_admin_patch_of_the_admin_user_role_route_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(patch(ADMIN_USER_ROLE_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void an_unauthenticated_post_of_the_admin_user_creation_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_USERS_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void a_non_admin_post_of_the_admin_user_creation_route_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_USERS_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void an_admin_reaches_the_admin_user_routes_past_the_security_layer() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_USERS_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(post(ADMIN_USERS_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(patch(ADMIN_USER_ROLE_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+    }
+
     /**
      * US-BILLING-012 (#131), Phase 4 — confirms the trial-grant route also needs no new matcher:
      * it is covered by the same generic {@code /api/v1/admin/**} → {@code hasRole("ADMIN")} rule.
@@ -256,6 +644,37 @@ class SecurityConfigTest {
 
         mockMvc.perform(post("/api/v1/admin/billing/subscriptions/trial")
             .with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+    }
+
+    private static final String ADMIN_PLANS_URL = "/api/v1/admin/billing/plans";
+
+    /**
+     * #762. Creating a billing plan needs no new matcher: the generic {@code /api/v1/admin/**} rule
+     * already requires ADMIN, declared before {@code anyRequest()}. These tests pin it, because an
+     * unmapped path would otherwise fall through to {@code anyRequest()}'s permissive grant.
+     */
+    @Test
+    void an_unauthenticated_post_of_the_admin_plan_creation_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_PLANS_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"STUDENT", "INSTRUCTOR", "RECEPTIONIST"})
+    void a_non_admin_post_of_the_admin_plan_creation_route_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_PLANS_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void an_admin_post_of_the_admin_plan_creation_route_passes_the_security_layer() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_PLANS_URL).with(user("admin").roles("ADMIN")))
             .andExpect(status().isNotFound());
     }
 
@@ -312,6 +731,32 @@ class SecurityConfigTest {
     }
 
     /**
+     * #765. The student's in-progress courses come from the JWT principal. Before this matcher
+     * existed the path was unmapped (the {@code /courses/*}{@code /progress} rule above never
+     * matches it: its last segment is {@code in-progress}, not {@code progress}) and fell
+     * through to {@code anyRequest().access(roleAuthorizationManager)}, which grants unmapped
+     * paths even to an anonymous caller.
+     */
+    @Test
+    void an_unauthenticated_get_of_the_in_progress_courses_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get("/api/v1/virtual/courses/me/in-progress"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    /** #765. Every role lists its own in-progress courses: all four reach the (unmapped) dispatcher. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void an_authenticated_get_of_the_in_progress_courses_route_passes_the_security_layer(String role)
+        throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get("/api/v1/virtual/courses/me/in-progress").with(user("someone").roles(role)))
+            .andExpect(status().isNotFound());
+    }
+
+    /**
      * #41, US-PHYSICAL-004. Before this matcher existed, this path had no
      * matcher at all and fell through to {@code
      * anyRequest().access(roleAuthorizationManager)}, whose own fall-through
@@ -352,6 +797,30 @@ class SecurityConfigTest {
         MockMvc mockMvc = buildSecurityFilterChainMockMvc();
 
         mockMvc.perform(post("/api/v1/billing/payments/mercadopago/webhook"))
+            .andExpect(status().isNotFound());
+    }
+
+    /**
+     * #767. The student's own payments come from the JWT principal. {@code /me} is a single path
+     * segment after {@code payments}, so the {@code GET .../payments/*} rule already gates it:
+     * this pins that an anonymous caller is still rejected instead of reaching {@code
+     * anyRequest()}'s permissive grant.
+     */
+    @Test
+    void an_unauthenticated_get_of_the_own_payments_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get("/api/v1/billing/payments/me"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    /** #767. Every role lists its own payments: all four reach the (unmapped) dispatcher. */
+    @ParameterizedTest
+    @ValueSource(strings = {"ADMIN", "INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void an_authenticated_get_of_the_own_payments_route_passes_the_security_layer(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get("/api/v1/billing/payments/me").with(user("someone").roles(role)))
             .andExpect(status().isNotFound());
     }
 

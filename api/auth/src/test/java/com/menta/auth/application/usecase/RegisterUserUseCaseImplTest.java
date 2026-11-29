@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -22,7 +23,9 @@ import com.menta.auth.application.port.out.OutboxAppender;
 import com.menta.auth.application.port.out.PasswordEncoderPort;
 import com.menta.auth.application.port.out.RateLimitDecision;
 import com.menta.auth.domain.exception.ActivationRateLimitedException;
+import com.menta.auth.domain.exception.WeakPasswordException;
 import com.menta.auth.domain.model.ActivationToken;
+import com.menta.auth.domain.model.PasswordPolicyViolation;
 import com.menta.auth.domain.model.Role;
 import com.menta.auth.domain.model.User;
 import com.menta.auth.domain.model.UserProfile;
@@ -36,6 +39,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -66,6 +72,8 @@ class RegisterUserUseCaseImplTest {
 
     @BeforeEach
     void setUp() {
+        // Profile validation reads the clock before anything else is touched; keep it fixed everywhere.
+        lenient().when(clock.now()).thenReturn(FIXED_NOW);
         useCase = newUseCase(DEFAULT_TTL);
     }
 
@@ -73,14 +81,12 @@ class RegisterUserUseCaseImplTest {
         return new RegisterUserUseCaseImpl(
             userRepository,
             passwordEncoder,
-            activationTokenRepository,
-            activationTokenGenerator,
-            activationTokenHasher,
-            activationDeliveryCipher,
             activationRateLimitPort,
-            outboxAppender,
-            clock,
-            ttl
+            new ActivationTokenIssuer(
+                activationTokenRepository, activationTokenGenerator, activationTokenHasher,
+                activationDeliveryCipher, outboxAppender, ttl
+            ),
+            clock
         );
     }
 
@@ -98,6 +104,23 @@ class RegisterUserUseCaseImplTest {
         when(activationTokenRepository.save(any(ActivationToken.class), any(DeliveryEnvelope.class)))
             .thenAnswer(invocation -> invocation.getArgument(0));
         when(clock.now()).thenReturn(FIXED_NOW);
+    }
+
+    @Test
+    void requires_a_phone_for_public_registration_before_any_write_or_lookup() {
+        RegisterUserCommand command = new RegisterUserCommand(
+            "student@example.com", "Sup3rSecret!", Role.STUDENT, FIRST_NAME, LAST_NAME, null, BIRTH_DATE, "client-fp"
+        );
+
+        assertThatThrownBy(() -> useCase.register(command))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Phone");
+
+        verifyNoInteractions(
+            userRepository, passwordEncoder, activationTokenRepository,
+            activationTokenGenerator, activationTokenHasher, activationDeliveryCipher,
+            activationRateLimitPort, outboxAppender, clock
+        );
     }
 
     @Test
@@ -135,6 +158,68 @@ class RegisterUserUseCaseImplTest {
         );
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"short1A", "alllowercase1", "NoDigitsHere", "weakpass"})
+    void rejects_a_weak_password_before_any_lookup_write_or_rate_limit_spend(String password) {
+        RegisterUserCommand command = new RegisterUserCommand(
+            "student@example.com", password, Role.STUDENT, FIRST_NAME, LAST_NAME, PHONE, BIRTH_DATE, "client-fp"
+        );
+
+        assertThatThrownBy(() -> useCase.register(command)).isInstanceOf(WeakPasswordException.class);
+
+        verifyNoInteractions(
+            userRepository, passwordEncoder, activationTokenRepository,
+            activationTokenGenerator, activationTokenHasher, activationDeliveryCipher,
+            activationRateLimitPort, outboxAppender
+        );
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void treats_a_missing_or_blank_password_as_failing_every_rule(String password) {
+        RegisterUserCommand command = new RegisterUserCommand(
+            "student@example.com", password, Role.STUDENT, FIRST_NAME, LAST_NAME, PHONE, BIRTH_DATE, "client-fp"
+        );
+
+        assertThatThrownBy(() -> useCase.register(command))
+            .isInstanceOfSatisfying(WeakPasswordException.class, ex ->
+                assertThat(ex.getViolations()).containsExactlyInAnyOrder(PasswordPolicyViolation.values())
+            );
+
+        verifyNoInteractions(userRepository, passwordEncoder, activationRateLimitPort);
+    }
+
+    @Test
+    void reports_a_weak_password_the_same_whether_or_not_the_email_is_registered() {
+        RegisterUserCommand command = new RegisterUserCommand(
+            "student@example.com", "weakpass", Role.STUDENT, FIRST_NAME, LAST_NAME, PHONE, BIRTH_DATE, "client-fp"
+        );
+
+        // existsByEmail is never reached, so a registered email cannot change the outcome (no enumeration).
+        assertThatThrownBy(() -> useCase.register(command))
+            .isInstanceOfSatisfying(WeakPasswordException.class, ex ->
+                assertThat(ex.getViolations())
+                    .containsExactlyInAnyOrder(
+                        PasswordPolicyViolation.MISSING_UPPERCASE, PasswordPolicyViolation.MISSING_DIGIT
+                    )
+            );
+
+        verify(userRepository, never()).existsByEmail(any());
+    }
+
+    @Test
+    void hashes_the_validated_password_value() {
+        allowRateLimit();
+        stubHappyPathCollaborators();
+
+        useCase.register(new RegisterUserCommand(
+            "student@example.com", "Sup3rSecret!", Role.STUDENT, FIRST_NAME, LAST_NAME, PHONE, BIRTH_DATE, "client-fp"
+        ));
+
+        verify(passwordEncoder).encode("Sup3rSecret!");
+    }
+
     @Test
     void rejects_registration_over_the_rate_limit_before_any_persistence() {
         when(activationRateLimitPort.consume(anyString(), any()))
@@ -154,7 +239,7 @@ class RegisterUserUseCaseImplTest {
         verify(userRepository, never()).save(any());
         verifyNoInteractions(
             passwordEncoder, activationTokenRepository, activationTokenGenerator,
-            activationTokenHasher, activationDeliveryCipher, outboxAppender, clock
+            activationTokenHasher, activationDeliveryCipher, outboxAppender
         );
     }
 
@@ -173,7 +258,7 @@ class RegisterUserUseCaseImplTest {
         verify(userRepository, never()).save(any());
         verifyNoInteractions(
             passwordEncoder, activationTokenRepository, activationTokenGenerator,
-            activationTokenHasher, activationDeliveryCipher, outboxAppender, clock
+            activationTokenHasher, activationDeliveryCipher, outboxAppender
         );
     }
 
@@ -193,6 +278,9 @@ class RegisterUserUseCaseImplTest {
         assertThat(result.status()).isEqualTo(UserStatus.PENDING_ACTIVATION);
         assertThat(savedUser.getValue().getStatus()).isEqualTo(UserStatus.PENDING_ACTIVATION);
         assertThat(savedUser.getValue().getTokenVersion()).isEqualTo(1L);
+        assertThat(savedUser.getValue().getCreatedAt()).isEqualTo(FIXED_NOW);
+        assertThat(savedUser.getValue().getUpdatedAt()).isEqualTo(FIXED_NOW);
+        assertThat(result.createdAt()).isEqualTo(FIXED_NOW);
     }
 
     @Test
@@ -337,7 +425,25 @@ class RegisterUserUseCaseImplTest {
         verifyNoInteractions(
             userRepository, passwordEncoder, activationTokenRepository,
             activationTokenGenerator, activationTokenHasher, activationDeliveryCipher,
-            activationRateLimitPort, outboxAppender, clock
+            activationRateLimitPort, outboxAppender
+        );
+    }
+
+    @Test
+    void rejects_a_birth_date_that_is_not_before_the_utc_day_of_the_clock_before_any_write_or_lookup() {
+        RegisterUserCommand command = new RegisterUserCommand(
+            "student@example.com", "Sup3rSecret!", Role.STUDENT,
+            FIRST_NAME, LAST_NAME, PHONE, LocalDate.ofInstant(FIXED_NOW, java.time.ZoneOffset.UTC), "client-fp"
+        );
+
+        assertThatThrownBy(() -> useCase.register(command))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Birth date must be in the past");
+
+        verifyNoInteractions(
+            userRepository, passwordEncoder, activationTokenRepository,
+            activationTokenGenerator, activationTokenHasher, activationDeliveryCipher,
+            activationRateLimitPort, outboxAppender
         );
     }
 }

@@ -30,7 +30,6 @@ import com.menta.shared.domain.vo.Email;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -86,7 +85,7 @@ class RequestPasswordResetUseCaseImplTest {
     private User userWithStatus(UserStatus status) {
         return new User(
             UserId.generate(), Email.of(EMAIL), "hash", Role.STUDENT,
-            status, LocalDateTime.now(), LocalDateTime.now()
+            status, Instant.now(), Instant.now()
         );
     }
 
@@ -223,6 +222,29 @@ class RequestPasswordResetUseCaseImplTest {
                 org.mockito.ArgumentMatchers.argThat(t -> t != null && t.getTokenHash().equals("raw-token")),
                 any()
             );
+        }
+    }
+
+    @Nested
+    @DisplayName("Cuenta demo")
+    class DemoAccount {
+
+        @Test
+        void active_demo_account_gets_the_same_acknowledged_result_but_no_token_and_no_email() {
+            allowRateLimit();
+            User demo = User.rehydrate(
+                UserId.generate(), Email.of(EMAIL), "hash", Role.STUDENT, UserStatus.ACTIVE,
+                Instant.now(), Instant.now(), 1L, null, true
+            );
+            when(userRepository.findByEmail(any())).thenReturn(Optional.of(demo));
+
+            RequestPasswordResetResult result = useCase.request(command());
+
+            assertThat(result).isEqualTo(RequestPasswordResetResult.ACKNOWLEDGED);
+            verify(passwordResetTokenRepository, never()).invalidateActiveByUserId(any(), any());
+            verify(passwordResetTokenRepository, never()).save(any(), any());
+            verify(passwordResetTokenGenerator, never()).generate();
+            verify(outboxAppender, never()).append(anyString(), anyString(), anyString());
         }
     }
 

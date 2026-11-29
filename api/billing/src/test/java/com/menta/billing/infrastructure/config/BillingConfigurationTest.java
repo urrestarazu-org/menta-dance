@@ -9,11 +9,13 @@ import com.menta.billing.application.port.in.AssignTrialSubscriptionUseCase;
 import com.menta.billing.application.port.in.CreateBankTransferPhysicalPurchaseUseCase;
 import com.menta.billing.application.port.in.CreateBankTransferSubscriptionUseCase;
 import com.menta.billing.application.port.in.CreatePhysicalPurchaseCheckoutUseCase;
+import com.menta.billing.application.port.in.CreatePlanUseCase;
 import com.menta.billing.application.port.in.CreateSubscriptionCheckoutUseCase;
 import com.menta.billing.application.port.in.GetCurrentSubscriptionUseCase;
 import com.menta.billing.application.port.in.GetPaymentUseCase;
 import com.menta.billing.application.port.in.GetPlanUseCase;
 import com.menta.billing.application.port.in.GetSubscriptionHistoryUseCase;
+import com.menta.billing.application.port.in.ListOwnPaymentsUseCase;
 import com.menta.billing.application.port.in.ListPlansUseCase;
 import com.menta.billing.application.port.in.ReceiveWebhookUseCase;
 import com.menta.billing.application.port.in.ResolveExceptionPurchaseUseCase;
@@ -40,14 +42,17 @@ import com.menta.billing.application.port.out.WebhookInboxAppender;
 import com.menta.billing.application.port.out.WebhookSignatureVerifier;
 import com.menta.billing.application.usecase.CreateBankTransferPhysicalPurchaseUseCaseImpl;
 import com.menta.billing.application.usecase.CreateBankTransferSubscriptionUseCaseImpl;
+import com.menta.billing.application.usecase.CreatePlanUseCaseImpl;
 import com.menta.billing.application.usecase.GetCurrentSubscriptionUseCaseImpl;
 import com.menta.billing.application.usecase.GetPlanUseCaseImpl;
 import com.menta.billing.application.usecase.GetSubscriptionHistoryUseCaseImpl;
+import com.menta.billing.application.usecase.ListOwnPaymentsUseCaseImpl;
 import com.menta.billing.application.usecase.ListPlansUseCaseImpl;
 import com.menta.billing.application.usecase.PaymentFulfillmentService;
 import com.menta.billing.application.usecase.PaymentVerificationService;
 import com.menta.billing.application.usecase.PublishPhysicalPaymentCompletedUseCase;
 import com.menta.billing.application.usecase.VirtualCourseEntitlementService;
+import com.menta.billing.application.usecase.VirtualCourseReferenceService;
 import com.menta.billing.infrastructure.security.RedisBankTransferRateLimitPort;
 import com.menta.billing.infrastructure.security.RedisBillingPlansRateLimitPort;
 import com.menta.billing.infrastructure.transaction.TransactionalAssignTrialSubscriptionUseCase;
@@ -59,6 +64,7 @@ import com.menta.billing.infrastructure.transaction.TransactionalResolveExceptio
 import com.menta.billing.infrastructure.transaction.TransactionalSubmitPaymentProofUseCase;
 import com.menta.shared.auth.UserExistencePort;
 import com.menta.shared.billing.VirtualCourseEntitlementPort;
+import com.menta.shared.billing.VirtualCourseReferencePort;
 import java.lang.reflect.Field;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.Environment;
@@ -106,6 +112,15 @@ class BillingConfigurationTest {
         );
 
         assertThat(port).isInstanceOf(VirtualCourseEntitlementService.class);
+    }
+
+    @Test
+    void wires_the_virtual_course_reference_port_bean() {
+        VirtualCourseReferencePort port = configuration.virtualCourseReferencePort(
+            mock(PlanRepository.class), mock(SubscriptionRepository.class)
+        );
+
+        assertThat(port).isInstanceOf(VirtualCourseReferenceService.class);
     }
 
     @Test
@@ -212,6 +227,15 @@ class BillingConfigurationTest {
     }
 
     @Test
+    void wires_the_create_plan_use_case_bean() {
+        CreatePlanUseCase useCase = configuration.createPlanUseCase(
+            mock(PlanRepository.class), mock(CourseCatalogPort.class), mock(Clock.class)
+        );
+
+        assertThat(useCase).isInstanceOf(CreatePlanUseCaseImpl.class);
+    }
+
+    @Test
     void wires_the_get_current_subscription_use_case_bean() {
         GetCurrentSubscriptionUseCase useCase = configuration.getCurrentSubscriptionUseCase(
             mock(SubscriptionRepository.class), mock(Clock.class)
@@ -227,6 +251,13 @@ class BillingConfigurationTest {
         );
 
         assertThat(useCase).isInstanceOf(GetSubscriptionHistoryUseCaseImpl.class);
+    }
+
+    @Test
+    void wires_the_list_own_payments_use_case_bean() {
+        ListOwnPaymentsUseCase useCase = configuration.listOwnPaymentsUseCase(mock(PaymentRepository.class));
+
+        assertThat(useCase).isInstanceOf(ListOwnPaymentsUseCaseImpl.class);
     }
 
     /** Design D7/C2, not wrapped in its own transactional decorator — same rationale as the subscription twin. */

@@ -1,88 +1,72 @@
 package com.menta.auth.application.usecase;
 
-import com.menta.auth.application.contract.AuthOutboxEventTypes;
 import com.menta.auth.application.dto.RegisterUserCommand;
 import com.menta.auth.application.dto.UserResult;
 import com.menta.auth.application.port.in.RegisterUserUseCase;
-import com.menta.auth.application.port.out.ActivationDeliveryCipher;
 import com.menta.auth.application.port.out.ActivationRateLimitPort;
-import com.menta.auth.application.port.out.ActivationTokenGenerator;
-import com.menta.auth.application.port.out.ActivationTokenHasher;
-import com.menta.auth.application.port.out.ActivationTokenRepository;
 import com.menta.auth.application.port.out.Clock;
-import com.menta.auth.application.port.out.DeliveryEnvelope;
-import com.menta.auth.application.port.out.OutboxAppender;
 import com.menta.auth.application.port.out.PasswordEncoderPort;
 import com.menta.auth.application.port.out.RateLimitDecision;
 import com.menta.auth.domain.crypto.Sha256Hex;
 import com.menta.auth.domain.exception.ActivationRateLimitedException;
 import com.menta.auth.domain.exception.DuplicateRegistrationException;
-import com.menta.auth.domain.model.ActivationToken;
+import com.menta.auth.domain.model.Password;
 import com.menta.auth.domain.model.Role;
 import com.menta.auth.domain.model.User;
 import com.menta.auth.domain.model.UserProfile;
 import com.menta.auth.domain.repository.UserRepository;
 import com.menta.shared.domain.vo.Email;
-import java.time.Duration;
 import java.time.Instant;
 
 /**
  * Implementation of RegisterUserUseCase.
  *
- * <p>Persists the user (PENDING_ACTIVATION), issues and hashes an opaque
- * activation token, encrypts its delivery envelope, and appends exactly one
- * durable outbox event — all as application logic without framework
- * dependencies. Atomicity across these writes is NOT provided here: the
+ * <p>Persists the user (PENDING_ACTIVATION) and issues the activation token and
+ * its durable outbox event through {@link ActivationTokenIssuer} — all as
+ * application logic without framework dependencies. Atomicity across these writes is NOT provided here: the
  * caller MUST wrap this use case with a transactional decorator (see
  * {@code TransactionalRegisterUserUseCase}), mirroring the login/logout/
  * refresh pattern (auth-account-activation spec: "Registro pendiente y
  * entrega durable").</p>
+ *
+ * <p>The password policy ({@link Password#of(String)}) is checked right after the command is validated and
+ * <em>before</em> the rate-limit budget is spent and before the duplicate-email lookup. The outcome of that check
+ * depends only on the submitted password, never on whether the email is registered, so the {@code 400
+ * WEAK_PASSWORD} cannot be used to enumerate accounts and the anti-enumeration {@code 202} of a valid registration
+ * (new or duplicate) is unchanged (#718).</p>
  */
 public class RegisterUserUseCaseImpl implements RegisterUserUseCase {
 
     private final UserRepository userRepository;
     private final PasswordEncoderPort passwordEncoder;
-    private final ActivationTokenRepository activationTokenRepository;
-    private final ActivationTokenGenerator activationTokenGenerator;
-    private final ActivationTokenHasher activationTokenHasher;
-    private final ActivationDeliveryCipher activationDeliveryCipher;
     private final ActivationRateLimitPort activationRateLimitPort;
-    private final OutboxAppender outboxAppender;
+    private final ActivationTokenIssuer activationTokenIssuer;
     private final Clock clock;
-    /** TTL for a freshly-issued activation token (design.md decision #3; injected, default 24h). */
-    private final Duration activationTokenTtl;
 
     public RegisterUserUseCaseImpl(
         UserRepository userRepository,
         PasswordEncoderPort passwordEncoder,
-        ActivationTokenRepository activationTokenRepository,
-        ActivationTokenGenerator activationTokenGenerator,
-        ActivationTokenHasher activationTokenHasher,
-        ActivationDeliveryCipher activationDeliveryCipher,
         ActivationRateLimitPort activationRateLimitPort,
-        OutboxAppender outboxAppender,
-        Clock clock,
-        Duration activationTokenTtl
+        ActivationTokenIssuer activationTokenIssuer,
+        Clock clock
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
-        this.activationTokenRepository = activationTokenRepository;
-        this.activationTokenGenerator = activationTokenGenerator;
-        this.activationTokenHasher = activationTokenHasher;
-        this.activationDeliveryCipher = activationDeliveryCipher;
         this.activationRateLimitPort = activationRateLimitPort;
-        this.outboxAppender = outboxAppender;
+        this.activationTokenIssuer = activationTokenIssuer;
         this.clock = clock;
-        this.activationTokenTtl = activationTokenTtl;
     }
 
     @Override
     public UserResult register(RegisterUserCommand command) {
+        requirePhone(command.phone());
         Role role = publicRole(command.role());
         Email email = Email.of(command.email());
-        UserProfile profile = new UserProfile(
-            command.firstName(), command.lastName(), command.phone(), command.birthDate()
+        Instant now = clock.now();
+        UserProfile profile = UserProfile.of(
+            command.firstName(), command.lastName(), command.phone(), command.birthDate(), now
         );
+        Password password = Password.of(command.password());
 
         RateLimitDecision decision = activationRateLimitPort.consume(
             emailFingerprint(email), command.clientFingerprint()
@@ -95,27 +79,11 @@ public class RegisterUserUseCaseImpl implements RegisterUserUseCase {
             throw new DuplicateRegistrationException();
         }
 
-        String passwordHash = passwordEncoder.encode(command.password());
-        User user = User.register(email, passwordHash, role, profile);
+        String passwordHash = passwordEncoder.encode(password.value());
+        User user = User.register(email, passwordHash, role, profile, now);
         User savedUser = userRepository.save(user);
 
-        String rawActivationToken = activationTokenGenerator.generate();
-        String tokenHash = activationTokenHasher.hash(rawActivationToken);
-        Instant now = clock.now();
-        ActivationToken activationToken = ActivationToken.issue(
-            savedUser.getId(), tokenHash, now.plus(activationTokenTtl), now
-        );
-
-        DeliveryEnvelope deliveryEnvelope = activationDeliveryCipher.encrypt(
-            savedUser.getEmail().getValue() + "|" + rawActivationToken
-        );
-        ActivationToken savedToken = activationTokenRepository.save(activationToken, deliveryEnvelope);
-
-        outboxAppender.append(
-            AuthOutboxEventTypes.ACCOUNT_ACTIVATION_REQUESTED,
-            savedToken.getId().toString(),
-            "{\"activationTokenId\":\"" + savedToken.getId() + "\"}"
-        );
+        activationTokenIssuer.issueFor(savedUser, now);
 
         return new UserResult(
             savedUser.getId().toString(),
@@ -131,6 +99,13 @@ public class RegisterUserUseCaseImpl implements RegisterUserUseCase {
             return Role.STUDENT;
         }
         throw new IllegalArgumentException("Public registration only supports the STUDENT role");
+    }
+
+    /** The profile accepts a missing phone (administrator-created accounts), public registration does not. */
+    private void requirePhone(String phone) {
+        if (phone == null) {
+            throw new IllegalArgumentException("Phone is required");
+        }
     }
 
     /**

@@ -8,12 +8,14 @@ import com.menta.billing.application.port.in.CreateBankTransferPhysicalPurchaseU
 import com.menta.billing.application.port.in.CreateBankTransferSubscriptionUseCase;
 import com.menta.billing.application.port.in.CreatePhysicalCourseQuoteUseCase;
 import com.menta.billing.application.port.in.CreatePhysicalPurchaseCheckoutUseCase;
+import com.menta.billing.application.port.in.CreatePlanUseCase;
 import com.menta.billing.application.port.in.CreateSubscriptionCheckoutUseCase;
 import com.menta.billing.application.port.in.GetCurrentSubscriptionUseCase;
 import com.menta.billing.application.port.in.GetPaymentUseCase;
 import com.menta.billing.application.port.in.GetPhysicalCoursePricingUseCase;
 import com.menta.billing.application.port.in.GetPlanUseCase;
 import com.menta.billing.application.port.in.GetSubscriptionHistoryUseCase;
+import com.menta.billing.application.port.in.ListOwnPaymentsUseCase;
 import com.menta.billing.application.port.in.ListPlansUseCase;
 import com.menta.billing.application.port.in.ReceiveWebhookUseCase;
 import com.menta.billing.application.port.in.ResolveExceptionPurchaseUseCase;
@@ -53,6 +55,7 @@ import com.menta.billing.application.usecase.CreateBankTransferPhysicalPurchaseU
 import com.menta.billing.application.usecase.CreateBankTransferSubscriptionUseCaseImpl;
 import com.menta.billing.application.usecase.CreatePhysicalCourseQuoteUseCaseImpl;
 import com.menta.billing.application.usecase.CreatePhysicalPurchaseCheckoutUseCaseImpl;
+import com.menta.billing.application.usecase.CreatePlanUseCaseImpl;
 import com.menta.billing.application.usecase.CreatePurchaseFromPaymentEventUseCase;
 import com.menta.billing.application.usecase.CreateSubscriptionCheckoutUseCaseImpl;
 import com.menta.billing.application.usecase.GetCurrentSubscriptionUseCaseImpl;
@@ -60,6 +63,7 @@ import com.menta.billing.application.usecase.GetPaymentUseCaseImpl;
 import com.menta.billing.application.usecase.GetPhysicalCoursePricingUseCaseImpl;
 import com.menta.billing.application.usecase.GetPlanUseCaseImpl;
 import com.menta.billing.application.usecase.GetSubscriptionHistoryUseCaseImpl;
+import com.menta.billing.application.usecase.ListOwnPaymentsUseCaseImpl;
 import com.menta.billing.application.usecase.ListPlansUseCaseImpl;
 import com.menta.billing.application.usecase.MarkPurchaseAssignedUseCase;
 import com.menta.billing.application.usecase.MarkPurchaseExceptionUseCase;
@@ -75,6 +79,7 @@ import com.menta.billing.application.usecase.RoutingCreateSubscriptionCheckoutUs
 import com.menta.billing.application.usecase.SubmitPaymentProofUseCaseImpl;
 import com.menta.billing.application.usecase.UpdatePhysicalCoursePricingUseCaseImpl;
 import com.menta.billing.application.usecase.VirtualCourseEntitlementService;
+import com.menta.billing.application.usecase.VirtualCourseReferenceService;
 import com.menta.billing.domain.service.PaymentProofContentValidator;
 import com.menta.billing.infrastructure.security.RedisBankTransferRateLimitPort;
 import com.menta.billing.infrastructure.security.RedisBillingPlansRateLimitPort;
@@ -91,6 +96,7 @@ import com.menta.billing.infrastructure.transaction.TransactionalSubmitPaymentPr
 import com.menta.billing.infrastructure.transaction.TransactionalUpdatePhysicalCoursePricingUseCase;
 import com.menta.shared.auth.UserExistencePort;
 import com.menta.shared.billing.VirtualCourseEntitlementPort;
+import com.menta.shared.billing.VirtualCourseReferencePort;
 import jakarta.annotation.PostConstruct;
 import java.time.Duration;
 import java.util.Set;
@@ -217,6 +223,14 @@ public class BillingConfiguration {
         PlanRepository planRepository, SubscriptionRepository subscriptionRepository, Clock clock
     ) {
         return new VirtualCourseEntitlementService(planRepository, subscriptionRepository, clock);
+    }
+
+    /** #856: Virtual asks Billing whether a course is still referenced before deleting it. */
+    @Bean
+    public VirtualCourseReferencePort virtualCourseReferencePort(
+        PlanRepository planRepository, SubscriptionRepository subscriptionRepository
+    ) {
+        return new VirtualCourseReferenceService(planRepository, subscriptionRepository);
     }
 
     /**
@@ -424,6 +438,18 @@ public class BillingConfiguration {
     }
 
     /**
+     * #762. No {@code Transactional*} decorator: the plan and its rows are written in the
+     * adapter's own transaction, and the course names of the answer must be resolved outside any
+     * transaction (see {@code PlanCourseResolver}).
+     */
+    @Bean
+    public CreatePlanUseCase createPlanUseCase(
+        PlanRepository planRepository, CourseCatalogPort courseCatalogPort, Clock clock
+    ) {
+        return new CreatePlanUseCaseImpl(planRepository, courseCatalogPort, clock);
+    }
+
+    /**
      * US-BILLING-004. No {@code Transactional*} decorator, mirroring {@code listPlansUseCase} /
      * {@code getPlanUseCase}: a read-only query, already covered by the adapter's own per-method
      * {@code readOnly = true}.
@@ -441,6 +467,12 @@ public class BillingConfiguration {
         SubscriptionRepository subscriptionRepository
     ) {
         return new GetSubscriptionHistoryUseCaseImpl(subscriptionRepository);
+    }
+
+    /** #767. Same rationale as {@code getSubscriptionHistoryUseCase} above. */
+    @Bean
+    public ListOwnPaymentsUseCase listOwnPaymentsUseCase(PaymentRepository paymentRepository) {
+        return new ListOwnPaymentsUseCaseImpl(paymentRepository);
     }
 
     @Bean

@@ -1,16 +1,54 @@
 package com.menta.bff.infrastructure.config;
 
 import com.menta.bff.application.port.out.AccessTokenClaimsReader;
+import com.menta.bff.application.port.out.AdminBillingApiClient;
+import com.menta.bff.application.port.out.AdminUsersApiClient;
 import com.menta.bff.application.port.out.AuthApiClient;
 import com.menta.bff.application.port.out.BillingApiClient;
 import com.menta.bff.application.port.out.CatalogApiClient;
+import com.menta.bff.application.port.out.InstructorDisplayNameSource;
+import com.menta.bff.application.port.out.PaymentApiClient;
+import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
+import com.menta.bff.application.port.out.PhysicalReceptionApiClient;
 import com.menta.bff.application.port.out.PhysicalSessionsApiClient;
 import com.menta.bff.application.port.out.SessionTokenRepository;
 import com.menta.bff.application.port.out.SubscriptionApiClient;
 import com.menta.bff.application.port.out.VirtualApiClient;
+import com.menta.bff.application.port.out.VirtualCourseManagementApiClient;
+import com.menta.bff.application.port.out.VirtualVideoManagementApiClient;
 import com.menta.bff.application.usecase.AccountActivationUseCase;
 import com.menta.bff.application.usecase.AccountActivationUseCaseImpl;
+import com.menta.bff.application.usecase.ApprovePaymentUseCase;
+import com.menta.bff.application.usecase.ApprovePaymentUseCaseImpl;
+import com.menta.bff.application.usecase.BatchCreateCourseSessionsUseCase;
+import com.menta.bff.application.usecase.BatchCreateCourseSessionsUseCaseImpl;
+import com.menta.bff.application.usecase.CancelSubscriptionUseCase;
+import com.menta.bff.application.usecase.CancelSubscriptionUseCaseImpl;
+import com.menta.bff.application.usecase.ChangeUserRoleUseCase;
+import com.menta.bff.application.usecase.ChangeUserRoleUseCaseImpl;
+import com.menta.bff.application.usecase.CorrectPaymentUseCase;
+import com.menta.bff.application.usecase.CorrectPaymentUseCaseImpl;
+import com.menta.bff.application.usecase.CreateCourseSessionUseCase;
+import com.menta.bff.application.usecase.CreateCourseSessionUseCaseImpl;
+import com.menta.bff.application.usecase.CreateManagedCourseUseCase;
+import com.menta.bff.application.usecase.CreateManagedCourseUseCaseImpl;
+import com.menta.bff.application.usecase.CreateUserUseCase;
+import com.menta.bff.application.usecase.CreateUserUseCaseImpl;
+import com.menta.bff.application.usecase.CreateVirtualCourseUseCase;
+import com.menta.bff.application.usecase.CreateVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.CreateVirtualLessonUseCase;
+import com.menta.bff.application.usecase.CreateVirtualLessonUseCaseImpl;
+import com.menta.bff.application.usecase.CreateVirtualModuleUseCase;
+import com.menta.bff.application.usecase.CreateVirtualModuleUseCaseImpl;
+import com.menta.bff.application.usecase.DeleteVideoUseCase;
+import com.menta.bff.application.usecase.DeleteVideoUseCaseImpl;
+import com.menta.bff.application.usecase.DeleteVirtualCourseUseCase;
+import com.menta.bff.application.usecase.DeleteVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.DeleteVirtualLessonUseCase;
+import com.menta.bff.application.usecase.DeleteVirtualLessonUseCaseImpl;
+import com.menta.bff.application.usecase.DescribeSessionConflictsUseCase;
+import com.menta.bff.application.usecase.DescribeSessionConflictsUseCaseImpl;
 import com.menta.bff.application.usecase.GetAssignedSessionsUseCase;
 import com.menta.bff.application.usecase.GetAssignedSessionsUseCaseImpl;
 import com.menta.bff.application.usecase.GetCatalogViewUseCase;
@@ -19,16 +57,60 @@ import com.menta.bff.application.usecase.GetClassDetailViewUseCase;
 import com.menta.bff.application.usecase.GetClassDetailViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetClassesViewUseCase;
 import com.menta.bff.application.usecase.GetClassesViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetContinueLearningUseCase;
+import com.menta.bff.application.usecase.GetContinueLearningUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseDetailViewUseCase;
 import com.menta.bff.application.usecase.GetCourseDetailViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetCourseSessionRosterUseCase;
+import com.menta.bff.application.usecase.GetCourseSessionRosterUseCaseImpl;
+import com.menta.bff.application.usecase.GetCourseSessionUseCase;
+import com.menta.bff.application.usecase.GetCourseSessionUseCaseImpl;
+import com.menta.bff.application.usecase.GetDashboardViewUseCase;
+import com.menta.bff.application.usecase.GetDashboardViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetLessonViewUseCase;
 import com.menta.bff.application.usecase.GetLessonViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetManagedCourseUseCase;
+import com.menta.bff.application.usecase.GetManagedCourseUseCaseImpl;
+import com.menta.bff.application.usecase.GetManagedVirtualCourseUseCase;
+import com.menta.bff.application.usecase.GetManagedVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.GetManagedVirtualLessonUseCase;
+import com.menta.bff.application.usecase.GetManagedVirtualLessonUseCaseImpl;
+import com.menta.bff.application.usecase.GetPaymentDetailUseCase;
+import com.menta.bff.application.usecase.GetPaymentDetailUseCaseImpl;
+import com.menta.bff.application.usecase.GetPaymentHistoryUseCase;
+import com.menta.bff.application.usecase.GetPaymentHistoryUseCaseImpl;
 import com.menta.bff.application.usecase.GetPaymentProgressUseCase;
 import com.menta.bff.application.usecase.GetPaymentProgressUseCaseImpl;
+import com.menta.bff.application.usecase.GetPaymentProofUseCase;
+import com.menta.bff.application.usecase.GetPaymentProofUseCaseImpl;
 import com.menta.bff.application.usecase.GetPlansViewUseCase;
 import com.menta.bff.application.usecase.GetPlansViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetSessionRosterUseCase;
+import com.menta.bff.application.usecase.GetSessionRosterUseCaseImpl;
+import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCase;
+import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCaseImpl;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCase;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCaseImpl;
+import com.menta.bff.application.usecase.ListCourseSessionsUseCase;
+import com.menta.bff.application.usecase.ListCourseSessionsUseCaseImpl;
+import com.menta.bff.application.usecase.ListExceptionPurchasesUseCase;
+import com.menta.bff.application.usecase.ListExceptionPurchasesUseCaseImpl;
+import com.menta.bff.application.usecase.ListInstructorsUseCase;
+import com.menta.bff.application.usecase.ListInstructorsUseCaseImpl;
+import com.menta.bff.application.usecase.ListManagedCoursesUseCase;
+import com.menta.bff.application.usecase.ListManagedCoursesUseCaseImpl;
+import com.menta.bff.application.usecase.ListManagedVideosUseCase;
+import com.menta.bff.application.usecase.ListManagedVideosUseCaseImpl;
+import com.menta.bff.application.usecase.ListManagedVirtualCoursesUseCase;
+import com.menta.bff.application.usecase.ListManagedVirtualCoursesUseCaseImpl;
+import com.menta.bff.application.usecase.ListPendingPaymentsUseCase;
+import com.menta.bff.application.usecase.ListPendingPaymentsUseCaseImpl;
+import com.menta.bff.application.usecase.ListTodaySessionsUseCase;
+import com.menta.bff.application.usecase.ListTodaySessionsUseCaseImpl;
+import com.menta.bff.application.usecase.ListUsersUseCase;
+import com.menta.bff.application.usecase.ListUsersUseCaseImpl;
+import com.menta.bff.application.usecase.ListVideoChoicesUseCase;
+import com.menta.bff.application.usecase.ListVideoChoicesUseCaseImpl;
 import com.menta.bff.application.usecase.LoginUseCase;
 import com.menta.bff.application.usecase.LoginUseCaseImpl;
 import com.menta.bff.application.usecase.LogoutUseCase;
@@ -37,20 +119,54 @@ import com.menta.bff.application.usecase.PayPhysicalPurchaseByTransferUseCase;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseByTransferUseCaseImpl;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseUseCase;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseUseCaseImpl;
+import com.menta.bff.application.usecase.PreviewVideoUseCase;
+import com.menta.bff.application.usecase.PreviewVideoUseCaseImpl;
+import com.menta.bff.application.usecase.PublishVirtualCourseUseCase;
+import com.menta.bff.application.usecase.PublishVirtualCourseUseCaseImpl;
 import com.menta.bff.application.usecase.QuotePhysicalPurchaseUseCase;
 import com.menta.bff.application.usecase.QuotePhysicalPurchaseUseCaseImpl;
 import com.menta.bff.application.usecase.RegisterAccountUseCase;
 import com.menta.bff.application.usecase.RegisterAccountUseCaseImpl;
+import com.menta.bff.application.usecase.RegisterManualCheckInUseCase;
+import com.menta.bff.application.usecase.RegisterManualCheckInUseCaseImpl;
+import com.menta.bff.application.usecase.RejectPaymentUseCase;
+import com.menta.bff.application.usecase.RejectPaymentUseCaseImpl;
+import com.menta.bff.application.usecase.RenameVideoUseCase;
+import com.menta.bff.application.usecase.RenameVideoUseCaseImpl;
+import com.menta.bff.application.usecase.ReorderVirtualModulesUseCase;
+import com.menta.bff.application.usecase.ReorderVirtualModulesUseCaseImpl;
 import com.menta.bff.application.usecase.RequestPasswordResetUseCase;
 import com.menta.bff.application.usecase.RequestPasswordResetUseCaseImpl;
 import com.menta.bff.application.usecase.ResendActivationUseCase;
 import com.menta.bff.application.usecase.ResendActivationUseCaseImpl;
 import com.menta.bff.application.usecase.ResetPasswordUseCase;
 import com.menta.bff.application.usecase.ResetPasswordUseCaseImpl;
+import com.menta.bff.application.usecase.ResolveExceptionPurchaseUseCase;
+import com.menta.bff.application.usecase.ResolveExceptionPurchaseUseCaseImpl;
+import com.menta.bff.application.usecase.ResolveOwnInstructorUseCase;
+import com.menta.bff.application.usecase.ResolveOwnInstructorUseCaseImpl;
+import com.menta.bff.application.usecase.ResolveSessionWindowUseCase;
+import com.menta.bff.application.usecase.ResolveSessionWindowUseCaseImpl;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCase;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCaseImpl;
+import com.menta.bff.application.usecase.SwapVirtualLessonsUseCase;
+import com.menta.bff.application.usecase.SwapVirtualLessonsUseCaseImpl;
+import com.menta.bff.application.usecase.UnpublishVirtualCourseUseCase;
+import com.menta.bff.application.usecase.UnpublishVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateCourseSessionUseCase;
+import com.menta.bff.application.usecase.UpdateCourseSessionUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateManagedCourseUseCase;
+import com.menta.bff.application.usecase.UpdateManagedCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateVirtualCourseUseCase;
+import com.menta.bff.application.usecase.UpdateVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateVirtualLessonUseCase;
+import com.menta.bff.application.usecase.UpdateVirtualLessonUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateVirtualModuleUseCase;
+import com.menta.bff.application.usecase.UpdateVirtualModuleUseCaseImpl;
 import com.menta.bff.infrastructure.web.filter.TokenRefreshFilter;
+import java.time.Clock;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -137,14 +253,57 @@ public class UseCaseConfig {
                 classesProperties.getDisplayZone(), () -> UUID.randomUUID().toString());
     }
 
+    /**
+     * The subscription card of a student's dashboard (#363). Dates are shown in the academy's
+     * display zone; the API speaks UTC (ADR-0048).
+     */
+    @Bean
+    public GetDashboardViewUseCase getDashboardViewUseCase(
+            BillingApiClient billingApiClient, SubscriptionApiClient subscriptionApiClient,
+            ClassesProperties classesProperties, ObjectProvider<Clock> clockProvider) {
+        return new GetDashboardViewUseCaseImpl(
+                billingApiClient, subscriptionApiClient, classesProperties.getDisplayZone(),
+                clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** The student cancelling their own subscription (#363). The access end is shown in the display zone. */
+    @Bean
+    public CancelSubscriptionUseCase cancelSubscriptionUseCase(
+            SubscriptionApiClient subscriptionApiClient, ClassesProperties classesProperties) {
+        return new CancelSubscriptionUseCaseImpl(subscriptionApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** The "Continuar" section of a student's dashboard (#363). */
+    @Bean
+    public GetContinueLearningUseCase getContinueLearningUseCase(VirtualApiClient virtualApiClient) {
+        return new GetContinueLearningUseCaseImpl(virtualApiClient);
+    }
+
+    /** The subscriptions section of the student's history page (#363). Dates in the display zone. */
+    @Bean
+    public GetSubscriptionHistoryUseCase getSubscriptionHistoryUseCase(
+            SubscriptionApiClient subscriptionApiClient, BillingApiClient billingApiClient,
+            ClassesProperties classesProperties) {
+        return new GetSubscriptionHistoryUseCaseImpl(
+                subscriptionApiClient, billingApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** The payments section of the student's history page (#363). Dates in the display zone. */
+    @Bean
+    public GetPaymentHistoryUseCase getPaymentHistoryUseCase(
+            PaymentApiClient paymentApiClient, ClassesProperties classesProperties) {
+        return new GetPaymentHistoryUseCaseImpl(paymentApiClient, classesProperties.getDisplayZone());
+    }
+
     @Bean
     public GetCatalogViewUseCase getCatalogViewUseCase(CatalogApiClient catalogApiClient) {
         return new GetCatalogViewUseCaseImpl(catalogApiClient);
     }
 
     @Bean
-    public GetClassesViewUseCase getClassesViewUseCase(CatalogApiClient catalogApiClient) {
-        return new GetClassesViewUseCaseImpl(catalogApiClient);
+    public GetClassesViewUseCase getClassesViewUseCase(
+            CatalogApiClient catalogApiClient, ClassesProperties classesProperties) {
+        return new GetClassesViewUseCaseImpl(catalogApiClient, classesProperties.getDisplayZone());
     }
 
     @Bean
@@ -186,7 +345,303 @@ public class UseCaseConfig {
 
     @Bean
     public GetAssignedSessionsUseCase getAssignedSessionsUseCase(
-            PhysicalSessionsApiClient physicalSessionsApiClient, ClassesProperties classesProperties) {
-        return new GetAssignedSessionsUseCaseImpl(physicalSessionsApiClient, classesProperties.getDisplayZone());
+            PhysicalSessionsApiClient physicalSessionsApiClient, ObjectProvider<Clock> clockProvider,
+            ClassesProperties classesProperties) {
+        return new GetAssignedSessionsUseCaseImpl(physicalSessionsApiClient,
+                clockProvider.getIfAvailable(Clock::systemUTC), classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public ListUsersUseCase listUsersUseCase(
+            AdminUsersApiClient adminUsersApiClient, ClassesProperties classesProperties) {
+        return new ListUsersUseCaseImpl(adminUsersApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public CreateUserUseCase createUserUseCase(AdminUsersApiClient adminUsersApiClient) {
+        return new CreateUserUseCaseImpl(adminUsersApiClient);
+    }
+
+    @Bean
+    public ChangeUserRoleUseCase changeUserRoleUseCase(
+            AdminUsersApiClient adminUsersApiClient, AccessTokenClaimsReader accessTokenClaimsReader) {
+        return new ChangeUserRoleUseCaseImpl(adminUsersApiClient, accessTokenClaimsReader);
+    }
+
+    /**
+     * Agenda of the reception screen (#373). "Today" is the local day in the academy's display zone; the
+     * {@link Clock} is injectable so tests can fix the instant, and falls back to the system UTC clock because
+     * only the instant matters here (the use case applies the zone itself).
+     */
+    @Bean
+    public ListTodaySessionsUseCase listTodaySessionsUseCase(
+            PhysicalReceptionApiClient receptionApiClient, ObjectProvider<Clock> clockProvider,
+            ClassesProperties classesProperties) {
+        return new ListTodaySessionsUseCaseImpl(receptionApiClient,
+                clockProvider.getIfAvailable(Clock::systemUTC), classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public GetSessionRosterUseCase getSessionRosterUseCase(
+            PhysicalReceptionApiClient receptionApiClient, ClassesProperties classesProperties) {
+        return new GetSessionRosterUseCaseImpl(receptionApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public RegisterManualCheckInUseCase registerManualCheckInUseCase(
+            PhysicalReceptionApiClient receptionApiClient, ClassesProperties classesProperties) {
+        return new RegisterManualCheckInUseCaseImpl(receptionApiClient, classesProperties.getDisplayZone());
+    }
+
+    /**
+     * Management of physical courses and sessions (#368). Every use case converts between the academy's display
+     * zone and UTC, which is all the API speaks (ADR-0048).
+     */
+    @Bean
+    public ListManagedCoursesUseCase listManagedCoursesUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new ListManagedCoursesUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public GetManagedCourseUseCase getManagedCourseUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new GetManagedCourseUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public ListInstructorsUseCase listInstructorsUseCase(AdminUsersApiClient adminUsersApiClient) {
+        return new ListInstructorsUseCaseImpl(adminUsersApiClient);
+    }
+
+    @Bean
+    public ResolveOwnInstructorUseCase resolveOwnInstructorUseCase(
+            AccessTokenClaimsReader accessTokenClaimsReader, InstructorDisplayNameSource nameSource) {
+        return new ResolveOwnInstructorUseCaseImpl(accessTokenClaimsReader, nameSource);
+    }
+
+    @Bean
+    public CreateManagedCourseUseCase createManagedCourseUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new CreateManagedCourseUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public UpdateManagedCourseUseCase updateManagedCourseUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new UpdateManagedCourseUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public ListCourseSessionsUseCase listCourseSessionsUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new ListCourseSessionsUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public CreateCourseSessionUseCase createCourseSessionUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new CreateCourseSessionUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public BatchCreateCourseSessionsUseCase batchCreateCourseSessionsUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new BatchCreateCourseSessionsUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public GetCourseSessionUseCase getCourseSessionUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new GetCourseSessionUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public GetCourseSessionRosterUseCase getCourseSessionRosterUseCase(
+            GetCourseSessionUseCase getCourseSessionUseCase, GetSessionRosterUseCase getSessionRosterUseCase) {
+        return new GetCourseSessionRosterUseCaseImpl(getCourseSessionUseCase, getSessionRosterUseCase);
+    }
+
+    @Bean
+    public UpdateCourseSessionUseCase updateCourseSessionUseCase(
+            PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
+        return new UpdateCourseSessionUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    /**
+     * The days of a course's sessions list (#368). "Today" is the local day in the academy's display zone; the
+     * {@link Clock} is injectable so tests can fix the instant.
+     */
+    @Bean
+    public ResolveSessionWindowUseCase resolveSessionWindowUseCase(
+            ObjectProvider<Clock> clockProvider, ClassesProperties classesProperties) {
+        return new ResolveSessionWindowUseCaseImpl(
+                clockProvider.getIfAvailable(Clock::systemUTC), classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public DescribeSessionConflictsUseCase describeSessionConflictsUseCase(ClassesProperties classesProperties) {
+        return new DescribeSessionConflictsUseCaseImpl(classesProperties.getDisplayZone());
+    }
+
+    /**
+     * The manual verification of payments (#370): the inbox, the detail and the three actions on a payment. The
+     * API decides whether a payment admits each action (ADR-0038).
+     */
+    @Bean
+    public ListPendingPaymentsUseCase listPendingPaymentsUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new ListPendingPaymentsUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public GetPaymentDetailUseCase getPaymentDetailUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new GetPaymentDetailUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public GetPaymentProofUseCase getPaymentProofUseCase(AdminBillingApiClient adminBillingApiClient) {
+        return new GetPaymentProofUseCaseImpl(adminBillingApiClient);
+    }
+
+    @Bean
+    public ApprovePaymentUseCase approvePaymentUseCase(AdminBillingApiClient adminBillingApiClient) {
+        return new ApprovePaymentUseCaseImpl(adminBillingApiClient);
+    }
+
+    @Bean
+    public RejectPaymentUseCase rejectPaymentUseCase(AdminBillingApiClient adminBillingApiClient) {
+        return new RejectPaymentUseCaseImpl(adminBillingApiClient);
+    }
+
+    @Bean
+    public CorrectPaymentUseCase correctPaymentUseCase(AdminBillingApiClient adminBillingApiClient) {
+        return new CorrectPaymentUseCaseImpl(adminBillingApiClient);
+    }
+
+    /** The purchases stranded in exception (#370): the list and their resolution. */
+    @Bean
+    public ListExceptionPurchasesUseCase listExceptionPurchasesUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new ListExceptionPurchasesUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public ResolveExceptionPurchaseUseCase resolveExceptionPurchaseUseCase(
+            AdminBillingApiClient adminBillingApiClient) {
+        return new ResolveExceptionPurchaseUseCaseImpl(adminBillingApiClient);
+    }
+
+    /**
+     * The management of virtual courses (#367). The API decides ownership and the lifecycle rules, so the use
+     * cases only need the port.
+     */
+    @Bean
+    public ListManagedVirtualCoursesUseCase listManagedVirtualCoursesUseCase(
+            VirtualCourseManagementApiClient courseApiClient) {
+        return new ListManagedVirtualCoursesUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public GetManagedVirtualCourseUseCase getManagedVirtualCourseUseCase(
+            VirtualCourseManagementApiClient courseApiClient) {
+        return new GetManagedVirtualCourseUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public CreateVirtualCourseUseCase createVirtualCourseUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new CreateVirtualCourseUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public UpdateVirtualCourseUseCase updateVirtualCourseUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new UpdateVirtualCourseUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public PublishVirtualCourseUseCase publishVirtualCourseUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new PublishVirtualCourseUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public UnpublishVirtualCourseUseCase unpublishVirtualCourseUseCase(
+            VirtualCourseManagementApiClient courseApiClient) {
+        return new UnpublishVirtualCourseUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public DeleteVirtualCourseUseCase deleteVirtualCourseUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new DeleteVirtualCourseUseCaseImpl(courseApiClient);
+    }
+
+    /** The structure of a virtual course (#367): the modules and the lessons. */
+    @Bean
+    public CreateVirtualModuleUseCase createVirtualModuleUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new CreateVirtualModuleUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public UpdateVirtualModuleUseCase updateVirtualModuleUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new UpdateVirtualModuleUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public ReorderVirtualModulesUseCase reorderVirtualModulesUseCase(
+            VirtualCourseManagementApiClient courseApiClient) {
+        return new ReorderVirtualModulesUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public CreateVirtualLessonUseCase createVirtualLessonUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new CreateVirtualLessonUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public UpdateVirtualLessonUseCase updateVirtualLessonUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new UpdateVirtualLessonUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public SwapVirtualLessonsUseCase swapVirtualLessonsUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new SwapVirtualLessonsUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public DeleteVirtualLessonUseCase deleteVirtualLessonUseCase(VirtualCourseManagementApiClient courseApiClient) {
+        return new DeleteVirtualLessonUseCaseImpl(courseApiClient);
+    }
+
+    @Bean
+    public GetManagedVirtualLessonUseCase getManagedVirtualLessonUseCase(
+            VirtualCourseManagementApiClient courseApiClient) {
+        return new GetManagedVirtualLessonUseCaseImpl(courseApiClient);
+    }
+
+    /** The videos of the library (#842): list, rename and delete, always through the Virtual API. */
+    @Bean
+    public ListManagedVideosUseCase listManagedVideosUseCase(VirtualVideoManagementApiClient videoApiClient) {
+        return new ListManagedVideosUseCaseImpl(videoApiClient);
+    }
+
+    @Bean
+    public ListVideoChoicesUseCase listVideoChoicesUseCase(VirtualVideoManagementApiClient videoApiClient) {
+        return new ListVideoChoicesUseCaseImpl(videoApiClient);
+    }
+
+    @Bean
+    public RenameVideoUseCase renameVideoUseCase(VirtualVideoManagementApiClient videoApiClient) {
+        return new RenameVideoUseCaseImpl(videoApiClient);
+    }
+
+    @Bean
+    public DeleteVideoUseCase deleteVideoUseCase(VirtualVideoManagementApiClient videoApiClient) {
+        return new DeleteVideoUseCaseImpl(videoApiClient);
+    }
+
+    /** The preview of a video of the library (#865): the signed URL comes from the Virtual API. */
+    @Bean
+    public PreviewVideoUseCase previewVideoUseCase(VirtualVideoManagementApiClient videoApiClient) {
+        return new PreviewVideoUseCaseImpl(videoApiClient);
     }
 }

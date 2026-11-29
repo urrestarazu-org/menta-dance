@@ -5,11 +5,13 @@ import com.menta.physical.application.port.in.CreatePhysicalCourseUseCase;
 import com.menta.physical.application.port.in.CreatePhysicalSessionUseCase;
 import com.menta.physical.application.port.in.GetPhysicalAttendanceHistoryUseCase;
 import com.menta.physical.application.port.in.GetPhysicalDeviceUseCase;
+import com.menta.physical.application.port.in.GetPhysicalSessionRosterUseCase;
 import com.menta.physical.application.port.in.IssuePhysicalAccessQrUseCase;
 import com.menta.physical.application.port.in.ListManagedPhysicalCoursesUseCase;
 import com.menta.physical.application.port.in.ListManagedPhysicalSessionsUseCase;
 import com.menta.physical.application.port.in.ListMyPhysicalSessionsUseCase;
 import com.menta.physical.application.port.in.ListPhysicalDevicesUseCase;
+import com.menta.physical.application.port.in.ListPhysicalSessionsByRangeUseCase;
 import com.menta.physical.application.port.in.PhysicalCourseAvailabilityPort;
 import com.menta.physical.application.port.in.PhysicalCourseOwnershipPort;
 import com.menta.physical.application.port.in.ProcessPhysicalCheckInUseCase;
@@ -35,11 +37,13 @@ import com.menta.physical.application.usecase.CreatePhysicalCourseUseCaseImpl;
 import com.menta.physical.application.usecase.CreatePhysicalSessionUseCaseImpl;
 import com.menta.physical.application.usecase.GetPhysicalAttendanceHistoryUseCaseImpl;
 import com.menta.physical.application.usecase.GetPhysicalDeviceUseCaseImpl;
+import com.menta.physical.application.usecase.GetPhysicalSessionRosterUseCaseImpl;
 import com.menta.physical.application.usecase.IssuePhysicalAccessQrUseCaseImpl;
 import com.menta.physical.application.usecase.ListManagedPhysicalCoursesUseCaseImpl;
 import com.menta.physical.application.usecase.ListManagedPhysicalSessionsUseCaseImpl;
 import com.menta.physical.application.usecase.ListMyPhysicalSessionsUseCaseImpl;
 import com.menta.physical.application.usecase.ListPhysicalDevicesUseCaseImpl;
+import com.menta.physical.application.usecase.ListPhysicalSessionsByRangeUseCaseImpl;
 import com.menta.physical.application.usecase.PhysicalCourseAvailabilityPortImpl;
 import com.menta.physical.application.usecase.PhysicalCourseOwnershipPortImpl;
 import com.menta.physical.application.usecase.PhysicalDeviceAuthenticator;
@@ -59,9 +63,9 @@ import com.menta.physical.infrastructure.redis.RedisCheckInRateLimitPort;
 import com.menta.physical.infrastructure.transaction.TransactionalRegisterPhysicalDeviceUseCase;
 import com.menta.physical.infrastructure.transaction.TransactionalRevokePhysicalDeviceUseCase;
 import com.menta.physical.infrastructure.transaction.TransactionalRotatePhysicalDeviceSecretUseCase;
+import com.menta.shared.auth.UserDisplayNamePort;
 import com.menta.shared.auth.UserExistencePort;
 import java.time.Duration;
-import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.context.annotation.Bean;
@@ -248,44 +252,66 @@ public class PhysicalConfiguration {
 
     @Bean
     public ListManagedPhysicalSessionsUseCase listManagedPhysicalSessionsUseCase(
-        PhysicalCourseRepository courseRepository, PhysicalSessionRepository sessionRepository
+        PhysicalCourseRepository courseRepository, PhysicalSessionRepository sessionRepository, Clock clock
     ) {
-        return new ListManagedPhysicalSessionsUseCaseImpl(courseRepository, sessionRepository);
+        return new ListManagedPhysicalSessionsUseCaseImpl(courseRepository, sessionRepository, clock);
     }
 
     @Bean
     public UpdatePhysicalSessionUseCase updatePhysicalSessionUseCase(
-        PhysicalCourseRepository courseRepository, PhysicalSessionRepository sessionRepository
+        PhysicalCourseRepository courseRepository, PhysicalSessionRepository sessionRepository, Clock clock
     ) {
-        return new UpdatePhysicalSessionUseCaseImpl(courseRepository, sessionRepository);
+        return new UpdatePhysicalSessionUseCaseImpl(courseRepository, sessionRepository, clock);
     }
 
     /**
-     * #39, US-PHYSICAL-002, design C3 — {@code ZoneId.of} throws at context startup on a bad
-     * configured id, not at request time. Both the self and elevated (P2) controllers share this
-     * one bean.
+     * #355 -- the staff range listing takes UTC instants from the client, so unlike the attendance
+     * history and the student's session listing it needs no academy zone. Read-only: no
+     * transactional decorator.
+     */
+    @Bean
+    public ListPhysicalSessionsByRangeUseCase listPhysicalSessionsByRangeUseCase(
+        PhysicalSessionRepository sessionRepository
+    ) {
+        return new ListPhysicalSessionsByRangeUseCaseImpl(sessionRepository);
+    }
+
+    /**
+     * #355 — the staff roster of a session. Read-only and not transactional here: each repository call opens
+     * its own read-only transaction. {@code UserDisplayNamePort} is the {@code :api:shared} contract whose
+     * adapter, in {@code api:app}, reaches {@code auth} through its application layer.
+     */
+    @Bean
+    public GetPhysicalSessionRosterUseCase getPhysicalSessionRosterUseCase(
+        PhysicalSessionRepository sessionRepository, PhysicalCourseRepository courseRepository,
+        PhysicalCapacityAssignmentRepository assignmentRepository, UserDisplayNamePort displayNames
+    ) {
+        return new GetPhysicalSessionRosterUseCaseImpl(
+            sessionRepository, courseRepository, assignmentRepository, displayNames
+        );
+    }
+
+    /**
+     * #39, US-PHYSICAL-002, design C3, #729 — no zone and nothing to configure: the range arrives as UTC
+     * instants (ADR-0048). Both the self and elevated (P2) controllers share this one bean.
      */
     @Bean
     public GetPhysicalAttendanceHistoryUseCase getPhysicalAttendanceHistoryUseCase(
-        PhysicalCapacityAssignmentRepository assignmentRepository,
-        @Value("${physical.attendance.zone-id:America/Argentina/Buenos_Aires}") String zoneId
+        PhysicalCapacityAssignmentRepository assignmentRepository
     ) {
-        return new GetPhysicalAttendanceHistoryUseCaseImpl(assignmentRepository, ZoneId.of(zoneId));
+        return new GetPhysicalAttendanceHistoryUseCaseImpl(assignmentRepository);
     }
 
     /**
-     * #356 -- the listing's check-in flag uses the same {@code app.qr.session-window-*} bounds the QR
-     * flow enforces, and the same academy zone as the attendance history. {@code
-     * physical.sessions.window-days} bounds how far ahead the listing looks (default 60).
+     * #356, #729 -- the listing's check-in flag uses the same {@code app.qr.session-window-*} bounds the QR
+     * flow enforces; the range arrives as UTC instants, so no zone and no window length are configured.
      */
     @Bean
     public ListMyPhysicalSessionsUseCase listMyPhysicalSessionsUseCase(
-        PhysicalCapacityAssignmentRepository assignmentRepository, Clock clock, QrProperties qrProperties,
-        @Value("${physical.attendance.zone-id:America/Argentina/Buenos_Aires}") String zoneId,
-        @Value("${physical.sessions.window-days:60}") int windowDays
+        PhysicalCapacityAssignmentRepository assignmentRepository, Clock clock, QrProperties qrProperties
     ) {
         return new ListMyPhysicalSessionsUseCaseImpl(
-            assignmentRepository, clock, ZoneId.of(zoneId), windowDays,
+            assignmentRepository, clock,
             new CheckInWindow(qrProperties.getSessionWindowBefore(), qrProperties.getSessionWindowAfter())
         );
     }

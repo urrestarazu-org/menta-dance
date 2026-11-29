@@ -36,6 +36,14 @@ entorno), salvo que el perfil `demo` esté activo. Si el API falla durante el ar
 inmediato y muestra la causa raíz y las últimas líneas del log, en lugar de esperar los 120 segundos.
 `./scripts/dev-test.sh` prueba esas validaciones sin levantar ningún servicio.
 
+**Cómo corren los servicios:** `dev.sh start` construye los jars de la API y del BFF
+(`gradlew --no-daemon :api:app:bootJar` y `:bff:bootJar`), los copia a `.dev-run/` (ignorado por Git) y
+arranca cada servicio con `java -jar .dev-run/<jar>`. Como la JVM no lee `build/`, recompilar con Gradle
+(`clean`, `--rerun-tasks`, cambiar de rama, correr los gates de otro cambio) ya no rompe los servicios que
+están corriendo. A cambio, los cambios de código no se ven solos: después de modificar código ejecutá
+`./scripts/dev.sh restart` para reconstruir y relanzar los jars. La salida del build y de la JVM queda en
+`.dev-logs/`; si el build falla, el script lo informa como falla de arranque de ese servicio.
+
 **URLs:**
 - API: http://localhost:8081
 - BFF: http://localhost:8080
@@ -46,7 +54,7 @@ inmediato y muestra la causa raíz y las últimas líneas del log, en lugar de e
 ```bash
 ./scripts/dev.sh start     # Levantar todo
 ./scripts/dev.sh stop      # Detener todo
-./scripts/dev.sh restart   # Reiniciar todo
+./scripts/dev.sh restart   # Reiniciar todo (reconstruye los jars; usalo tras cambiar código)
 ./scripts/dev.sh status    # Ver estado
 ./scripts/dev.sh logs api  # Ver logs de API
 ./scripts/dev.sh logs bff  # Ver logs de BFF
@@ -349,14 +357,20 @@ escenarios de aceptación del issue #129:
    fulfillment) y sólo entonces la lección protegida del curso *planned*
    devuelve `200` con una URL firmada determinista.
 
-**Cómo funciona el adaptador local (ADR-0040):**
-- `VirtualConfiguration` registra `LocalBunnyNetSignatureService` únicamente
-  bajo `@Profile("e2e-bunny-net | demo")`; el adaptador real
-  (`StringFormatBunnyNetSignatureService`) usa
-  `@Profile("!e2e-bunny-net & !demo")` — son mutuamente excluyentes, nunca
-  coexisten. El propio factory `@Bean` falla el arranque si `e2e-bunny-net`
-  o `demo` se combinan con `prod`/`production`/`staging`, antes de que el
-  servidor acepte ningún request.
+**Cómo funciona el adaptador local (ADR-0040, enmendado el 2026-11-14 por #751):**
+- `VirtualConfiguration` crea un único bean `BunnyNetSignatureService` y elige el adaptador según el perfil y
+  la clave: con `e2e-bunny-net` siempre usa `LocalBunnyNetSignatureService` (nunca sale a la CDN real, aunque
+  haya clave); con `demo` usa el adaptador real (`TokenAuthBunnyNetSignatureService`) solo si
+  `APP_CDN_BUNNYNET_SECURITYKEY` tiene valor y, si no, el local; en cualquier otro perfil usa el real y el
+  arranque falla si falta la clave o el host y la biblioteca siguen en el valor placeholder. El factory
+  también falla el arranque si `e2e-bunny-net` o `demo` se combinan con `prod`/`production`/`staging`, antes
+  de que el servidor acepte ningún request.
+- **La biblioteca de videos (#840, ADR-0049)** se elige igual con otro bean, `VideoLibraryPort`: con `e2e-bunny-net`,
+  `e2e-catalog-content`, `test` e `integration-test` siempre usa el doble en memoria (`InMemoryVideoLibrary`, vacío al
+  arrancar, nunca sale a Bunny aunque haya clave); con `demo` usa el cliente real (`BunnyStreamVideoLibrary`) solo si
+  `APP_CDN_BUNNYNET_APIKEY` tiene valor y, si no, el doble; en cualquier otro perfil usa el real y el arranque falla
+  si falta `APP_CDN_BUNNYNET_APIKEY` (o si es el mismo valor que la clave de firma), o si la biblioteca no es un
+  número. El doble en memoria también está prohibido junto a `prod`/`production`/`staging`.
 - La firma (`sig`) es SHA-256 de un salt público + `videoLibraryId` +
   `videoId` + `exp` — determinística, sin credencial real y sin uso posible
   contra la CDN de producción.
@@ -385,6 +399,133 @@ scripts/e2e/bunny-net.sh --clean
 `--clean` no toca contenedores, volúmenes ni puertos de `catalog-content.sh`
 ni del entorno de desarrollo ordinario. Si el recorrido falla, conservá el
 stack aislado y revisá `.dev-logs/e2e-bunny-net-api.log`.
+
+### Ver un video real en local con el perfil `demo` (issue #751)
+
+Por defecto la demo usa el adaptador local: la URL firmada apunta a un host inexistente (`*.invalid`) y el
+`<video>` queda en `0:00`. Si querés ver un video de verdad, la API firma la URL con la *CDN token authentication*
+de la biblioteca Stream de Bunny.net. La clave es un secreto: definila **solo en tu entorno local** (el `.env` no se
+versiona) y nunca la pegues en el repositorio, en un issue ni en un chat.
+
+**En Bunny.net (una vez):**
+
+1. En la biblioteca de video, pestaña *Encoding*, activá **MP4 Fallback**. Solo los videos subidos
+   *después* de activarlo generan el MP4; un video anterior hay que volver a subirlo.
+2. En la biblioteca Stream, página **Security > General**, activá **CDN token authentication** y copiá la clave
+   de la tarjeta **Token authentication key** (el campo se llama *API key* ahí, pero **no** es la API key de la
+   página *API* de la biblioteca ni la *Read-only API key*). Según la documentación de Bunny.net, esa misma clave
+   firma los embeds y las URLs de CDN token authentication de la biblioteca, por eso **no la resetees**: hacerlo
+   rompe ambos. La API firma con el esquema avanzado (HS256); Bunny.net documenta el esquema de CDN en
+   `/cdn/security/token-authentication` (avanzado HS256 y básico).
+3. La *CDN token authentication* aplica a todas las URLs directas (MP4, HLS, miniaturas y previews). Además,
+   dos opciones de esa misma página (o del pull zone: IP allowlist, Edge Rules, hotlink protection) pueden
+   rechazar el `<video>` con `403` aunque la firma sea correcta:
+   - **Block Direct URL File Access** rechaza los pedidos **sin** cabecera `Referer`. El navegador siempre
+     manda una (el origen de la página), así que no afecta al `<video>`, pero sí a un `curl`/`HEAD` sin `Referer`.
+   - Los **dominios permitidos / bloqueados** se comparan con el *hostname* del `Referer` (sin puerto).
+   - El **pull zone** tiene su propia *Hotlink Protection* (**CDN > pull zone > Security**): los pedidos de
+     dominios que no están en su lista de *allowed referrers* reciben `403`, **independientemente** de lo que diga
+     *Security > General* de la biblioteca. Un `403` puede venir de cualquiera de los dos lugares (la documentación de
+     Stream también menciona IP allowlists, Edge Rules y hotlink protection del pull zone). Para llegar al pull zone:
+     biblioteca > **API** > *Pull zone* > **Manage**. En el pull zone, *Block Direct URL File Access* aparece recién
+     cuando hay *allowed referrers* configurados y bloquea los pedidos con `Referer` vacío.
+   - Los comodines: `*.example.com` permite todos los subdominios pero **no** el dominio raíz; si se sirve el
+     raíz, agregá `example.com` aparte. Las entradas son dominios sin esquema (`www.example.com`).
+   - **Producción:** agregar los dominios reales del sitio (`example.com` y `*.example.com` si se sirven ambos).
+   - **Local:** `localhost` no figura en la documentación de Bunny.net y puede no poder agregarse como dominio
+     permitido. Las opciones que ofrece Bunny.net: apagar *Block Direct URL File Access* de la biblioteca
+     (**Security > General**) solo durante la prueba y volver a activarlo después, o usar una biblioteca de prueba
+     aparte (los ajustes de seguridad son independientes por biblioteca).
+
+   Son ajustes de Bunny.net: cambiarlos es decisión de quien administra la biblioteca. Esto describe lo que dice la
+   documentación, no el estado de tu biblioteca.
+
+**En tu entorno local** (valores de ejemplo; reemplazalos por los tuyos):
+
+```bash
+APP_CDN_BUNNYNET_PULLZONEHOSTNAME=vz-example.b-cdn.net   # con o sin https://
+APP_CDN_BUNNYNET_VIDEOLIBRARYID=123456
+APP_CDN_BUNNYNET_SECURITYKEY=<tarjeta 'Token authentication key' de Security > General de la biblioteca>
+DEMO_VIRTUAL_FREE_LESSON_VIDEO_ID=<id del video en la biblioteca>
+# Opcional: nombre del MP4 si no existe play_720p.mp4 (por ejemplo play_480p.mp4)
+APP_CDN_BUNNYNET_FILENAME=play_720p.mp4
+# Opcional: clave de API de la biblioteca (página API), distinta de la anterior, para listar sus videos (#840)
+APP_CDN_BUNNYNET_APIKEY=<API key de la página API de la biblioteca>
+```
+
+Después levantá la API y el BFF con el perfil `demo` (`SPRING_PROFILES_ACTIVE=demo`) y abrí la lección
+gratuita de "Bachata Sensual" o "Bachata Tradicional".
+
+- **Ver la biblioteca real en la pantalla de gestión (opcional, #840).** Con
+  `APP_CDN_BUNNYNET_APIKEY=<API key de la página API de la biblioteca>` la API lista los videos reales de la biblioteca en
+  `GET /api/v1/admin/virtual/videos`. Es una clave **distinta** de `APP_CDN_BUNNYNET_SECURITYKEY` (la de la tarjeta
+  *Token authentication key*) y **no** es la *Read-only API key*; puede crear y borrar videos, así que va solo en tu `.env`.
+  Probala contra una **biblioteca de pruebas**, no la de producción. Sin ella, `demo` usa el doble en memoria (lista vacía).
+- `APP_CDN_BUNNYNET_SECURITYKEY` es lo que activa el adaptador real en `demo`. Sin ella sigue el adaptador local
+  y todo funciona como antes (los tests y el recorrido `e2e-bunny-net` no cambian).
+- Con la clave definida, el host y la biblioteca no pueden quedar en el valor placeholder: la API no arranca y
+  el mensaje nombra la propiedad que falta, sin mostrar ningún valor.
+- `DEMO_VIRTUAL_FREE_LESSON_VIDEO_ID` reemplaza la etiqueta (`demo-sensual-free`, `demo-traditional-free`) como
+  `videoId` de las dos lecciones gratuitas. Como la demo no actualiza lo que ya sembró, en el próximo arranque
+  el fixture actualiza el `videoId` de esas dos lecciones si cambió; las lecciones restringidas no se tocan.
+  Si dejás la variable vacía, no se modifica nada de lo ya sembrado.
+- La URL tiene la forma `https://<host>/<videoId>/play_720p.mp4?token=HS256-…&expires=<epoch>`. La biblioteca
+  no forma parte de la URL de Stream; se conserva como configuración requerida. El HLS y el reproductor
+  embebido quedan fuera de este alcance.
+- Si la clave está mal puesta el reproductor falla de forma visible (`403`). La clave no se registra en
+  ningún log ni aparece en las respuestas.
+
+#### Si el video no se reproduce
+
+El navegador pide el MP4 **directo al CDN**: un `403` o `404` de Bunny.net no aparece en el log de la API ni del
+BFF. Para diagnosticarlo, la API deja estas líneas (nivel `INFO`, sin ningún secreto: nunca se registran la clave,
+el token ni la URL firmada). Verlas con `./scripts/dev.sh logs api`:
+
+- Al arrancar con el adaptador real:
+  `Bunny.net configuration: host=<host> libraryId=<id> file=<archivo> securityKey=configured diagnosticProbe=off probeReferer=none`.
+  Confirma qué host, biblioteca y nombre de archivo se están usando; `securityKey=configured` solo dice que hay
+  clave, nunca su valor. `probeReferer` muestra el `Referer` de la sonda (no es un secreto) o `none`.
+- Cada vez que se firma una URL (al abrir la lección):
+  `Bunny.net signed URL: videoId=<id> host=<host> file=<archivo> expiresAt=<instante UTC>`. Si no aparece, el
+  adaptador real no está activo (buscá `Bunny.net signature adapter:`: debe decir `token authentication (real CDN)`).
+  Revisá que el `videoId` y el `file` sean los esperados y que `expiresAt` sea futuro.
+
+**Sonda opcional contra el CDN (apagada por defecto).** Para ver qué responde Bunny.net, agregá
+`APP_CDN_BUNNYNET_DIAGNOSTICPROBE=true` al `.env`, reiniciá la API y abrí la lección. Después de firmar cada URL,
+la API envía en segundo plano un único `HEAD` (5 s de timeout, sin redirecciones ni reintentos) a esa misma URL y
+nunca altera la respuesta de la lección. Buscá `Bunny.net CDN probe` en `./scripts/dev.sh logs api`:
+
+```text
+Bunny.net CDN probe: videoId=<id> file=<archivo> status=<código> in <n>ms
+```
+
+| Estado | Qué significa |
+|--------|---------------|
+| `2xx` | El CDN sirve el archivo: el problema está del lado del navegador (revisá la pestaña *Network*). |
+| `403` | Token rechazado (clave incorrecta: usá la tarjeta *Token authentication key* de Security > General de la biblioteca) **o** el pedido no trae `Referer`, o trae uno no permitido, mientras *Block Direct URL File Access* o los dominios permitidos están activos. Puede venir de la biblioteca (*Security > General*) o de la *Hotlink Protection* del pull zone; mirá la sonda con `Referer` (abajo). |
+| `404` | El archivo no existe: *MP4 Fallback* no está activo para ese video (solo los videos subidos después de activarlo tienen MP4) o el nombre es otro (`APP_CDN_BUNNYNET_FILENAME`). |
+| otro | Estado inesperado: comparalo con la misma petición en la pestaña *Network*. |
+
+**El `Referer` de la sonda.** Por defecto la sonda no manda `Referer`, y con *Block Direct URL File Access* activo
+Bunny.net responde `403` aunque el token sea perfecto (el `<video>` del navegador sí lo manda). Para que la sonda vea
+lo mismo que el navegador, agregá `APP_CDN_BUNNYNET_DIAGNOSTICPROBEREFERER=http://localhost:8080/` (una URL
+absoluta `http`/`https`; si es inválida y la sonda está activa, la API no arranca). Se muestra como `probeReferer=`
+en el log de arranque; no es un secreto.
+
+Si la sonda no llega a Bunny.net (DNS, red, timeout) registra `Bunny.net CDN probe failed: ... error=<clase>` solo con
+el nombre de la excepción, sin la URL. Dejá la sonda apagada fuera de este diagnóstico: agrega una petición
+saliente por cada URL firmada. La otra fuente de verdad es la pestaña *Network* del navegador (la petición al
+MP4 y su código de estado).
+
+**Batería de Bruno.** Para comprobar de una vez la firma de la API, lo que responde el CDN (con `Referer`, sin `Referer`, sin token y
+con `Range`) y el `<video src>` de la página del BFF, desde `bruno/` corré
+`bru run "Diagnostics/Video" --env local`. Tiene una tabla de decisión síntoma, causa y arreglo; ver la sección
+"Diagnóstico de video" de [`bruno/README.md`](../bruno/README.md). La URL firmada es un secreto: la timeline de Bruno la
+muestra.
+
+**Historia del problema.** El caso real que dio origen a esta sección (síntoma, causas apiladas, errores de
+diagnóstico y verificación de producción) está documentado en
+[BUNNY-VIDEO-403-INVESTIGATION.md](BUNNY-VIDEO-403-INVESTIGATION.md).
 
 ---
 
@@ -461,7 +602,7 @@ Ejecutar el script de inicio:
 ```
 
 Esto levantará:
-- **MySQL 8.0** en puerto `3306`
+- **MySQL 8.4** en puerto `3306`
 - **Redis 7.4** en puerto `6379`
 - **OpenTelemetry Collector** en puertos `4317` (gRPC) y `4318` (HTTP)
 - **Loki** en puerto `3100` (logs)
@@ -573,6 +714,8 @@ El perfil `demo` siembra datos de prueba al arrancar la API. Cada módulo tiene 
 | Alumno | `alumno@menta.dance` | `Alumno123!` | `DEMO_STUDENT_PASSWORD` |
 | Recepcionista | `recepcion@menta.dance` | `Recep123!` | `DEMO_RECEPTIONIST_PASSWORD` |
 
+El profesor tiene el nombre "Profesor Demo" (se completa también en una base local ya sembrada sin nombre).
+
 **Otras variables:**
 
 - `DEMO_QR_READER_SECRET`: secreto del lector QR demo ("Demo QR reader"). Solo se guarda su hash. Si no
@@ -585,10 +728,15 @@ El perfil `demo` siembra datos de prueba al arrancar la API. Cada módulo tiene 
 
 - Virtual: "Bachata Sensual" y "Bachata Tradicional", publicados, con 2 módulos cada uno (el primero de
   preview con una lección gratuita, el segundo restringido). Los videos usan el adaptador local de
-  Bunny.net, sin credenciales reales.
-- Physical: "Bachata Sensual Presencial" (martes y jueves 19:00, cupo 12) y "Bachata Tradicional
-  Presencial" (sábados 11:00, cupo 15), a cargo del profesor demo, con sesiones para las próximas 4
-  semanas. Los horarios están en **UTC**, igual que la creación de sesiones en lote.
+  Bunny.net, sin credenciales reales, salvo que definas `APP_CDN_BUNNYNET_SECURITYKEY` y
+  `DEMO_VIRTUAL_FREE_LESSON_VIDEO_ID` (ver "Ver un video real en local con el perfil `demo`").
+- Physical: "Bachata Sensual Presencial" (martes y jueves 19:00 en Buenos Aires, cupo 12) y "Bachata
+  Tradicional Presencial" (sábados 11:00 en Buenos Aires, cupo 15), a cargo del profesor demo, con
+  sesiones para las próximas 4 semanas. Los horarios se guardan en **UTC** (22:00 y 14:00, con
+  Buenos Aires en UTC-3), igual que la creación de sesiones en lote; los clientes los convierten a la
+  zona de la academia. El sembrado no migra datos: una base demo sembrada antes de #729 conserva los
+  horarios viejos (19:00 y 11:00 UTC) y suma los nuevos al lado; para ver solo los nuevos hay que
+  recrear la base demo.
 - Sesión rolling: una sesión de Sensual unos 10 minutos en el futuro, para probar el check-in QR. El
   alumno tiene cupo confirmado en ella y en la próxima sesión regular de Sensual.
 - Billing: precio presencial de 25000 ARS (Sensual) y 20000 ARS (Tradicional), con 20% de recargo
@@ -600,6 +748,9 @@ El perfil `demo` siembra datos de prueba al arrancar la API. Cada módulo tiene 
 
 - **Guarda de arranque**: `DemoProfileGuard` aborta el arranque si `demo` se combina con `prod`,
   `production` o `staging` (sin distinguir mayúsculas), antes de que corra cualquier runner.
+  Por eso la demo pública no usa este perfil: corre en producción (`prod`) con datos cargados a
+  mano; ver la sección 2.15 de [`docs/32-VPS-DONWEB-RUNBOOK.md`](32-VPS-DONWEB-RUNBOOK.md) y la
+  enmienda #380 de [ADR-0045](adr/0045-despliegue-vps-donweb.md).
 - **Mercado Pago**: los adaptadores reales de Mercado Pago siguen activos con `demo`; usar credenciales
   sandbox (ver "Sandbox real de Mercado Pago"). Para el simulador local, ver la sección "Simulador local
   de Mercado Pago".

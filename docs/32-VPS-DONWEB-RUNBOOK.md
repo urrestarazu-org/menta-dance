@@ -8,7 +8,7 @@ Bitácora operativa del cloud server de DonWeb donde se despliega Menta Dance (#
 - **IP y puerto SSH**: se consultan en el panel de DonWeb (Cloud Servers → Software y Accesos); no se guardan en el repositorio
 - **Dominios**: `mentadance.com` (BFF, con `www` como CNAME) y `api.mentadance.com` (API); los tres nombres apuntan al VPS
 - **Vencimiento del plan**: 2027-10-22
-- **Estado**: proyecto anterior retirado (#595); VPS aprovisionado (#590), certificado emitido (vence 2027-01-14); renovación por `webroot` decidida (se aplica en #589); `/opt/menta/.env` creado vacío; firewall del panel revisado; endurecimiento de SSH descartado por ahora. El compose de producción (#589), `deploy.sh` (#593) y `backup.sh` (#594) están en el repositorio y falta instalarlos y probarlos en el servidor (secciones 2.9, 2.10 y 2.11). Hecho en el servidor el 2026-10-17: login a Docker Hub y bucket, tokens y credenciales de R2 probados con cifrado (#610 hace el seguimiento de lo que falta)
+- **Estado**: proyecto anterior retirado (#595); VPS aprovisionado (#590), certificado emitido (vence 2027-01-14); renovación por `webroot` aplicada el 2026-10-18 (sección 2.8); firewall del panel revisado; endurecimiento de SSH descartado por ahora. El compose de producción (#589), `deploy.sh` (#593) y `backup.sh` (#594) están instalados y en uso en el servidor: primer despliegue el 2026-10-18 (secciones 2.9, 2.10 y 2.11), y `/opt/menta/.env` ya tiene sus valores (sección 2.9, #633). Hecho en el servidor el 2026-10-17: login a Docker Hub y bucket, tokens y credenciales de R2 probados con cifrado. Lo que sigue sin ejecutar es el contenido de la demo pública (sección 2.15, #380)
 
 > No se registran contraseñas, claves ni tokens en este documento.
 
@@ -247,6 +247,8 @@ chmod 600 ~/.docker/config.json
 
 Verificado el 2026-10-18, antes del primer despliegue: como `deploy`, `grep -c 'ghcr.io' ~/.docker/config.json` dio `1`. Al desplegar, `docker compose pull` bajó las dos imágenes de GHCR sin errores de autenticación.
 
+**Por qué hace falta el token.** Los paquetes `menta-api` y `menta-bff` no se pueden descargar sin credenciales: el 2026-11-03 el registro respondió `401` a un token anónimo de lectura, mientras que un paquete público de control respondió 200. La comprobación y su alcance (no se consultó la visibilidad exacta por la API de paquetes) están en `docs/16-CICD-PIPELINE.md`, sección "Configuración en GitHub". Si `docker compose pull` falla por autenticación, lo primero que hay que revisar es que el token siga vigente y que `~/.docker/config.json` conserve la entrada de `ghcr.io`.
+
 #### Docker Hub (límite de descargas anónimas)
 
 **Qué pasó (2026-10-17).** La primera descarga de `rclone/rclone` en el VPS falló con `toomanyrequests: You have reached your unauthenticated pull rate limit`. Según la documentación de Docker Hub, sin iniciar sesión el límite es de **100 descargas cada 6 horas por dirección IPv4 (o subred IPv6 /64)**, y de **200 por cuenta** gratuita autenticada. En un VPS la IP puede estar compartida o ya consumida, así que el límite se agota sin haber descargado nada. Importa más allá de `rclone`: el compose de producción baja `mysql`, `redis` y `nginx` de Docker Hub en el primer despliegue, y podría fallar igual.
@@ -370,17 +372,17 @@ Puntos a tener en cuenta:
   El secreto de los webhooks generado así solo sirve hasta que se conecta Mercado Pago real: la API verifica la firma `x-signature` con él, así que con pagos reales tiene que ser la clave secreta que muestra la consola de Mercado Pago para los webhooks de la aplicación (se reemplaza en `.env` y se redespliega).
 
 - Correo: **EnvialoSimple** por SMTP, puerto **587** con `SMTP_AUTH=true` y `SMTP_STARTTLS=true`. El compose solo mapea STARTTLS (no hay variable para TLS implícito, puerto 465), así que el puerto 587 es el único que sirve.
-- Quedaron vacías a propósito cinco variables: `BILLING_MERCADOPAGO_ACCESS_TOKEN` (sin ese token no hay cobros) y los cuatro datos de transferencia bancaria (CBU, alias, titular, CUIT). El token se cargó el 2026-10-20 (abajo); los datos de transferencia siguen vacíos (#633) y se cargan antes de habilitar esa forma de pago.
+- Quedaron vacías a propósito cinco variables: `BILLING_MERCADOPAGO_ACCESS_TOKEN` (sin ese token no hay cobros) y los cuatro datos de transferencia bancaria (CBU, alias, titular, CUIT). El token se cargó el 2026-10-20 y los datos de transferencia el 2026-11-09 (ambos abajo, #633).
 - `BILLING_MERCADOPAGO_MERCHANT_ACCOUNT_ID` (#634): el ID de la cuenta vendedora de Mercado Pago. La API acepta un pago solo si coincide con el `collector_id` que devuelve Mercado Pago, así que hace falta cargarlo junto con el token. Se obtiene con ese mismo token: `curl -s -H "Authorization: Bearer <TOKEN>" https://api.mercadopago.com/users/me | jq .id`. No es el Client ID de la aplicación. No es secreto, pero tampoco se versiona.
 - `API_DIGEST` y `BFF_DIGEST` no están: las escribe `deploy.sh` en cada despliegue.
-- **Cómo revisar el archivo sin exponer valores:** `sed 's/=.*/=…/' /opt/menta/.env` lista los nombres, y `grep -cE '^[A-Z_]+=$' /opt/menta/.env` cuenta las vacías (eran 5; desde el 2026-10-20 deben ser 4, las de transferencia). Ojo: una variable que **no está** en el archivo no aparece como vacía (ver el error de `set_var` abajo). No usar `grep '=$'` a secas: las claves en base64 con relleno terminan en `=` y se imprimirían enteras. Pasó ese día con las dos claves de entrega; como la API todavía no había arrancado, se regeneraron en el momento y no hubo exposición real.
+- **Cómo revisar el archivo sin exponer valores:** `sed 's/=.*/=…/' /opt/menta/.env` lista los nombres, y `grep -cE '^[A-Z_]+=$' /opt/menta/.env` cuenta las vacías (eran 5; desde el 2026-10-20 eran 4, las de transferencia; desde el 2026-11-09 deben ser 0). La API no valida que los datos de transferencia estén completos (`BankAccountDetails` no comprueba que no estén en blanco): con el titular vacío arranca igual y muestra el dato en blanco, por eso este conteo es la comprobación. Ojo: una variable que **no está** en el archivo no aparece como vacía (ver el error de `set_var` abajo). No usar `grep '=$'` a secas: las claves en base64 con relleno terminan en `=` y se imprimirían enteras. Pasó ese día con las dos claves de entrega; como la API todavía no había arrancado, se regeneraron en el momento y no hubo exposición real.
 
 **Ejecutado el 2026-10-20 (VPS): credenciales de Mercado Pago de pruebas** (#633, #634).
 
 - **Webhooks en la consola de Mercado Pago.** La aplicación tiene dos pestañas, "Modo de prueba" y "Modo productivo", y cada una se configura por separado (URL, eventos y clave secreta). Ese día se configuró la de prueba, URL `https://api.mentadance.com/api/v1/billing/payments/mercadopago/webhook` y evento "Pagos (legacy)", pero con un vendedor de prueba **no es la que corresponde** (ver la corrección de abajo). El controlador de la API (`PaymentWebhookController`) lee `data.id` de la query y `x-request-id` y `x-signature` de los headers, y ignora el cuerpo; que "Pagos (legacy)" sea el evento correcto se confirma con la compra de prueba (#515).
 - **Qué se cargó en `/opt/menta/.env`:** `BILLING_MERCADOPAGO_ACCESS_TOKEN` (el del usuario vendedor de prueba), `BILLING_MERCADOPAGO_MERCHANT_ACCOUNT_ID` (el ID de ese usuario, que se obtuvo con `GET /users/me`; el `nickname` de un usuario de prueba empieza con `TEST_USER`) y `BILLING_WEBHOOK_MERCADOPAGO_HMAC_SECRET` (la clave secreta del webhook, que reemplazó al valor aleatorio del primer arranque; se cargó la de la pestaña "Modo de prueba", suponiendo que era la que corresponde al token y al usuario de prueba; la validación contra el sandbox real (#515) mostró que no).
 - **Corrección (#515, 2026-10-24): con un vendedor de prueba los pagos llegan como "Modo productivo".** En la validación local contra el sandbox real, el webhook se entregó a la URL de la pestaña "Modo productivo" y venía firmado con la clave secreta de esa pestaña, no con la de "Modo de prueba". Para que el VPS acepte pagos del vendedor de prueba hay que configurar la URL y el evento en la pestaña "Modo productivo" y cargar **su** clave en `BILLING_WEBHOOK_MERCADOPAGO_HMAC_SECRET` (con `set_var` y redespliegue, como arriba). Mientras el `.env` tenga la clave de "Modo de prueba", la API rechaza esos webhooks por firma inválida. No se verificó si la `notification_url` que la API manda en cada preferencia pisa la URL de la consola; si tras el cambio el webhook llega pero la firma falla, probar con la clave de la otra pestaña.
-- **Pendiente antes de probar compras en el VPS.** El VPS corre con perfil `prod`, sin datos demo (`DemoProfileGuard` no permite combinar `demo` con `prod`), así que no hay clases ni precios. La prueba espera a poder entrar como administrador o profesor y crear y modificar clases.
+- **Pendiente antes de probar compras en el VPS.** El VPS corre con perfil `prod`, sin datos demo (`DemoProfileGuard` no permite combinar `demo` con `prod`), así que no hay clases ni precios. Ya existe un administrador (sección 2.14, 2026-11-09), pero la web todavía no tenía pantallas para crear ni modificar clases (#354, #367); desde #368 existen en `/gestion/cursos-presenciales` y la prueba espera a que el VPS corra una versión que las incluya.
 - **Cómo se cargan sin exponer los valores**, como `deploy` y con `read -s` (no muestra lo que se escribe ni lo guarda en el historial). La función agrega la variable si no existe:
 
   ```bash
@@ -395,6 +397,45 @@ Puntos a tener en cuenta:
 - **Cómo se aplican.** El contenedor lee el entorno al crearse, así que hay que redesplegar. Se usa `deploy.sh` con los digests que ya corren, que salen del propio `.env` (no son secretos): `/opt/menta/deploy.sh "$(awk -F= '/^API_DIGEST=/{print $2}' /opt/menta/.env)" "$(awk -F= '/^BFF_DIGEST=/{print $2}' /opt/menta/.env)"`. Hace el backup previo y recrea la API; con los mismos digests no cambia `previous-digests`. Ese día se hizo dos veces (backups `T173021Z` y `T173504Z`).
 - **Cómo se comprueba que la API recibió los valores**, sin mostrarlos: `docker exec menta-api sh -c 'eval "val=\${BILLING_MERCADOPAGO_MERCHANT_ACCOUNT_ID}"; [ -n "$val" ] && echo con valor || echo VACÍA'` (repetir con cada variable).
 - **Al pasar a cobros reales** hay que reemplazar los tres valores a la vez (token, ID de la cuenta vendedora y clave secreta, los de producción) y dar de alta el webhook en la pestaña "Modo productivo". El `.env` guarda un solo juego, no uno por modo; si hace falta tener ambos a la vez, está en análisis en #641.
+
+**Ejecutado el 2026-11-09 (VPS): datos de transferencia, Bunny.net y SMTP** (#633).
+
+- **Qué quedó cargado en `/opt/menta/.env`:** los cuatro datos de transferencia (`BILLING_BANK_TRANSFER_CBU`, `_ALIAS`, `_HOLDER`, `_CUIT`), los dos de Bunny.net (`APP_CDN_BUNNYNET_PULLZONEHOSTNAME`, `APP_CDN_BUNNYNET_VIDEOLIBRARYID`) y las credenciales de SMTP (`SMTP_USERNAME`, `SMTP_PASSWORD`; `SMTP_HOST`, `SMTP_PORT`, `SMTP_AUTH` y `SMTP_STARTTLS` ya estaban, ver arriba). Sin los valores de Bunny.net el compose usa `invalid-missing-config`, y sin los de transferencia la API muestra esos datos en blanco.
+- **Cómo se cargaron:** editando el archivo con `nano` como `deploy`, previa copia con `cp -p /opt/menta/.env /opt/menta/.env.bak`. La copia tiene los mismos secretos, así que se borra al terminar. En ese archivo el valor va sin comillas ni espacios alrededor del `=` (Docker Compose toma las comillas como parte del valor), y `API_DIGEST` y `BFF_DIGEST` no se tocan. Para una contraseña conviene `read -s` con `set_var` (arriba), porque `nano` deja el valor en pantalla.
+- **Revisión previa al despliegue:** permisos `-rw-------` con dueño `deploy`, y las variables presentes en el listado de nombres. El conteo de vacías dio 1: era `BILLING_BANK_TRANSFER_HOLDER`. Se identificó con `grep -E '^[A-Z_]+=$' /opt/menta/.env | sed 's/=$//'` (imprime solo nombres, porque la línea no tiene valor), se completó y el conteo pasó a 0.
+- **Despliegue:** `deploy.sh` con los digests que ya corrían, como en la sección anterior. Backup previo `menta-20261109T231457Z`, los cinco contenedores `Healthy` y "Deploy completado".
+- **Comprobación en el contenedor** (`docker exec menta-api …`, sin mostrar valores): las ocho variables llegaron con valor. Las de SMTP se miran con el nombre que les da el compose, `SPRING_MAIL_USERNAME` y `SPRING_MAIL_PASSWORD`; mirar `SMTP_USERNAME` daría "VACÍA" aunque esté bien cargada.
+- **Salud:** `https://mentadance.com/` y `https://api.mentadance.com/actuator/health` devolvieron 200.
+- **Qué no se comprobó:** que la variable llegue con valor prueba que está cargada, no que sea correcta. No se verificó el CBU ni el alias contra el banco, el pull zone y la librería de video contra Bunny.net, ni que las credenciales de SMTP autentiquen: no se envió ningún correo real. Esa prueba queda pendiente.
+- **Mercado Pago** no cambió en este paso: sigue con las credenciales de pruebas del 2026-10-20. Pasar a cobros reales y el webhook de producción se siguen en #641 y #647.
+
+**Antes del próximo despliegue (#840): clave de API de la biblioteca.** La API lista los videos de la biblioteca con la API de
+gestión de Bunny Stream y falla cerrado igual que con la clave de firma: sin `APP_CDN_BUNNYNET_APIKEY` (la *API key* de la
+página **API** de la biblioteca; **no** la *Read-only API key* ni la clave de firma, que deben ser valores distintos) **la API no
+arranca**. Cargarla en `/opt/menta/.env` (valor sin comillas) **antes** de desplegar una imagen con este cambio; el compose ya la
+pasa al contenedor. Solo vive en el servidor: nunca llega al BFF ni al navegador. Los supuestos sobre Bunny que siguen sin
+probarse están en [ADR-0049](adr/0049-gestion-de-videos-bunny-stream.md), nota de seguimiento de #840.
+
+**Antes del próximo despliegue (#751): clave de firma de Bunny.net.** Desde #751 la API firma las URLs de video con la
+*CDN token authentication* de la biblioteca Stream y falla cerrado: sin `APP_CDN_BUNNYNET_SECURITYKEY` (la tarjeta
+**Token authentication key** de **Security > General** de la biblioteca, rotulada *API key* ahí pero distinta de la API key
+de la página *API*; no la resetees: esa misma clave firma los embeds y las URLs de CDN, y resetearla rompe ambos), o con el host o la biblioteca en el valor
+`invalid-missing-config`, **la API no arranca**. Hay que cargarla en `/opt/menta/.env` (mismo procedimiento que las dos
+variables de arriba, valor sin comillas) **antes** de desplegar una imagen con este cambio; el compose ya la pasa al
+contenedor. La biblioteca debe tener *CDN token authentication* activada (en esa misma página) y *MP4 Fallback*. Si la biblioteca
+restringe *Allowed domains* o activa *Block Direct URL File Access*, en producción tienen que estar los dominios reales
+del sitio (se comparan con el *hostname* del `Referer`); son ajustes de Bunny.net que decide quien administra la
+biblioteca. Este paso no se ejecutó ni se comprobó contra Bunny.net.
+
+**Diagnóstico de video en producción (#751).** Si una lección no reproduce el video, la batería de Bruno
+`bruno/Diagnostics/Video` pregunta, desde un equipo de desarrollo (no hace falta entrar al VPS), qué firma la API y qué
+responde el CDN de Bunny.net. Es de **solo lectura** (GET/HEAD; el único POST es el login de la cuenta de diagnóstico,
+que no crea datos). Manda el `Referer` del BFF (`bff_url`) como lo hace el navegador y compara contra un pedido sin `Referer`. Se corre desde `bruno/` con
+`bru run "Diagnostics/Video" --env production --env-var baseUrl=... --env-var bff_url=... --env-var diagLessonId=... --env-var diagCourseId=... --env-var diagEmail=... --env-var diagPassword=...`.
+Usar una cuenta de alumno dedicada al diagnóstico; las credenciales y la URL firmada son secretos (no versionarlos ni
+pegar capturas de la timeline de Bruno, que muestra la URL con el token). Detalle, tabla de decisión y precauciones en la
+sección "Diagnóstico de video" de [`bruno/README.md`](../bruno/README.md). Este procedimiento no se ejecutó contra
+producción.
 
 ### 2.10 Despliegue con deploy.sh (#593)
 
@@ -753,6 +794,129 @@ Con la landing apagada no se valida nada. Los precios, cuotas y fechas se cambia
 
 **Cómo volver atrás.** Poner `MENTA_LANDING_MEMBERSHIP_ENABLED=false` (o quitar la variable) y reiniciar el BFF: `/` vuelve a la home del catálogo. Cuando termine la campaña se puede borrar la funcionalidad revirtiendo el PR de #685. No hay migraciones ni cambios en la API.
 
+### 2.13 Marcar o desmarcar un usuario de prueba (#698)
+
+`auth_users.demo` (migración V28) marca las cuentas de prueba: a un usuario con `demo = TRUE` no se le envía ningún correo saliente (avisos de pago de billing, activación de cuenta y recuperación de contraseña). Por defecto es `FALSE` y la migración no marca ninguna fila existente (no infiere nada del email). El perfil demo marca los usuarios que crea; una base demo local sembrada antes de V28 hay que recrearla o marcar a mano con el `UPDATE` de abajo. Un usuario de prueba creado a mano en producción **no** se marca solo: hay que hacerlo con SQL.
+
+El correo que va al buzón de operaciones por una compra en excepción **no** depende de esta marca y se sigue enviando. Hoy la marca **solo silencia correos**; la exclusión de los reportes llegará cuando exista el primer reporte a nivel de usuario.
+
+**Estado en el VPS (2026-11-09):** `DESCRIBE auth_users` no mostró la columna `demo`, así que la versión desplegada es anterior a V28. Es una inferencia a partir de la tabla; no se verificó el tag que corre. Esta sección se puede aplicar solo después de desplegar una versión que incluya esa migración.
+
+```bash
+# 1. Verificar la fila ANTES de tocar nada (que sea una sola y la cuenta correcta)
+docker exec menta-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --user=root menta -e "SELECT email, role, status, demo FROM auth_users WHERE email = '"'"'prueba@ejemplo.com'"'"'"'
+
+# 2. Marcar (o desmarcar con FALSE); la consulta debe informar 1 fila afectada
+docker exec menta-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --user=root menta -e "UPDATE auth_users SET demo = TRUE WHERE email = '"'"'prueba@ejemplo.com'"'"'"'
+```
+
+Equivalente en SQL: `UPDATE auth_users SET demo = TRUE WHERE email = '...'`. Cuidado: una cuenta marcada tampoco recibe el correo de recuperación de contraseña, así que antes de marcarla hay que tener a mano su contraseña. Para volver atrás, `SET demo = FALSE`. El cambio rige en el siguiente envío, sin reiniciar la API.
+
+### 2.14 Primer administrador de la aplicación (#709)
+
+El perfil `prod` no siembra usuarios (`DemoProfileGuard` impide el perfil `demo`), ninguna migración inserta un admin, no hay una propiedad de arranque que lo cree y el registro público (`POST /api/v1/auth/register`) siempre crea alumnos (`STUDENT`). Mientras no exista el alta de staff desde la web (#378), el primer admin se crea a mano en la base.
+
+**Ejecutado el 2026-11-09 (VPS): opción `INSERT` manual.** Como `deploy`, con el acceso a MySQL de la sección 2.13.
+
+1. **Confirmar el esquema real:** `docker exec menta-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --user=root menta -e "DESCRIBE auth_users"'`. Obligatorias sin valor por defecto: `id` (`BINARY(16)`), `email` (único), `password_hash`, `role`, `status`, `created_at`, `updated_at`. `token_version` tiene valor por defecto 1. Admiten `NULL`: `first_name`, `last_name`, `phone`, `birth_date`.
+2. **Generar el hash bcrypt** (costo 10) sin instalar nada en el servidor. `htpasswd` corre dentro de un contenedor descartable (`httpd:2.4-alpine`, `--rm`) y la contraseña entra por `stdin`, así que no queda en el historial ni en la lista de procesos. Se pega **todo el bloque junto, con la llamada a la función en la última línea**:
+
+   ```bash
+   unset E P HASH
+   mk_hash() {
+     read -rp 'Email del admin: ' E
+     read -rsp 'Contraseña (una fuerte): ' P; echo
+     [ -n "$P" ] && [[ "$E" == *@*.* && "$E" != *" "* ]] || { echo "email o contraseña inválidos"; unset E P; return 1; }
+     HASH="$(printf '%s' "$P" | docker run --rm -i httpd:2.4-alpine htpasswd -niBC 10 x | cut -d: -f2)"; unset P
+     case "$HASH" in '$2y$10$'*) echo "hash ok";; *) echo "hash MAL"; unset HASH;; esac
+   }
+   mk_hash
+   ```
+
+   **No pegar varios `read` seguidos sin la función:** el primer `read` se come las líneas pegadas como si fueran lo que se tipea, y la contraseña queda vacía. Pasó en el primer intento de ese día; `hash ok` solo comprueba el formato, no la contraseña. La guarda `[ -n "$P" ]` evita ese caso.
+3. **Insertar el usuario** (con `$E` y `$HASH` de la sesión; `demo` no existe en esta versión de la tabla, ver la nota de 2.13):
+
+   ```bash
+   docker exec -i menta-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --user=root menta' <<SQL
+   INSERT INTO auth_users (id, email, password_hash, role, status, created_at, updated_at)
+   VALUES (UNHEX(REPLACE(UUID(),'-','')), '$E', '$HASH', 'ADMIN', 'ACTIVE', NOW(), NOW());
+   SQL
+   unset E HASH
+   ```
+
+   El estado tiene que ser `ACTIVE`: con otro, el inicio de sesión falla (`PENDING_ACTIVATION` da 403, `LOCKED` 423, `INACTIVE` y `SUSPENDED` 401). El email se interpola en el SQL, así que solo se usa uno tipeado por el operador.
+4. **Comprobar:** iniciar sesión en `https://mentadance.com/` con ese email y la contraseña elegida.
+
+**Qué se comprobó y qué no.**
+
+- Se comprobó que el inicio de sesión web funciona con el usuario insertado (el hash `$2y$` lo acepta la API) y aterriza en `/dashboard`.
+- El rol `ADMIN` se escribió en el `INSERT`, pero **no se comprobó desde la aplicación**: el BFF todavía no tiene pantallas de gestión y `/dashboard` es la misma vista que ve un alumno. Se podrá comprobar con las rutas `/gestion/**` de #354.
+- No se probó la opción alternativa: registrar el usuario por la API (queda `STUDENT` y `PENDING_ACTIVATION`), activarlo por correo y subir el rol con `UPDATE auth_users SET role = 'ADMIN' WHERE email = '…'`. Depende del correo de activación en producción, que sigue sin probarse con un envío real (sección 2.9, #633).
+- Cuando se despliegue una versión con la migración V28, la columna `demo` se agrega con valor `FALSE` para las filas existentes, así que este usuario no queda marcado como de prueba. Se puede confirmar con el `SELECT` de la sección 2.13.
+
+Un mecanismo de arranque que cree el primer admin desde variables de entorno quedó fuera de alcance de #709.
+
+### 2.15 Demo pública sobre producción (#380)
+
+La demo pública **no usa el perfil `demo`**: corre sobre este mismo despliegue, con el perfil `prod` y datos de demo cargados a mano (decisión en la enmienda #380 de [ADR-0045](adr/0045-despliegue-vps-donweb.md)). Sirve para mostrar la aplicación en `https://mentadance.com` (TFM, evaluación, presentaciones) sin un segundo servidor. **Estado (2026-11-14): sin ejecutar.** Esta sección es el procedimiento; nada de lo que sigue se hizo todavía en el VPS.
+
+**Requisitos previos.**
+
+1. **Una versión que traiga lo necesario.** El último tag publicado es `v0.3.0` y no incluye la migración V28 (`auth_users.demo`), las pantallas `/gestion/**` (#368, #373, #378) ni `GET /api/v1/users/me` (#749); están en `develop`. Hace falta desplegar un release que las incluya (`docs/16-CICD-PIPELINE.md`, "Release a producción"). Qué tag corre en el VPS no se verificó (ver la nota de 2.13). Para confirmar la migración, el `DESCRIBE auth_users` de 2.14 (paso 1) tiene que mostrar la columna `demo`.
+2. **Claves de Bunny.net.** `APP_CDN_BUNNYNET_SECURITYKEY` cargada en `/opt/menta/.env` **antes** de desplegar esa versión (2.9, "Antes del próximo despliegue (#751)"): sin ella la API no arranca. Desde #840 también hace falta `APP_CDN_BUNNYNET_APIKEY` (la *API key* de la página *API* de la biblioteca, otra clave distinta de la de firma; ver `production.env.example`) en el mismo archivo y con el mismo requisito: sin ella la API no arranca.
+3. **Mercado Pago de pruebas.** El token y la cuenta del vendedor de prueba ya están cargados (2.9, 2026-10-20). Para que una compra con Mercado Pago se confirme falta el webhook de "Modo productivo" (#647); mientras tanto, la compra se prueba por transferencia.
+4. **Un administrador real**, que ya existe (2.14), y un punto de retorno: anotar el nombre del backup que `deploy.sh` deja en `/opt/menta/backups/` al desplegar la versión del paso 1 (2.10), antes de cargar nada.
+
+**Cuentas de demo.** Una por rol: `ADMIN`, `INSTRUCTOR`, `STUDENT` y `RECEPTIONIST`, con emails elegidos por quien opera. **Regla de contraseñas:** cada cuenta lleva una contraseña fuerte y única, generada por quien opera y guardada solo en su gestor de contraseñas; nunca se escribe en el repositorio, en un issue, en `/opt/menta/.env` ni en el historial del shell, y nunca se usan los valores por defecto de `application-demo.yml`. Por cada cuenta:
+
+1. Generar el hash con `mk_hash` (2.14, paso 2).
+2. Insertarla con el `INSERT` de 2.14 (paso 3), cambiando `'ADMIN'` por el rol de la cuenta. El estado tiene que ser `ACTIVE`.
+3. **Solo el profesor:** cargarle nombre y apellido. El alta de cursos presenciales lee el nombre de `GET /api/v1/users/me` y, si los dos están vacíos, muestra un aviso y no crea el curso (#749). El `INSERT` de 2.14 no los carga: se completan con un `UPDATE` con el mismo patrón de 2.13 (`SET first_name = '…', last_name = '…' WHERE email = '…'`, una fila afectada).
+4. Marcarla como de prueba con 2.13 (`SELECT` previo y `SET demo = TRUE`, una fila afectada). Desde ahí no recibe ningún correo, tampoco el de recuperación de contraseña.
+5. Comprobar el inicio de sesión en `https://mentadance.com/`: el personal aterriza en `/gestion` y el alumno en `/dashboard`.
+
+No se usa `/gestion/usuarios/nuevo` (#378): crea solo cuentas de personal (no alumnos) y la persona elige la contraseña desde un correo de activación, y el correo en producción sigue sin probarse con un envío real (sección 2.9, #633).
+
+**Contenido de demo.**
+
+- **Cursos y sesiones presenciales:** con la cuenta del profesor, en `/gestion/cursos-presenciales` ("nuevo" para el curso; en el curso, alta de una sesión o por lote).
+- **Precio del curso presencial:** no tiene pantalla. Se publica con `PUT /api/v1/billing/physical/courses/{courseId}/pricing` (`monthlyPrice`, `individualSurchargePercent` y motivo; ver `docs/06-BILLING-API.md`, "Pricing presencial"), con el token del profesor dueño o de un admin. Sin precio, la cotización responde `404 PHYSICAL_COURSE_PRICING_NOT_FOUND` y no se puede comprar. No hay request de Bruno para este endpoint.
+- **Cursos virtuales, módulos y lecciones:** tampoco tienen pantalla (la sección "Contenido" de `/gestion` está desactivada). Se crean con los requests de `bruno/API - Direct/virtual/admin/` (`Create Course`, `Create Module`, `Create Lesson`, `Publish Course`), con el token que deja `bruno/API - Direct/auth/Login.bru` y `baseUrl` apuntando a `https://api.mentadance.com`. La lección restringida va con `free: false` y el `videoId` de un video real de la biblioteca de Bunny.net.
+- **Suscripción de demo:** `Assign Trial Subscription` (`POST /api/v1/admin/billing/subscriptions/trial`, solo admin) da al alumno una suscripción `TRIAL` sin pago, pero necesita un plan `ACTIVE`. Ninguna migración inserta planes (en `demo` los crea `DemoBillingFixture`), así que en `prod` hay que crearlo: con el request `Create Plan` de `bruno/API - Direct/billing/admin/` (`POST /api/v1/admin/billing/plans`, solo admin, #762; contrato en `docs/06-BILLING-API.md`), con el token de un admin y `baseUrl` apuntando a `https://api.mentadance.com`. Antes, mirar con `List Plans` de Bruno si la base ya tiene alguno. Hay que mandar `status` `ACTIVE`, un precio mayor que cero y al menos un medio de pago; en `courseIds` van los ids de los cursos que el plan cubre (se toman por valor: billing no comprueba que existan). Este endpoint requiere una versión desplegada que lo incluya (posterior a `v0.3.0`). Que una suscripción de ese plan abra la lección restringida del curso virtual de demo **no se verificó**: es parte del paso 4 del recorrido.
+
+**Recorrido de validación** (de #380). **A completar y fechar por quien opera**; nada de esto se ejecutó.
+
+1. `curl -fsS https://mentadance.com/health` responde `ok` (lo contesta Nginx, no el BFF); `curl -fsS -o /dev/null -w '%{http_code}\n' https://mentadance.com/` da 200 (el BFF) y `curl -fsS https://api.mentadance.com/actuator/health` responde `"status":"UP"`.
+2. Inicio de sesión con las cuatro cuentas.
+3. Catálogo: la home y `/classes` muestran los cursos cargados.
+4. Lección restringida: antes de asignarle la suscripción de demo, el alumno no puede abrirla; después, sí.
+5. Compra presencial: el alumno cotiza y paga en `/classes/{courseId}`. Con Mercado Pago (comprador de prueba) depende de #647. Por transferencia (`/compras/transferencia`), el alumno sube un comprobante y un admin aprueba el pago con `POST /api/v1/admin/billing/payments/{paymentId}/approve` (sin pantalla: "Facturación" está desactivada; `List Pending Verification Payments` de Bruno da el `paymentId`). El simulador de Mercado Pago no existe en el VPS.
+6. Check-in: la recepcionista, en `/gestion/recepcion`, abre la sesión y registra la asistencia manual del alumno, que necesita un cupo confirmado en esa sesión.
+
+| Paso | Fecha | Resultado | Notas |
+|---|---|---|---|
+| 1. Salud | | | |
+| 2. Inicio de sesión | | | |
+| 3. Catálogo | | | |
+| 4. Lección restringida | | | |
+| 5. Compra presencial | | | |
+| 6. Check-in | | | |
+
+**Limitaciones conocidas.**
+
+- **Videos de las lecciones:** dependen de la clave real y de la configuración de la biblioteca de Bunny.net (2.9), y la firma de #751 no se contrastó contra la biblioteca real. #493 (los videos de las lecciones no se reproducen) sigue abierto.
+- **Webhook de Mercado Pago:** con la clave de "Modo de prueba" en el `.env`, la API rechaza los webhooks del vendedor de prueba por firma inválida (2.9, #515); el cambio a "Modo productivo" es #647.
+- **Transferencia:** la pantalla muestra los datos bancarios reales cargados en 2.9. Una compra de demo no mueve dinero, pero la aprueba un admin a mano.
+- **Planes:** se crean por API (`Create Plan` de Bruno, #762) y no tienen pantalla; no hay alta masiva ni edición ni baja, y la creación no queda auditada (solo una línea de log con el id del plan y del admin). Ver "Contenido de demo".
+- **Misma base:** los datos de demo conviven con los reales y entran en los backups de 2.11.
+
+**Cómo volver atrás.**
+
+- **Cuentas:** la aplicación no borra cuentas (la auditoría de V29 apunta a ellas con una clave foránea). Para cortar el acceso, `UPDATE auth_users SET status = 'INACTIVE' WHERE email = '…'` con el patrón de 2.13 (el inicio de sesión pasa a dar 401, ver 2.14); `SET demo = FALSE` solo vuelve a habilitar los correos. No borrar filas a mano: pagos, suscripciones y asistencias dependen de ellas.
+- **Cursos presenciales:** pasarlos a "Inactivo" al editarlos en `/gestion/cursos-presenciales`.
+- **Cursos virtuales y suscripción:** `Unpublish Course` (o `Delete Course`) y `Cancel Subscription (Admin)` de Bruno.
+- **Volver al estado anterior completo:** restaurar el backup anotado en los requisitos ("Restaurar un backup", 2.10). Se pierde todo lo que se escribió en la base después de ese backup, también lo real. Para volver a la versión anterior de la aplicación, el rollback de 2.10.
+
 ### Decisiones diferidas
 
 - **SSH con `root` y contraseña** (descartado por ahora, decisión del operador del 2026-10-16): sigue permitido. Endurecerlo (solo clave, sin `root`, puerto 22 cerrado en `sshd`) se descarta porque un error de configuración puede dejar al operador sin acceso al servidor, y el beneficio para esta demo no lo justifica. La defensa es fail2ban y el firewall del panel, que bloquea el 22. Si se retoma: en `/etc/ssh/sshd_config.d/` hay `custom.conf` (`PermitRootLogin yes`) y `80-step.conf` (origen desconocido, parece Smallstep); SSH arranca por socket de systemd (`ssh.socket`), así que cerrar el 22 se hace ahí y no en `sshd_config`. Antes de cambiar nada, confirmar el acceso con clave de `mentaadmin` desde otra terminal y mantener abierta la sesión actual.
@@ -783,7 +947,7 @@ El puerto 22 y el 3306 no tienen regla, es decir, están bloqueados desde afuera
 
 Se completa a medida que avancen los sub-issues de #380:
 
-- Compose de producción (#589): `/opt/menta/.env` ya está completo (2026-10-17, sección 2.9), con las credenciales de Mercado Pago **de pruebas** cargadas el 2026-10-20; faltan los datos de transferencia bancaria (#633) y, para cobros reales, las credenciales de producción. El primer arranque y la renovación por `webroot` están hechos y documentados (2026-10-18, secciones 2.8 y 2.10). El endurecimiento de SSH quedó descartado (ver "Decisiones diferidas").
+- Compose de producción (#589): `/opt/menta/.env` ya está completo (2026-10-17, sección 2.9), con las credenciales de Mercado Pago **de pruebas** cargadas el 2026-10-20; los datos de transferencia, Bunny.net y SMTP se cargaron el 2026-11-09 (#633); para cobros reales faltan las credenciales de producción. El primer arranque y la renovación por `webroot` están hechos y documentados (2026-10-18, secciones 2.8 y 2.10). El endurecimiento de SSH quedó descartado (ver "Decisiones diferidas").
 - Mejoras al repositorio que dejó el primer despliegue, sin issue todavía: subir el `start_period` del healthcheck de MySQL en `docker-compose.prod.yml` (por ejemplo a 120 s) para que el primer despliegue en un servidor nuevo no falle, y revisar el test intermitente `PaymentExpirySweepIntegrationTest`.
 - Baneo de fail2ban: el `bantime` volvió a 3600 el 2026-10-19 con `fail2ban-client set sshd bantime 3600` (sección 2.4).
 - Correo (EnvialoSimple): agregar en el DNS de `mentadance.com` los registros SPF y DKIM que indica la pestaña "Registro DNS" de la cuenta, y probar un envío real (activación de cuenta). Sin esos registros los mails pueden caer en spam.

@@ -26,7 +26,7 @@
 | [0037](0037-catalog-course-id-routing.md) | Ruteo de courseId a su módulo dueño en el catálogo |
 | [0038](0038-payment-webhook-state-machine-and-worker.md) | Máquina de estados de Payment, worker de webhook y puerto a Mercado Pago |
 | [0039](0039-post-payment-fulfillment-boundaries.md) | Límites del fulfillment post-pago |
-| [0040](0040-local-bunny-net-signature-adapter.md) | Adaptador local determinista de firma Bunny.net |
+| [0040](0040-local-bunny-net-signature-adapter.md) | Adaptador local determinista de firma Bunny.net (enmendado: firma real, #751) |
 | [0041](0041-lesson-access-unplanned-course-denial.md) | Un curso sin plan deniega acceso a lecciones protegidas |
 | [0042](0042-security-tooling-baseline.md) | Baseline de tooling de seguridad de código |
 | [0043](0043-checkstyle-policy-ratchet.md) | Política de Checkstyle y trinquete |
@@ -34,6 +34,8 @@
 | [0045](0045-despliegue-vps-donweb.md) | Despliegue en un VPS de DonWeb con Docker Compose |
 | [0046](0046-android-min-sdk-26.md) | Android exige API 26 (Android 8.0) como `minSdk` (reemplazado por 0047) |
 | [0047](0047-android-min-sdk-29.md) | Android exige API 29 (Android 10) como `minSdk` |
+| [0048](0048-fechas-del-backend-en-utc.md) | Todas las fechas del backend van en UTC; los clientes convierten a la zona del usuario |
+| [0049](0049-gestion-de-videos-bunny-stream.md) | La API gestiona los videos de las lecciones con la API de Bunny Stream; borrar solo ADMIN y solo si no está en uso |
 
 Los ADRs no listados fueron eliminados por contener decisiones incompatibles con
 el diseño vigente. Sus números no se reutilizan.

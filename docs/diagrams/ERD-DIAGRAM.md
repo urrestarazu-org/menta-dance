@@ -39,11 +39,11 @@ flowchart TB
         virtual_courses
         virtual_modules
         virtual_lessons
-        virtual_videos
         virtual_lesson_materials
         virtual_lesson_progress
         virtual_course_progress
         virtual_course_audit
+        virtual_video_audit
     end
 
     subgraph PHYSICAL["Physical Module (physical_*)"]
@@ -333,16 +333,8 @@ erDiagram
         varchar name
         int order_index
         int duration_seconds
+        varchar video_id "NULL; guid del video en Bunny Stream (ADR-0049), sin tabla propia"
         timestamp created_at
-    }
-
-    virtual_videos {
-        bigint id PK
-        bigint lesson_id FK
-        varchar provider "BUNNY"
-        varchar provider_id
-        varchar quality "SD|HD|4K"
-        int duration_seconds
     }
 
     virtual_lesson_materials {
@@ -387,6 +379,16 @@ erDiagram
         timestamp created_at
     }
 
+    virtual_video_audit {
+        binary id PK
+        varchar video_id "Guid de Bunny, sin FK"
+        binary actor_id "Auth ref by value"
+        varchar action "RENAME_VIDEO|DELETE_VIDEO"
+        text previous_value
+        text new_value
+        timestamp created_at
+    }
+
     virtual_outbox {
         bigint id PK
         varchar event_type
@@ -399,7 +401,6 @@ erDiagram
 
     virtual_courses ||--o{ virtual_modules : contains
     virtual_modules ||--o{ virtual_lessons : contains
-    virtual_lessons ||--o{ virtual_videos : has
     virtual_lessons ||--o{ virtual_lesson_materials : provides
     virtual_lessons ||--o{ virtual_lesson_progress : tracks
     virtual_courses ||--o{ virtual_course_progress : summarizes

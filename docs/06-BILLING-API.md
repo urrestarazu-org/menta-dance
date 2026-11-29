@@ -12,25 +12,30 @@ GET  /api/v1/billing/plans/{planId}
 POST /api/v1/billing/subscriptions
 GET  /api/v1/billing/subscriptions/me
 GET  /api/v1/billing/subscriptions/me/history
-GET  /api/v1/billing/payments
+GET  /api/v1/billing/payments/me
 GET  /api/v1/billing/payments/{paymentId}
 POST /api/v1/billing/physical/quotes
 POST /api/v1/billing/physical/purchases
 GET  /api/v1/billing/physical/courses/{courseId}/pricing
 PUT  /api/v1/billing/physical/courses/{courseId}/pricing
 POST /api/v1/billing/payments/mercadopago/webhook
-GET  /api/v1/billing/admin/reconciliation
-POST /api/v1/billing/admin/reconciliation/{paymentId}/resolve
-GET  /api/v1/billing/admin/payments
-GET  /api/v1/billing/admin/payments/{paymentId}
-POST /api/v1/billing/admin/payments/{paymentId}/approve
-POST /api/v1/billing/admin/payments/{paymentId}/reject
-POST /api/v1/billing/admin/payments/{paymentId}/corrections
+GET  /api/v1/billing/admin/reconciliation                       # planificada, no implementada
+POST /api/v1/billing/admin/reconciliation/{paymentId}/resolve   # planificada, no implementada
+GET  /api/v1/admin/billing/payments
+GET  /api/v1/admin/billing/payments/{paymentId}
+POST /api/v1/admin/billing/payments/{paymentId}/approve
+POST /api/v1/admin/billing/payments/{paymentId}/reject
+POST /api/v1/admin/billing/payments/{paymentId}/corrections
+POST /api/v1/admin/billing/plans
 POST /api/v1/billing/payments/{paymentId}/proof
 ```
 
-Las rutas `/me` y `/payments` son autoservicio del alumno; las de conciliación
+Las rutas `/me` y `/payments/...` (salvo el webhook) son autoservicio del alumno; las de conciliación
 son exclusivas de `ADMIN`. Los errores usan `application/problem+json`.
+
+> Las dos rutas de conciliación están **planificadas, no implementadas**: no existe ningún controller
+> y tampoco figuran en `api/openapi/billing-v1.yaml`. Hoy un pago en `RECONCILIATION_REQUIRED` se
+> resuelve con `POST /api/v1/admin/billing/payments/{paymentId}/corrections`.
 
 ## Contrato HTTP implementado (v1)
 
@@ -39,6 +44,10 @@ son exclusivas de `ADMIN`. Los errores usan `application/problem+json`.
 | `GET /plans` | Ninguna (público) | `200` con `{ plans: [...] }`, `[]` si no hay planes activos |
 | `GET /plans/{planId}` | Ninguna (público) | `200` con el detalle completo del plan |
 | `POST /subscriptions` | Access token válido | `201` con la suscripción pendiente y la URL de Checkout Pro |
+| `GET /subscriptions/me` | Access token válido | `200` con la suscripción vigente y su `type`; `404 NO_SUBSCRIPTION` si no tiene |
+| `GET /subscriptions/me/history` | Access token válido | `200` con todas las suscripciones propias y su `type`, de la más nueva a la más vieja; `[]` si no hay |
+| `GET /payments/me` | Access token válido | `200` con los pagos propios, del más nuevo al más viejo; `[]` si no hay |
+| `POST /api/v1/admin/billing/plans` | Access token con rol `ADMIN` | `201` con el plan creado, mismo contrato que `GET /plans/{planId}` |
 
 `GET /plans` sólo devuelve planes con `status = ACTIVE`, ordenados por precio
 ascendente; el destacado se indica con el campo `featured`, no con el orden.
@@ -64,6 +73,115 @@ con el `id` guardado: el curso no se quita de `courses` y la respuesta sigue
 siendo `200` con el plan completo. Si un módulo falla, sólo se degradan a
 `null` los cursos que ese módulo habría respondido (se registra un `WARN` con
 el módulo y los ids afectados); el otro módulo conserva sus nombres.
+
+## Alta de planes (`POST /api/v1/admin/billing/plans`, #762)
+
+Un `ADMIN` crea un plan con `name`, `description`, `price` y `currency` (mismo par
+monto/moneda que el detalle público), `durationDays`, `featured`, `status` (`ACTIVE` o
+`INACTIVE`), `termsAndConditions`, `cancellationPolicy`, `paymentMethods`
+(`MERCADO_PAGO` y/o `BANK_TRANSFER`) y `courseIds`. Todos los campos son obligatorios;
+`courseIds` puede ser una lista vacía. El `id` lo genera el servidor (UUID) y la respuesta
+`201` tiene exactamente el contrato del detalle público, con los nombres de los cursos
+resueltos igual que en `GET /plans`.
+
+Un plan `ACTIVE` aparece desde ese momento en `GET /plans` y `GET /plans/{planId}`; uno
+`INACTIVE` se guarda pero nunca se muestra públicamente (`404 PLAN_NOT_FOUND` en el
+detalle). Los `courseIds` se toman por valor: Billing no valida que existan en Virtual ni
+en Physical, y un curso que no se puede resolver se devuelve con `name: null`.
+
+Cualquier dato inválido responde `400 INVALID_REQUEST` y no crea nada: campo ausente o
+JSON ilegible, precio cero o negativo (a diferencia de un plan ya guardado, que puede leerse
+con precio cero), más de dos decimales u ocho dígitos enteros, moneda que no es un código
+ISO-4217, `durationDays` cero o negativo, `status` o medio de pago desconocidos, sin medios
+de pago, o un `courseId` en blanco o de más de 64 caracteres. Sin token responde `401`;
+con un rol que no es `ADMIN`, `403` (regla genérica `/api/v1/admin/**` de `SecurityConfig`).
+
+No hay tabla de auditoría para planes: el alta queda registrada en el log de la API con el
+id del plan y el del admin. La request de Bruno es `bruno/API - Direct/billing/admin/Create
+Plan.bru`.
+
+## Suscripción propia (`GET /api/v1/billing/subscriptions/me` y `/me/history`)
+
+Requieren un access token válido; el usuario sale del token, nunca de un parámetro
+(US-BILLING-004).
+
+`GET /me` resuelve un único estado: la suscripción `PENDING` o `ACTIVE` que ocupa el lugar del
+alumno y, si no tiene ninguna, la `EXPIRED` más reciente. Una `CANCELLED` nunca se resuelve aquí,
+aunque todavía otorgue acceso: el cliente la lee desde el historial. Sin ninguna de esas responde
+`404 NO_SUBSCRIPTION` con `plansUrl`.
+
+```json
+{
+  "subscriptionId": "…",
+  "planId": "…",
+  "status": "ACTIVE",
+  "startDate": "2026-11-10T12:00:00Z",
+  "endDate": "2026-11-17T12:00:00Z",
+  "daysRemaining": 7,
+  "expiringSoon": true,
+  "checkoutUrl": null,
+  "plansUrl": null,
+  "type": "TRIAL"
+}
+```
+
+- Todos los campos están siempre presentes; los que no aplican al estado van en `null`. `ACTIVE`
+  trae fechas, `daysRemaining` y `expiringSoon` (7 días o menos); `EXPIRED` trae fechas y
+  `plansUrl`; `PENDING` sólo `checkoutUrl`.
+- `GET /me/history` devuelve `[{ id, planId, status, startDate, endDate, type }]`, de la más
+  nueva a la más vieja por fecha de creación, en cualquier estado (`PENDING`, `ACTIVE`, `EXPIRED`,
+  `CANCELLED`). Las fechas van en `null` mientras está `PENDING`. Sin suscripciones responde
+  `200 []`; nunca incluye los cursos.
+- `type` (#766) es `TRIAL` para una prueba asignada por un admin
+  (`POST /api/v1/admin/billing/subscriptions/trial`) y `PAID` para una suscripción pagada. Es
+  descriptivo: una prueba da el mismo acceso que una pagada. Se agregó sin cambiar ningún otro
+  campo, así que un cliente que lo ignora sigue funcionando.
+- El contrato vive en `api/openapi/billing-v1.yaml` y `OwnSubscriptionContractTest` falla si los
+  records, los enums del dominio y el YAML divergen. Las requests de Bruno son
+  `bruno/API - Direct/billing/Get Own Subscription.bru` y `List Own Subscription History.bru`.
+
+## Pagos propios (`GET /api/v1/billing/payments/me`)
+
+Requiere un access token válido y devuelve los pagos del propio usuario (#767), del más nuevo al
+más viejo. El usuario sale del token: no hay parámetro de usuario, así que un alumno nunca ve el
+pago de otro.
+
+```json
+[
+  {
+    "paymentId": "…",
+    "status": "COMPLETED",
+    "amount": 15000.00,
+    "currency": "ARS",
+    "paymentMethod": "MERCADO_PAGO",
+    "createdAt": "2026-11-10T12:00:00Z",
+    "item": { "type": "SUBSCRIPTION", "id": "<planId>", "name": "Plan Mensual" }
+  }
+]
+```
+
+- `limit` es opcional: por defecto 20, entre 1 y 100. Fuera de rango o no numérico responde
+  `400 INVALID_REQUEST`. Sin pagos responde `200 []`.
+- El orden es por fecha de creación descendente y, ante el mismo instante, por `paymentId`
+  descendente, así que es estable entre llamadas.
+- `status` es el mismo vocabulario de `GET /payments/{paymentId}`: `AWAITING_PROVIDER`,
+  `AWAITING_MANUAL_VERIFICATION`, `RECONCILIATION_REQUIRED`, `COMPLETED`, `REJECTED`,
+  `CANCELLED` y `EXPIRED`.
+- `paymentMethod` es `MERCADO_PAGO` o `BANK_TRANSFER`. Es el medio con el que se creó el pago:
+  `billing_payments.payment_method` lo guarda el checkout (V32, #771) y la lectura lo devuelve
+  tal cual, sin deducirlo de la referencia externa ni de la suscripción. La migración rellenó
+  los pagos anteriores con la regla que antes se aplicaba al leer.
+- `item.type` es `SUBSCRIPTION` (el `id` es el plan y `name` su nombre) o `PHYSICAL_COURSE` (el
+  `id` es el curso presencial de la cotización y `name` es siempre `null`: el nombre vive en
+  Physical y no se consulta).
+- Nunca expone el comprobante ni su archivo, identificadores ni respuestas del proveedor, la
+  referencia externa, la cuenta de cobro ni el motivo de una conciliación.
+- Es una sola consulta acotada por `limit`, sin una consulta por pago: el plan y la cotización
+  salen de `LEFT JOIN` en la misma sentencia. La sirve `idx_billing_payments_user_created
+  (user_id, created_at)` (V31), que reemplaza al índice simple sobre `user_id`.
+- El contrato vive en `api/openapi/billing-v1.yaml` y `OwnPaymentsContractTest` falla si el
+  record, los enums del dominio y el YAML divergen. La request de Bruno es
+  `bruno/API - Direct/billing/List Own Payments.bru`.
 
 ## Estado de un pago propio (`GET /api/v1/billing/payments/{paymentId}`)
 
@@ -172,7 +290,7 @@ ILLEGAL_PURCHASE_STATE_TRANSITION`. Ver `api/openapi/billing-v1.yaml`.
 
 Las transiciones originadas por proveedor son monotónicas: un webhook tardío o
 duplicado nunca puede retroceder ni reemplazar un estado ya aplicado. Sólo
-`POST /api/v1/billing/admin/payments/{paymentId}/corrections` puede aplicar una
+`POST /api/v1/admin/billing/payments/{paymentId}/corrections` puede aplicar una
 corrección excepcional; requiere `ADMIN`, motivo, evidencia y auditoría
 append-only.
 
@@ -283,7 +401,8 @@ Un alumno autenticado cotiza y paga desde el BFF (plantillas Thymeleaf, sin Java
    Para un alumno con sesión, la página consulta además `GET /api/v1/physical/sessions/me` (#542)
    con su token y marca "Ya tenés lugar" las sesiones listadas donde ya tiene lugar confirmado
    (se cruza por `sessionId`); esas sesiones no ofrecen "Cotizar solo esta clase". La ventana de
-   sesiones la decide la API (`physical.sessions.window-days`, 60 días por defecto), el visitante
+   sesiones es el rango `from`/`to` UTC (a lo sumo 92 días) que manda el cliente y la API no tiene una
+   ventana propia (#729; el ajuste del BFF a ese rango es la parte 3), el visitante
    anónimo no dispara la consulta y, si falla (timeout, `401`, `403`, `404`, `5xx` o cuerpo
    ilegible), la ficha se muestra igual sin marcas. Esa respuesta ahora incluye `assignmentType`
    (`MONTHLY` o `INDIVIDUAL`) por sesión; la web todavía no lo consume.

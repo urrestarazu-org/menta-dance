@@ -2,6 +2,7 @@ package com.menta.physical.infrastructure.persistence.repository;
 
 import com.menta.physical.infrastructure.persistence.entity.PhysicalSessionJpaEntity;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -80,6 +81,38 @@ public interface PhysicalSessionJpaRepository extends JpaRepository<PhysicalSess
         @Param("now") Instant now
     );
 
+    /**
+     * Cross-course management read for the staff range listing (#355): every status and every course
+     * status, in the half-open range {@code [from, to)}, joined with the course in the same
+     * statement so no course is read per session.
+     *
+     * <p>The {@code assignedSpots}/{@code activeCapacityHolds} subqueries are the same ones every
+     * availability read uses (live counts, a hold counting only while unconverted and {@code
+     * expires_at > :now}), so the occupied figure cannot drift from the availability arithmetic.
+     * Ordering is total: start time, then course title, then session id.</p>
+     */
+    @Query(
+        value = "SELECT s.id AS id, s.course_id AS courseId, s.scheduled_at AS scheduledAt, "
+            + "s.capacity AS capacity, "
+            + "(SELECT COUNT(*) FROM physical_capacity_assignments a WHERE a.session_id = s.id) "
+            + "AS assignedSpots, "
+            + "(SELECT COUNT(*) FROM physical_capacity_holds h "
+            + "WHERE h.session_id = s.id AND h.converted_at IS NULL AND h.expires_at > :now) "
+            + "AS activeCapacityHolds, "
+            + "s.status AS status, s.notes AS notes, "
+            + "c.title AS courseTitle, c.duration_minutes AS courseDurationMinutes "
+            + "FROM physical_sessions s "
+            + "JOIN physical_courses c ON c.id = s.course_id "
+            + "WHERE s.scheduled_at >= :from AND s.scheduled_at < :to "
+            + "ORDER BY s.scheduled_at ASC, c.title ASC, s.id ASC",
+        nativeQuery = true
+    )
+    List<PhysicalSessionWithCourseProjection> findManagedAcrossCoursesWithAvailability(
+        @Param("from") Instant from,
+        @Param("to") Instant to,
+        @Param("now") Instant now
+    );
+
     /** Single-session read with the same live availability computation, for update flows. */
     @Query(
         value = "SELECT s.id AS id, s.course_id AS courseId, s.scheduled_at AS scheduledAt, "
@@ -128,14 +161,27 @@ public interface PhysicalSessionJpaRepository extends JpaRepository<PhysicalSess
     )
     Optional<Integer> lockCapacityForUpdate(@Param("sessionId") UUID sessionId);
 
-    /** US-PHYSICAL-005 escenario 4: guards course deactivation. */
+    /**
+     * US-PHYSICAL-005 escenario 4: guards course deactivation.
+     *
+     * <p>JPQL on purpose, not a native {@code SELECT EXISTS(...)}: MySQL returns that expression as
+     * {@code BIGINT}, which Connector/J maps to {@code Long}, and Spring Data then fails with
+     * {@code ClassCastException} coercing it to {@code boolean} (#748). An in-memory database
+     * returns a {@code Boolean} and hides the problem, so this is covered against real MySQL in
+     * {@code PhysicalCourseManagementIntegrationTest}.</p>
+     */
     @Query(
-        value = "SELECT EXISTS("
-            + "SELECT 1 FROM physical_sessions s "
-            + "JOIN physical_capacity_assignments a ON a.session_id = s.id "
-            + "WHERE s.course_id = :courseId AND s.scheduled_at > :now"
-            + ")",
-        nativeQuery = true
+        "SELECT COUNT(a) > 0 FROM PhysicalCapacityAssignmentJpaEntity a, PhysicalSessionJpaEntity s "
+            + "WHERE a.sessionId = s.id AND s.courseId = :courseId AND s.scheduledAt > :now"
     )
     boolean existsFutureAssignedSession(@Param("courseId") UUID courseId, @Param("now") Instant now);
+
+    /** Instants of the course's sessions, whatever their status, among the given candidates (#743). */
+    @Query(
+        "SELECT s.scheduledAt FROM PhysicalSessionJpaEntity s "
+            + "WHERE s.courseId = :courseId AND s.scheduledAt IN :candidates ORDER BY s.scheduledAt ASC"
+    )
+    List<Instant> findScheduledAtByCourseIdAndScheduledAtIn(
+        @Param("courseId") UUID courseId, @Param("candidates") Collection<Instant> candidates
+    );
 }
