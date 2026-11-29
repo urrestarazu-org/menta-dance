@@ -58,6 +58,16 @@ services:
       # Signing secret for payment-proof access tokens: required, the API does not start without it.
       BILLING_BANK_TRANSFER_PROOF_TOKEN_SECRET: ${BILLING_BANK_TRANSFER_PROOF_TOKEN_SECRET:?Set BILLING_BANK_TRANSFER_PROOF_TOKEN_SECRET in .env}
 
+      # Bunny.net: with the `docker` profile the API selects the real signer and the real library client, which
+      # fail closed at boot without a valid configuration (#751, #840): a blank key, a placeholder host, a
+      # non-numeric library id, or an API key equal to the security key keeps the API from starting. This stack
+      # only tests the NGINX proxy and never calls Bunny.net, so the defaults are made-up values that satisfy
+      # that validation. They are NOT credentials; a real value in .env overrides them (#876).
+      APP_CDN_BUNNYNET_PULLZONEHOSTNAME: ${APP_CDN_BUNNYNET_PULLZONEHOSTNAME:-vz-ci-test.b-cdn.net}
+      APP_CDN_BUNNYNET_VIDEOLIBRARYID: ${APP_CDN_BUNNYNET_VIDEOLIBRARYID:-100001}
+      APP_CDN_BUNNYNET_SECURITYKEY: ${APP_CDN_BUNNYNET_SECURITYKEY:-ci-test-token-authentication-key}
+      APP_CDN_BUNNYNET_APIKEY: ${APP_CDN_BUNNYNET_APIKEY:-ci-test-library-api-key}
+
       # SMTP (Mailpit): without a reachable host the mail health indicator reports DOWN,
       # /actuator/health fails and the container never turns healthy.
       # Fixed on purpose, not read from .env: .env.example sets SMTP_HOST=localhost for an API

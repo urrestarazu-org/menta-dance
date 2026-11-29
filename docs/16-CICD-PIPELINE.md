@@ -222,6 +222,11 @@ escaneo en verde en `develop` no garantiza que el release lo siga estando días 
 Esa parte de la línea se quita cuando la imagen base traiga `brotli-libs` 1.2.1-r0 o
 superior.
 
+Lo mismo pasó con `libfontenc` (#875): la imagen de Temurin trae 1.1.8-r0, con
+CVE-2026-109908 (HIGH, validación de archivos de fuentes), y Alpine 3.23 ya publica
+1.1.10-r0. Frenó el PR `release/0.4.0` → `main` (#874) y se agregó al mismo `RUN`. Esa
+parte se quita cuando la imagen base traiga `libfontenc` 1.1.10-r0 o superior.
+
 **Excepción:** `menta-api` y `menta-bff` pueden usar `latest` en los compose
 porque son imágenes que **se construyen localmente** y no se descargan de un
 registro. En producción se despliega el **digest inmutable** de la imagen
