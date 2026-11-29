@@ -8,7 +8,7 @@ Bitácora operativa del cloud server de DonWeb donde se despliega Menta Dance (#
 - **IP y puerto SSH**: se consultan en el panel de DonWeb (Cloud Servers → Software y Accesos); no se guardan en el repositorio
 - **Dominios**: `mentadance.com` (BFF, con `www` como CNAME) y `api.mentadance.com` (API); los tres nombres apuntan al VPS
 - **Vencimiento del plan**: 2027-10-22
-- **Estado**: proyecto anterior retirado (#595); VPS aprovisionado (#590), certificado emitido (vence 2027-01-14); renovación por `webroot` decidida (se aplica en #589); `/opt/menta/.env` creado vacío; firewall del panel revisado; endurecimiento de SSH descartado por ahora. El compose de producción (#589), `deploy.sh` (#593) y `backup.sh` (#594) están en el repositorio y falta instalarlos y probarlos en el servidor (secciones 2.9, 2.10 y 2.11). Hecho en el servidor el 2026-10-17: login a Docker Hub y bucket, tokens y credenciales de R2 probados con cifrado (#610 hace el seguimiento de lo que falta)
+- **Estado**: proyecto anterior retirado (#595); VPS aprovisionado (#590), certificado emitido (vence 2027-01-14); renovación por `webroot` aplicada el 2026-10-18 (sección 2.8); firewall del panel revisado; endurecimiento de SSH descartado por ahora. El compose de producción (#589), `deploy.sh` (#593) y `backup.sh` (#594) están instalados y en uso en el servidor: primer despliegue el 2026-10-18 (secciones 2.9, 2.10 y 2.11), y `/opt/menta/.env` ya tiene sus valores (sección 2.9, #633). Hecho en el servidor el 2026-10-17: login a Docker Hub y bucket, tokens y credenciales de R2 probados con cifrado. Lo que sigue sin ejecutar es el contenido de la demo pública (sección 2.15, #380)
 
 > No se registran contraseñas, claves ni tokens en este documento.
 
