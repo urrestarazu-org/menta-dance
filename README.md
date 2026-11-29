@@ -324,7 +324,10 @@ menta-dance/
 ## Datos Demo y Credenciales de Prueba
 
 El perfil `demo` siembra, al arrancar la API, usuarios por rol, catálogo, sesiones, planes y una
-suscripción de prueba, para recorrer la aplicación con datos realistas. Solo para desarrollo local:
+suscripción de prueba, para recorrer la aplicación con datos realistas. Es solo para desarrollo local:
+la demo pública ([mentadance.com](https://mentadance.com)) **no** usa este perfil, corre con el perfil `prod` y
+datos cargados a mano (ver la sección 2.15 del [runbook del VPS](docs/32-VPS-DONWEB-RUNBOOK.md)).
+Para levantarlo en local:
 
 ```bash
 ./gradlew :api:app:bootRun --args='--spring.profiles.active=demo'
