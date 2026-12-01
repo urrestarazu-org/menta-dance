@@ -446,8 +446,9 @@ de configuración de `/opt/menta/.env`, cargada el 2026-11-09 (#633) y no compro
   `Bunny Stream library`: la llamada a la biblioteca funcionaba y lo que fallaba era la URL.
 - **Causa 1.** `APP_CDN_BUNNYNET_PULLZONEHOSTNAME` tenía el nombre de la propiedad pegado delante del valor
   (`bunny.pull-zone-hostname=<host>`). La API firmó `https://bunny.pull-zone-hostname=<host>/…`; en esa URL Java no
-  reconoce un host (`URI.getHost()` da `null`) y el BFF, que exige una URL `https` con host, la descartó. La validación de
-  arranque de la API no lo detecta: rechaza placeholders, barras y espacios, pero no un `=`.
+  reconoce un host (`URI.getHost()` da `null`) y el BFF, que exige una URL `https` con host, la descartó. Hasta #883 la validación de
+  arranque de la API no lo detectaba (rechazaba placeholders, barras y espacios, pero no un `=`); ahora exige que el
+  hostname sea un nombre DNS (letras, dígitos, guiones y puntos) y la API no arranca con un valor como ese.
 - **Síntoma 2.** Corregido el prefijo, la página mostraba el reproductor, pero el CDN respondía `403` al pedido del `.mp4`
   firmado. La clave de firma ya se había descartado como causa (ver abajo).
 - **Causa 2.** El hostname cargado no era el del pull zone de la biblioteca. Su nombre (`menta-virtual-academy`) coincide

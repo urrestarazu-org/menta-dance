@@ -5,6 +5,7 @@ import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 import lombok.Data;
 import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -30,6 +31,15 @@ public class BunnyNetProperties {
 
     /** Marker contained in every placeholder default (and in the production compose fallback). */
     static final String PLACEHOLDER_MARKER = "missing-config";
+
+    /**
+     * A plain DNS hostname: dot-separated labels of letters, digits and hyphens that neither start nor end with a
+     * hyphen. It rules out a port, a path, a query, user info and any pasted-in text such as a property name
+     * ({@code bunny.pull-zone-hostname=vz-abc.b-cdn.net}): for a host containing {@code =}
+     * {@link java.net.URI#getHost()} is {@code null}, and the stream URL came out without a usable host (#878).
+     */
+    private static final String LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
+    private static final Pattern HOSTNAME = Pattern.compile(LABEL + "(?:\\." + LABEL + ")*");
 
     /** Base URL of Bunny Stream's management API. */
     static final String DEFAULT_API_BASE_URL = "https://video.bunnycdn.com";
@@ -131,7 +141,8 @@ public class BunnyNetProperties {
      * only the property, never its value.
      *
      * @throws IllegalStateException if the security key is blank, the host or library id is blank, still a
-     *     placeholder or malformed, or the file name is blank or not a single path segment.
+     *     placeholder or malformed (a host must be a plain DNS name), or the file name is blank or not a single
+     *     path segment.
      */
     public void requireRealCdnConfiguration() {
         List<String> problems = new ArrayList<>();
@@ -139,7 +150,7 @@ public class BunnyNetProperties {
             problems.add("app.cdn.bunny-net.security-key is missing (env APP_CDN_BUNNYNET_SECURITYKEY)");
         }
         String host = bareHost(pullZoneHostname);
-        if (host.isEmpty() || host.contains(PLACEHOLDER_MARKER) || host.contains("/") || host.matches(".*\\s.*")) {
+        if (host.contains(PLACEHOLDER_MARKER) || !HOSTNAME.matcher(host).matches()) {
             problems.add("app.cdn.bunny-net.pull-zone-hostname is missing, a placeholder or malformed "
                 + "(env APP_CDN_BUNNYNET_PULLZONEHOSTNAME)");
         }
