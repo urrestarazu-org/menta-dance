@@ -159,6 +159,33 @@ class BunnyNetPropertiesValidationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"bunny.pull-zone-hostname=vz-example.b-cdn.net", "=vz-example.b-cdn.net",
+        "vz-example.b-cdn.net:8443", "vz-example.b-cdn.net?x=1", "vz-example.b-cdn.net#frag",
+        "user@vz-example.b-cdn.net",
+        "vz_example.b-cdn.net", "vz-example.b-cdn.net.", ".vz-example.b-cdn.net", "-vz-example.b-cdn.net",
+        "vz-example..b-cdn.net", "vz-\"example\".b-cdn.net", "https://vz-example.b-cdn.net:8443/"})
+    void a_host_with_characters_that_are_not_valid_in_a_hostname_fails_the_real_adapter_check(String host) {
+        BunnyNetProperties properties = valid();
+        properties.setPullZoneHostname(host);
+
+        assertThatThrownBy(properties::requireRealCdnConfiguration)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("app.cdn.bunny-net.pull-zone-hostname")
+            .hasMessageNotContaining("security-key")
+            .hasMessageNotContaining("vz-example");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"vz-example.b-cdn.net", "VZ-Example.B-CDN.net", "https://vz-example.b-cdn.net/",
+        "http://vz-example.b-cdn.net", "local-catalog-content.invalid", "localhost", "vz-1a2b3c4d-5e6.b-cdn.net"})
+    void a_well_formed_host_passes_the_real_adapter_check(String host) {
+        BunnyNetProperties properties = valid();
+        properties.setPullZoneHostname(host);
+
+        assertThatCode(properties::requireRealCdnConfiguration).doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {"missing-config", "invalid-missing-config"})
     void placeholder_library_fails_the_real_adapter_check(String libraryId) {

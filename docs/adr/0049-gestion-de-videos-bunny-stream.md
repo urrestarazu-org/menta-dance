@@ -347,6 +347,7 @@ biblioteca real, el rol de instructor, la reproducción de una lección por un a
 domains* era necesario (se agregó durante el diagnóstico y no se probó sin él).
 
 Lección: la configuración se cargó el 2026-11-09 y no se comprobó contra Bunny hasta el primer uso real, casi tres semanas
-después. Además, la validación de arranque de la API (`BunnyNetProperties.requireRealCdnConfiguration`) acepta un hostname
+después. Además, la validación de arranque de la API (`BunnyNetProperties.requireRealCdnConfiguration`) aceptaba un hostname
 con `=`, que no es válido en un host: la API arrancó, firmó URLs inservibles y el único aviso fue una pantalla de «biblioteca
-no disponible». Endurecer esa validación para que falle al arrancar queda como mejora pendiente, sin implementar.
+no disponible». #883 endureció esa validación: el hostname del pull zone debe ser un nombre DNS (letras, dígitos, guiones
+y puntos), y si no lo es la API falla al arrancar nombrando la propiedad, sin mostrar su valor.
