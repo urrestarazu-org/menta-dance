@@ -31,7 +31,7 @@ class SiteChromeIntegrationTest extends BaseIntegrationTest {
 
         assertThat(count(html, "<header")).as("headers in %s", path).isEqualTo(1);
         assertThat(count(html, "<footer")).as("footers in %s", path).isEqualTo(1);
-        assertThat(html).contains("Clases presenciales").contains("Explorar");
+        assertThat(html).contains("Clases presenciales", "Clases virtuales").contains("Explorar");
     }
 
     @Test

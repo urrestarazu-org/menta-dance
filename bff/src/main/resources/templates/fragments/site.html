@@ -27,6 +27,7 @@
 
         <nav aria-label="Navegación principal" class="hidden items-center gap-3 md:flex">
             <a class="site-nav-link" th:href="@{/classes}">Clases presenciales</a>
+            <a class="site-nav-link" th:href="@{/courses}">Clases virtuales</a>
             <a class="site-nav-link" th:href="@{/plans}">Planes</a>
             <th:block th:replace="~{:: account-links('site-nav-link')}"></th:block>
         </nav>
@@ -42,6 +43,7 @@
                 </summary>
                 <nav aria-label="Navegación principal móvil" class="site-menu-panel">
                     <a class="site-nav-link" th:href="@{/classes}">Clases presenciales</a>
+                    <a class="site-nav-link" th:href="@{/courses}">Clases virtuales</a>
                     <a class="site-nav-link" th:href="@{/plans}">Planes</a>
                     <th:block th:replace="~{:: account-links('site-nav-link')}"></th:block>
                 </nav>
@@ -63,6 +65,7 @@
                     <ul class="space-y-2">
                         <li><a th:href="@{/}">Inicio</a></li>
                         <li><a th:href="@{/classes}">Clases presenciales</a></li>
+                        <li><a th:href="@{/courses}">Clases virtuales</a></li>
                         <li><a th:href="@{/plans}">Planes</a></li>
                     </ul>
                 </div>
