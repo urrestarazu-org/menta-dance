@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Precio del curso', 'cursos-presenciales', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div class="max-w-xl">
+    <p class="mb-4"><a th:href="@{/gestion/cursos-presenciales}">Volver a los cursos</a></p>
+
+    <h1 class="mb-2">Precio de <span th:text="${pricing.courseTitle()}">Salsa</span></h1>
+    <p class="mb-6">
+        <span th:text="${pricing.scheduleLabel()}">Martes 22:00</span>
+        · <span th:text="${pricing.professorName()}">Ada Lovelace</span>
+    </p>
+
+    <div th:if="${pricingSaved}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('success', ${pricingSaved})}"></div>
+    </div>
+
+    <h2 class="mb-4">Precio vigente</h2>
+
+    <div th:unless="${pricing.published()}" class="mb-6">
+        <div th:replace="~{fragments/components :: alert('info', 'Todavía no hay un precio publicado para este curso. Completá el formulario para publicar el primero.')}"></div>
+    </div>
+
+    <dl th:if="${pricing.published()}" class="card mb-6 flex flex-wrap gap-x-8 gap-y-3">
+        <div><dt class="font-semibold">Precio mensual</dt><dd class="m-0" th:text="${pricing.monthlyPriceLabel()}">$ 25.000,50</dd></div>
+        <div><dt class="font-semibold">Recargo por clase individual</dt>
+            <dd class="m-0" th:text="|${pricing.individualSurchargePercent().stripTrailingZeros().toPlainString()} %|">20 %</dd></div>
+        <div><dt class="font-semibold">Moneda</dt>
+            <dd class="m-0" th:text="${pricing.currency() == 'ARS'} ? 'Pesos argentinos (ARS)' : ${pricing.currency()}">Pesos argentinos (ARS)</dd></div>
+        <div><dt class="font-semibold">Versión</dt><dd class="m-0" th:text="${pricing.version()}">3</dd></div>
+        <div><dt class="font-semibold">Última actualización</dt><dd class="m-0" th:text="${pricing.updatedAtLabel()}">martes 17 de noviembre a las 22:00</dd></div>
+    </dl>
+
+    <h2 class="mb-4" th:text="${pricing.published()} ? 'Cambiar el precio' : 'Publicar el precio'">Cambiar el precio</h2>
+
+    <p class="mb-4">
+        Los precios son en pesos argentinos (ARS). Cada cambio publica una versión nueva: las compras ya hechas
+        conservan el precio con el que se cotizaron.
+    </p>
+
+    <div th:if="${formError}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', ${formError})}"></div>
+    </div>
+
+    <form th:action="@{/gestion/cursos-presenciales/{id}/precio(id=${pricing.courseId()})}"
+          th:object="${form}" method="post" novalidate class="card space-y-4">
+        <div th:replace="~{fragments/components :: errorSummary(${ {'monthlyPrice':'monthlyPrice', 'individualSurchargePercent':'individualSurchargePercent', 'individualSurchargePercentPositive':'individualSurchargePercent', 'reason':'reason'} })}"></div>
+
+        <div th:replace="~{fragments/components :: field('monthlyPrice', 'Precio mensual (ARS)', 'text', 'monthlyPrice', 'off', *{monthlyPrice}, 'Cero o más, con hasta dos decimales. Por ejemplo 25000,50.', ${!#fields.hasErrors('*')}, ${#fields.errors('monthlyPrice')})}"></div>
+        <div th:replace="~{fragments/components :: field('individualSurchargePercent', 'Recargo por clase individual (%)', 'text', 'individualSurchargePercent', 'off', *{individualSurchargePercent}, 'Porcentaje que se suma cuando se compra una sola clase. Debe ser mayor a cero. Por ejemplo 20.', false, ${#fields.errors('individualSurchargePercent*')})}"></div>
+        <div th:replace="~{fragments/components :: textareaField('reason', 'Motivo del cambio', 'reason', *{reason}, 3, 'Queda registrado en el historial de cambios. Hasta 500 caracteres.', ${#fields.errors('reason')})}"></div>
+
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-primary" th:text="${pricing.published()} ? 'Guardar precio' : 'Publicar precio'">Guardar precio</button>
+            <a th:href="@{/gestion/cursos-presenciales}">Cancelar</a>
+        </div>
+    </form>
+</div>
+</th:block>
+</body>
+</html>

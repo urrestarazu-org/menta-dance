@@ -9,6 +9,7 @@ import com.menta.bff.application.port.out.CatalogApiClient;
 import com.menta.bff.application.port.out.InstructorDisplayNameSource;
 import com.menta.bff.application.port.out.PaymentApiClient;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient;
+import com.menta.bff.application.port.out.PhysicalCoursePricingManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import com.menta.bff.application.port.out.PhysicalReceptionApiClient;
 import com.menta.bff.application.port.out.PhysicalSessionsApiClient;
@@ -61,6 +62,8 @@ import com.menta.bff.application.usecase.GetContinueLearningUseCase;
 import com.menta.bff.application.usecase.GetContinueLearningUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseDetailViewUseCase;
 import com.menta.bff.application.usecase.GetCourseDetailViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetCoursePricingViewUseCase;
+import com.menta.bff.application.usecase.GetCoursePricingViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseSessionRosterUseCase;
 import com.menta.bff.application.usecase.GetCourseSessionRosterUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseSessionUseCase;
@@ -153,6 +156,8 @@ import com.menta.bff.application.usecase.SwapVirtualLessonsUseCase;
 import com.menta.bff.application.usecase.SwapVirtualLessonsUseCaseImpl;
 import com.menta.bff.application.usecase.UnpublishVirtualCourseUseCase;
 import com.menta.bff.application.usecase.UnpublishVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateCoursePricingUseCase;
+import com.menta.bff.application.usecase.UpdateCoursePricingUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateCourseSessionUseCase;
 import com.menta.bff.application.usecase.UpdateCourseSessionUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateManagedCourseUseCase;
@@ -407,6 +412,21 @@ public class UseCaseConfig {
     public GetManagedCourseUseCase getManagedCourseUseCase(
             PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
         return new GetManagedCourseUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** The pricing screen of a physical course (#369): its reading and its publication. */
+    @Bean
+    public GetCoursePricingViewUseCase getCoursePricingViewUseCase(
+            PhysicalCourseManagementApiClient courseApiClient,
+            PhysicalCoursePricingManagementApiClient pricingApiClient, ClassesProperties classesProperties) {
+        return new GetCoursePricingViewUseCaseImpl(courseApiClient, pricingApiClient,
+                classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public UpdateCoursePricingUseCase updateCoursePricingUseCase(
+            PhysicalCoursePricingManagementApiClient pricingApiClient) {
+        return new UpdateCoursePricingUseCaseImpl(pricingApiClient);
     }
 
     @Bean
