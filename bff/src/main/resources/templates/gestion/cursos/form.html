@@ -47,6 +47,7 @@
         <div class="flex items-center gap-4">
             <button type="submit" class="btn btn-primary" th:text="${editing} ? 'Guardar cambios' : 'Crear curso'">Crear curso</button>
             <a th:href="@{/gestion/cursos-presenciales}">Cancelar</a>
+            <a th:if="${editing}" th:href="@{/gestion/cursos-presenciales/{id}/precio(id=${courseId})}">Precio del curso</a>
         </div>
     </form>
 </div>
