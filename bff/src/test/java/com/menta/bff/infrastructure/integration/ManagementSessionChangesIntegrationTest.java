@@ -8,6 +8,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.menta.bff.infrastructure.integration.HtmlSections.mainOf;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTwentyFourHourInput;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -187,10 +188,10 @@ class ManagementSessionChangesIntegrationTest extends BaseIntegrationTest {
                 .containsPattern("<label[^>]*for=\"localDate\"[^>]*>Nueva fecha</label>")
                 .containsPattern("<input[^>]*id=\"localDate\"[^>]*type=\"date\"[^>]*name=\"localDate\"")
                 .containsPattern("<label[^>]*for=\"localTime\"[^>]*>Nueva hora de inicio</label>")
-                .containsPattern("<input[^>]*id=\"localTime\"[^>]*type=\"time\"[^>]*value=\"22:00\"")
                 .containsPattern("<button[^>]*type=\"submit\"[^>]*>\\s*Reprogramar sesión\\s*</button>")
                 .containsPattern("<a href=\"" + SESSIONS + "\">Volver a las sesiones</a>")
                 .doesNotContain("alumnos asignados").doesNotContain("data-error-summary");
+        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("value=\"22:00\"");
     }
 
     @Test
@@ -338,6 +339,40 @@ class ManagementSessionChangesIntegrationTest extends BaseIntegrationTest {
                 .contains("No pudimos reprogramar la sesión. Probá de nuevo en unos minutos.")
                 .doesNotContain("secret-detail").doesNotContain("SOMETHING_ELSE");
         assertThat(output.getAll()).doesNotContain("secret-detail").doesNotContain(TestAccessTokens.withRole("ADMIN"));
+    }
+
+    @ParameterizedTest(name = "\"{0}\" is refused at the field and stays typed")
+    @ValueSource(strings = {"25:00", "7:30 p. m.", "19:60", "1930"})
+    @DisplayName("a start time that is not 24-hour HH:mm re-renders the form with the field's message and sends "
+            + "nothing")
+    void rescheduleInvalidTimeKeepsTheTypedValue(String time) throws Exception {
+        stubSessions(EMPTY);
+        stubUpdated(SESSION_A, EMPTY);
+
+        String main = mainOf(mockMvc.perform(submit(post(reschedulePath(SESSION_A)), logIn("ADMIN"),
+                        "localDate", "2026-11-19", "localTime", time))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+
+        assertThat(main).contains("Hay 1 error en el formulario")
+                .containsPattern("<a href=\"#localTime\">Ingresá la hora con el formato HH:mm</a>")
+                .contains("<p class=\"field-error\">Ingresá la hora con el formato HH:mm</p>");
+        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("aria-invalid=\"true\"")
+                .contains("value=\"" + time + "\"");
+        WIRE_MOCK_SERVER.verify(0, patchRequestedFor(urlPathEqualTo(SESSION_API + SESSION_A)));
+    }
+
+    @Test
+    @DisplayName("a 24-hour time such as 19:30 is accepted and sent converted to UTC")
+    void rescheduleTwentyFourHourTimeIsAccepted() throws Exception {
+        stubSessions(EMPTY);
+        stubUpdated(SESSION_A, EMPTY);
+
+        mockMvc.perform(submit(post(reschedulePath(SESSION_A)), logIn("ADMIN"),
+                        "localDate", "2026-11-19", "localTime", "19:30"))
+                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl(SESSIONS));
+
+        WIRE_MOCK_SERVER.verify(1, patchRequestedFor(urlPathEqualTo(SESSION_API + SESSION_A))
+                .withRequestBody(equalToJson("{\"date\":\"2026-11-19\",\"startTime\":\"22:30:00\"}")));
     }
 
     @Test

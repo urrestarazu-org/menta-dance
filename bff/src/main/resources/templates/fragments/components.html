@@ -69,7 +69,13 @@
   textareaField(id, label, name, value, rows, hint, errors)
     Same for a required multi-line <textarea>.
 
-  Numbers and times need no new fragment: call field with type 'number' or 'time'.
+  timeField(id, label, name, value, hint, errors)
+    Required start time in 24 hours (HH:mm). A text field, NOT type="time": the browser draws that control
+    with the system locale (01-12 and a.m./p.m. in many) and HTML cannot force 24 hours. Instead the input
+    asks for HH:mm with inputmode="numeric", a pattern and a placeholder, and the server validates the value
+    again. Wired like field (label, aria-describedby, aria-invalid, errors).
+
+  Numbers need no new fragment: call field with type 'number'. Do not use type 'time' (see timeField).
 -->
 <div th:fragment="selectField(id, label, name, options, selected, placeholder, hint, errors)"
      th:replace="~{fragments/components :: selectFieldBase(${id}, ${label}, ${name}, ${options}, ${selected}, ${placeholder}, ${hint}, ${errors}, true)}"></div>
@@ -116,6 +122,15 @@
                         aria-describedby=${!#lists.isEmpty(errors) or hint != null} ? ${id} + '-help' : null"/>
         <label class="field-label" th:for="${id}" th:text="${label}">Label</label>
     </div>
+    <div th:replace="~{fragments/components :: fieldHelp(${id}, ${hint}, ${errors})}"></div>
+</div>
+
+<div class="field" th:fragment="timeField(id, label, name, value, hint, errors)">
+    <label class="field-label" th:for="${id}" th:text="${label}">Label</label>
+    <input class="field-input" th:id="${id}" type="text" th:name="${name}" inputmode="numeric"
+           pattern="([01]\d|2[0-3]):[0-5]\d" placeholder="19:30" autocomplete="off" th:value="${value}" required
+           th:attr="aria-invalid=${!#lists.isEmpty(errors)} ? 'true' : null,
+                    aria-describedby=${!#lists.isEmpty(errors) or hint != null} ? ${id} + '-help' : null"/>
     <div th:replace="~{fragments/components :: fieldHelp(${id}, ${hint}, ${errors})}"></div>
 </div>
 

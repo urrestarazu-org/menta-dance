@@ -90,7 +90,7 @@
         <div th:replace="~{fragments/components :: errorSummary(${ {'localDate':'localDate', 'localTime':'localTime', 'capacity':'capacity', 'notes':'notes'} })}"></div>
 
         <div th:replace="~{fragments/components :: field('localDate', 'Fecha', 'date', 'localDate', 'off', *{localDate}, null, false, ${#fields.errors('localDate')})}"></div>
-        <div th:replace="~{fragments/components :: field('localTime', 'Hora de inicio', 'time', 'localTime', 'off', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', false, ${#fields.errors('localTime')})}"></div>
+        <div th:replace="~{fragments/components :: timeField('localTime', 'Hora de inicio', 'localTime', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', ${#fields.errors('localTime')})}"></div>
         <div th:replace="~{fragments/components :: optionalField('capacity', 'Cupo (opcional)', 'number', 'capacity', 'off', *{capacity}, 'Si lo dejás vacío, la sesión tiene el cupo del curso.', false, ${#fields.errors('capacity')})}"></div>
         <div th:replace="~{fragments/components :: optionalField('notes', 'Notas (opcional)', 'text', 'notes', 'off', *{notes}, 'Hasta 500 caracteres.', false, ${#fields.errors('notes')})}"></div>
 
