@@ -34,7 +34,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
  * - Session management (CREATE_IF_REQUIRED)
  * - Public endpoints (/, /login, /registro, /activar, /reenviar-activacion,
  *   /recuperar-contrasena, /restablecer-contrasena, /classes and one-segment
- *   /classes/{id}, /actuator/health, /error)
+ *   /classes/{id}, /courses and one-segment /courses/{id}, /actuator/health, /error)
  * - Protected endpoints (all others require authentication)
  * </p>
  *
@@ -85,6 +85,9 @@ public class BffSecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/terminos-condiciones", "/politica-privacidad",
                                 "/politica-cookies", "/politica-devolucion", "/propiedad-intelectual",
                                 "/accesibilidad", "/contacto").permitAll()
+                        // Public list of the published virtual courses (#887): the exact path and GET-only,
+                        // so no other verb on /courses opens up. Its cards link to the detail below.
+                        .requestMatchers(HttpMethod.GET, "/courses").permitAll()
                         // Course detail is access-agnostic (design D2, #170) — a single
                         // "*" does not cross "/", so future subpaths (e.g. a course's
                         // settings page) stay authenticated by default, and GET-only
