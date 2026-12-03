@@ -36,7 +36,7 @@
         </th:block>
 
         <div th:replace="~{fragments/components :: selectField('localDay', 'Día de la semana', 'localDay', ${days}, *{localDay}, 'Elegí un día', null, ${#fields.errors('dayValid')})}"></div>
-        <div th:replace="~{fragments/components :: field('localTime', 'Hora de inicio', 'time', 'localTime', 'off', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', false, ${#fields.errors('localTime')})}"></div>
+        <div th:replace="~{fragments/components :: timeField('localTime', 'Hora de inicio', 'localTime', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', ${#fields.errors('localTime')})}"></div>
         <div th:replace="~{fragments/components :: field('durationMinutes', 'Duración (minutos)', 'number', 'durationMinutes', 'off', *{durationMinutes}, null, false, ${#fields.errors('durationMinutes')})}"></div>
         <div th:replace="~{fragments/components :: selectField('level', 'Nivel', 'level', ${levels}, *{level}, 'Elegí un nivel', null, ${#fields.errors('levelValid')})}"></div>
         <div th:replace="~{fragments/components :: field('capacity', 'Cupo', 'number', 'capacity', 'off', *{capacity}, 'Cantidad de lugares de cada clase.', false, ${#fields.errors('capacity')})}"></div>

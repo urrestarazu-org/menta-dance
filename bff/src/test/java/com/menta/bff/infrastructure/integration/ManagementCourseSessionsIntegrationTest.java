@@ -10,6 +10,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.menta.bff.infrastructure.integration.HtmlSections.mainOf;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTwentyFourHourInput;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -398,7 +399,6 @@ class ManagementCourseSessionsIntegrationTest extends BaseIntegrationTest {
                 .containsPattern("<form[^>]*action=\"" + SESSIONS + "\"[^>]*method=\"post\"")
                 .containsPattern("<input[^>]*type=\"hidden\"[^>]*name=\"_csrf\"")
                 .containsPattern("<input[^>]*id=\"localDate\"[^>]*type=\"date\"[^>]*name=\"localDate\"")
-                .containsPattern("<input[^>]*id=\"localTime\"[^>]*type=\"time\"[^>]*value=\"22:00\"")
                 .containsPattern("<input[^>]*id=\"capacity\"[^>]*type=\"number\"")
                 .containsPattern("<input[^>]*id=\"notes\"[^>]*type=\"text\"")
                 .containsPattern("<button[^>]*type=\"submit\"[^>]*>\\s*Crear sesión\\s*</button>")
@@ -406,6 +406,7 @@ class ManagementCourseSessionsIntegrationTest extends BaseIntegrationTest {
         for (String field : new String[] {"localDate", "localTime", "capacity", "notes"}) {
             assertThat(main).containsPattern("<label[^>]*for=\"" + field + "\"");
         }
+        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("value=\"22:00\"");
         assertThat(main.indexOf("Sesiones existentes")).isLessThan(main.indexOf("Crear una sesión"));
     }
 
@@ -424,6 +425,50 @@ class ManagementCourseSessionsIntegrationTest extends BaseIntegrationTest {
         WIRE_MOCK_SERVER.verify(1, postRequestedFor(urlPathEqualTo(SESSIONS_API))
                 .withHeader("Authorization", equalTo("Bearer " + TestAccessTokens.withRole("ADMIN")))
                 .withRequestBody(equalToJson("{\"date\":\"2026-11-18\",\"startTime\":\"01:00:00\"}")));
+    }
+
+    @Test
+    @DisplayName("a 24-hour time such as 19:30 is accepted and sent converted to UTC")
+    void twentyFourHourTimeIsAccepted() throws Exception {
+        stubPage(FIRST);
+        stubCreated();
+
+        mockMvc.perform(submit(post(SESSIONS), logIn("ADMIN"), "localDate", "2026-11-17", "localTime", "19:30"))
+                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl(SESSIONS));
+
+        WIRE_MOCK_SERVER.verify(1, postRequestedFor(urlPathEqualTo(SESSIONS_API))
+                .withRequestBody(equalToJson("{\"date\":\"2026-11-17\",\"startTime\":\"22:30:00\"}")));
+    }
+
+    @ParameterizedTest(name = "\"{0}\" is refused at the field and stays typed")
+    @ValueSource(strings = {"25:00", "7:30 p. m.", "19:60", "1930"})
+    @DisplayName("a start time that is not 24-hour HH:mm re-renders the form with the field's message and sends "
+            + "nothing")
+    void invalidTimeKeepsTheTypedValue(String time) throws Exception {
+        stubPage(FIRST);
+        stubCreated();
+
+        String main = mainOf(mockMvc.perform(submit(post(SESSIONS), logIn("ADMIN"),
+                        "localDate", "2026-11-17", "localTime", time))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+
+        assertThat(main).contains("Hay 1 error en el formulario")
+                .containsPattern("<a href=\"#localTime\">Ingresá la hora con el formato HH:mm</a>")
+                .contains("<p class=\"field-error\">Ingresá la hora con el formato HH:mm</p>");
+        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("aria-invalid=\"true\"")
+                .contains("value=\"" + time + "\"");
+        WIRE_MOCK_SERVER.verify(0, postRequestedFor(urlPathEqualTo(SESSIONS_API)));
+    }
+
+    @Test
+    @DisplayName("the batch form has no time input: it uses the course's time")
+    void batchFormHasNoTimeField() throws Exception {
+        stubPage(FIRST);
+
+        String main = mainOfGet(SESSIONS, logIn("ADMIN"));
+
+        assertThat(main.substring(main.indexOf("Crear sesiones en lote"))).doesNotContain("localTime")
+                .doesNotContain("type=\"time\"");
     }
 
     @Test

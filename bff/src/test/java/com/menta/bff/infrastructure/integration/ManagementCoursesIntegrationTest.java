@@ -10,6 +10,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.menta.bff.infrastructure.integration.HtmlSections.mainOf;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTwentyFourHourInput;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -323,7 +324,6 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
                 .containsPattern("<option[^>]*>\\s*sin@example.com\\s*</option>")
                 .containsPattern("<select[^>]*id=\"localDay\"[^>]*name=\"localDay\"")
                 .containsPattern("<option[^>]*value=\"TUESDAY\"[^>]*>\\s*Martes\\s*</option>")
-                .containsPattern("<input[^>]*id=\"localTime\"[^>]*type=\"time\"")
                 .containsPattern("<input[^>]*id=\"durationMinutes\"[^>]*type=\"number\"")
                 .containsPattern("<select[^>]*id=\"level\"[^>]*name=\"level\"")
                 .containsPattern("<option[^>]*value=\"ADVANCED\"[^>]*>\\s*Avanzado\\s*</option>")
@@ -334,6 +334,7 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
         for (String field : FIELDS) {
             assertThat(main).containsPattern("<label[^>]*for=\"" + field + "\"");
         }
+        assertTwentyFourHourInput(main, "localTime");
         WIRE_MOCK_SERVER.verify(getRequestedFor(urlPathEqualTo(USERS_API)).withQueryParam("role", equalTo("INSTRUCTOR"))
                 .withQueryParam("size", equalTo("50")).withQueryParam("page", equalTo("0")));
     }
@@ -474,6 +475,42 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
                 .contains("value=\"&quot;&gt;&lt;b&gt;x&lt;/b&gt;\"").doesNotContain("<b>x</b>")
                 .containsPattern("<option[^>]*value=\"" + ADA_ID + "\"[^>]*selected[^>]*>")
                 .containsPattern("<option[^>]*value=\"TUESDAY\"[^>]*selected[^>]*>");
+    }
+
+    @ParameterizedTest(name = "\"{0}\" is refused at the field and stays typed")
+    @ValueSource(strings = {"25:00", "7:30 p. m.", "19:60", "1930", ""})
+    @DisplayName("a start time that is not 24-hour HH:mm re-renders the form with the field's message and sends "
+            + "nothing")
+    void invalidTimeKeepsTheTypedValue(String time) throws Exception {
+        stubAda();
+        stubCreated();
+
+        String main = mainOf(mockMvc.perform(submission(post(NEW), logIn("ADMIN"), "professorId", ADA_ID,
+                        "localTime", time))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+
+        assertThat(main).contains("Hay 1 error en el formulario")
+                .containsPattern("<a href=\"#localTime\">Ingresá la hora de inicio con el formato HH:mm</a>")
+                .contains("<p class=\"field-error\">Ingresá la hora de inicio con el formato HH:mm</p>");
+        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("aria-invalid=\"true\"")
+                .contains("value=\"" + time + "\"");
+        WIRE_MOCK_SERVER.verify(0, postRequestedFor(urlPathEqualTo(COURSES_API)));
+    }
+
+    @Test
+    @DisplayName("a 24-hour time such as 19:30 is accepted and sent to the API converted to UTC")
+    void twentyFourHourTimeIsAccepted() throws Exception {
+        stubAda();
+        stubCreated();
+
+        mockMvc.perform(submission(post(NEW), logIn("ADMIN"), "professorId", ADA_ID, "localTime", "19:30"))
+                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl(LIST));
+
+        WIRE_MOCK_SERVER.verify(1, postRequestedFor(urlPathEqualTo(COURSES_API))
+                .withRequestBody(equalToJson(("{\"title\":\"Salsa\",\"description\":\"Nivel inicial\","
+                        + "\"professorId\":\"%s\",\"professorName\":\"Ada Lovelace\",\"dayOfWeek\":\"TUESDAY\","
+                        + "\"startTime\":\"22:30:00\",\"durationMinutes\":60,\"level\":\"BEGINNER\","
+                        + "\"capacity\":15}").formatted(ADA_ID))));
     }
 
     @ParameterizedTest(name = "{0} (API {1}) is {2}")
@@ -620,6 +657,7 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
                 .contains("No se puede cambiar el profesor de un curso.")
                 .doesNotContain("id=\"professorId\"").doesNotContain("name=\"professorId\"");
         assertThat(main).containsPattern("<p>Ada Lovelace</p>");
+        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("value=\"22:00\"");
     }
 
     @Test

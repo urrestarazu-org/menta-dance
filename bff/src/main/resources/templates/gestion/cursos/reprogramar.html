@@ -29,7 +29,7 @@
         <div th:replace="~{fragments/components :: errorSummary(${ {'localDate':'localDate', 'localTime':'localTime'} })}"></div>
 
         <div th:replace="~{fragments/components :: field('localDate', 'Nueva fecha', 'date', 'localDate', 'off', *{localDate}, null, ${!#fields.hasErrors('*')}, ${#fields.errors('localDate')})}"></div>
-        <div th:replace="~{fragments/components :: field('localTime', 'Nueva hora de inicio', 'time', 'localTime', 'off', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', false, ${#fields.errors('localTime')})}"></div>
+        <div th:replace="~{fragments/components :: timeField('localTime', 'Nueva hora de inicio', 'localTime', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', ${#fields.errors('localTime')})}"></div>
 
         <div class="flex items-center gap-4">
             <button type="submit" class="btn btn-primary">Reprogramar sesión</button>
