@@ -134,7 +134,7 @@ Evidencia: logs de `quick-build-and-test` (run 37829415387).
 |---|---|---|
 | Tests unitarios (`android/src/test`, 5 tests) | Sí | `:android:testDebugUnitTest`, dentro de `build` (`FROM-CACHE` si las entradas no cambian; una tarea fallida nunca se cachea) |
 | Lint | Sí | `:android:lint` |
-| Compilación debug y release | Sí | `:android:assembleDebug`, `:android:assembleRelease` |
+| Compilación debug y release | Sí | `:android:assembleDebug`, `:android:assembleRelease`. La variante release corre R8 (minificación y reducción de recursos, #895) y sale **sin firmar**: el CI no tiene las variables `MENTA_UPLOAD_*` (ver `android/README.md`). R8 falla el build si falta una clase, pero el comportamiento en ejecución del build minificado no se prueba en CI |
 | Compilación de los tests instrumentados | Sí | `:android:assembleDebugAndroidTest`, agregado explícito a `build` |
 | **Ejecución** de los tests instrumentados (`androidTest`) | **No** | No hay emulador en CI |
 

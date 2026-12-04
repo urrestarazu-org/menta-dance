@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Colors of the launcher icon only. They mirror the web brand palette
+     (bff/src/main/frontend/css/input.css: brand-surface and brand-deep) but are kept
+     local to the icon on purpose: the app-wide Android palette is a separate task (#509). -->
+<resources>
+    <color name="ic_launcher_background">#EEF2E3</color>
+    <color name="ic_launcher_mark">#043F2E</color>
+</resources>

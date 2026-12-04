@@ -7,6 +7,41 @@ plugins {
     alias(libs.plugins.hilt.android)
 }
 
+// Upload-key signing of the release variant. The credentials come only from the
+// environment (never from the repository or a versioned gradle.properties):
+//   - none set  -> release stays UNSIGNED. This is what CI does: it compiles the release
+//                  variant to catch broken code and has no signing secrets.
+//   - all set   -> release is signed with the upload key.
+//   - some set  -> configuration fails naming the missing variables (never their values),
+//                  so a typo cannot silently produce an unsigned artifact meant for Play.
+// providers.environmentVariable keeps the variables tracked as configuration inputs.
+val uploadSigningVariables = listOf(
+    "MENTA_UPLOAD_STORE_FILE",
+    "MENTA_UPLOAD_STORE_PASSWORD",
+    "MENTA_UPLOAD_KEY_ALIAS",
+    "MENTA_UPLOAD_KEY_PASSWORD",
+)
+val uploadSigning: Map<String, String> = uploadSigningVariables
+    .mapNotNull { name ->
+        providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }?.let { name to it }
+    }
+    .toMap()
+val uploadSigningMissing = uploadSigningVariables - uploadSigning.keys
+val uploadSigningEnabled = uploadSigningMissing.isEmpty()
+if (uploadSigning.isNotEmpty() && !uploadSigningEnabled) {
+    throw GradleException(
+        "Incomplete release signing environment. Missing or blank: " +
+            uploadSigningMissing.joinToString() +
+            ". Set all of ${uploadSigningVariables.joinToString()} to sign the release build, " +
+            "or none of them to build it unsigned (see android/README.md).",
+    )
+}
+if (uploadSigningEnabled && !file(uploadSigning.getValue("MENTA_UPLOAD_STORE_FILE")).isFile) {
+    throw GradleException(
+        "MENTA_UPLOAD_STORE_FILE does not point to an existing file (see android/README.md).",
+    )
+}
+
 android {
     namespace = "com.menta.android"
     // Compose 1.13 libraries require compiling against Android API 37.1 or later,
@@ -24,6 +59,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (uploadSigningEnabled) {
+            create("release") {
+                storeFile = file(uploadSigning.getValue("MENTA_UPLOAD_STORE_FILE"))
+                storePassword = uploadSigning.getValue("MENTA_UPLOAD_STORE_PASSWORD")
+                keyAlias = uploadSigning.getValue("MENTA_UPLOAD_KEY_ALIAS")
+                keyPassword = uploadSigning.getValue("MENTA_UPLOAD_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         // Android es cliente directo del API (ADR-0035): no pasa por el BFF.
         // Las rutas /api/v1/auth/* las expone el API en 8081; 8080 es el BFF y
@@ -38,7 +84,13 @@ android {
         release {
             // HTTPS obligatorio: release no habilita cleartext en ninguna forma.
             buildConfigField("String", "API_BASE_URL", "\"https://api.mentadance.com\"")
-            isMinifyEnabled = false
+            // R8: shrinks code and, with isShrinkResources, resources. The rules the app
+            // adds on top of the library-bundled ones live in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (uploadSigningEnabled) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
