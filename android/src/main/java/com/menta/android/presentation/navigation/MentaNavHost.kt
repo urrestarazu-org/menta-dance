@@ -21,6 +21,7 @@ import com.menta.android.presentation.mysessions.MySessionsScreen
 import com.menta.android.presentation.session.SessionGate
 import com.menta.android.presentation.session.SessionViewModel
 import com.menta.android.presentation.splash.SplashScreen
+import java.time.Instant
 
 @Composable
 fun MentaNavHost(sessionViewModel: SessionViewModel = hiltViewModel()) {
@@ -61,7 +62,9 @@ fun MentaNavHost(sessionViewModel: SessionViewModel = hiltViewModel()) {
                     onLogout = sessionViewModel::onLogout,
                 ) { innerPadding ->
                     MySessionsScreen(
-                        onShowQr = { sessionId -> navController.navigate(AccessQr(sessionId)) },
+                        onShowQr = { sessionId, scheduledAt ->
+                            navController.navigate(AccessQr(sessionId, scheduledAt.toEpochMilli()))
+                        },
                         modifier = Modifier.padding(innerPadding),
                     )
                 }
@@ -76,8 +79,10 @@ fun MentaNavHost(sessionViewModel: SessionViewModel = hiltViewModel()) {
                 }
             }
             composable<AccessQr> { entry ->
+                val route = entry.toRoute<AccessQr>()
                 AccessQrRoute(
-                    sessionId = entry.toRoute<AccessQr>().sessionId,
+                    sessionId = route.sessionId,
+                    scheduledAt = Instant.ofEpochMilli(route.scheduledAtEpochMillis),
                     onBack = { navController.popBackStack() },
                 )
             }

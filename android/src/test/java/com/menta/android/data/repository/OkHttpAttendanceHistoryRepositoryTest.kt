@@ -284,6 +284,85 @@ class OkHttpAttendanceHistoryRepositoryTest {
         assertEquals(AttendanceHistoryResult.Unavailable, offline.monthlyAttendance(september))
     }
 
+    @Test
+    fun the_range_request_sends_the_exact_utc_instants_and_nothing_else() {
+        server.enqueue(okJson(historyBody()))
+
+        repository.attendanceInRange(Instant.parse("2026-11-12T03:00:00Z"), Instant.parse("2026-11-13T03:00:00Z"))
+
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/api/v1/physical/attendance/me", request.url.encodedPath)
+        assertEquals("from=2026-11-12T03%3A00%3A00Z&to=2026-11-13T03%3A00%3A00Z", request.url.encodedQuery)
+        assertEquals("application/json, application/problem+json", request.headers["Accept"])
+    }
+
+    @Test
+    fun the_range_ignores_the_device_zone() {
+        zone = ZoneId.of("Asia/Tokyo")
+        server.enqueue(okJson(historyBody()))
+
+        repository.attendanceInRange(Instant.parse("2026-11-12T03:00:00Z"), Instant.parse("2026-11-13T03:00:00Z"))
+
+        assertRange("2026-11-12T03:00:00Z", "2026-11-13T03:00:00Z", server.takeRequest())
+    }
+
+    @Test
+    fun the_range_response_parses_a_row_with_its_check_in_and_skips_one_without() {
+        server.enqueue(
+            okJson(
+                historyBody(
+                    rowJson("with", "2026-11-12T22:00:00Z", "2026-11-12T22:02:00Z", "QR"),
+                    rowJson("without", "2026-11-12T23:00:00Z", recordedAt = null, kind = null),
+                ),
+            ),
+        )
+
+        val result = repository.attendanceInRange(
+            Instant.parse("2026-11-12T03:00:00Z"),
+            Instant.parse("2026-11-13T03:00:00Z"),
+        ) as AttendanceHistoryResult.Loaded
+
+        assertEquals(
+            listOf(
+                AttendanceEntry(
+                    sessionId = "with",
+                    courseName = "Salsa",
+                    instructorName = "Ana",
+                    scheduledAt = Instant.parse("2026-11-12T22:00:00Z"),
+                    recordedAt = Instant.parse("2026-11-12T22:02:00Z"),
+                    origin = AttendanceOrigin.QR,
+                ),
+            ),
+            result.entries,
+        )
+    }
+
+    @Test
+    fun the_range_maps_every_failure_to_unavailable() {
+        val from = Instant.parse("2026-11-12T03:00:00Z")
+        val to = Instant.parse("2026-11-13T03:00:00Z")
+        listOf(400, 401, 500, 503).forEach { status ->
+            server.enqueue(MockResponse.Builder().code(status).body("boom").build())
+
+            assertEquals("status $status", AttendanceHistoryResult.Unavailable, repository.attendanceInRange(from, to))
+        }
+        server.enqueue(okJson("oops"))
+        assertEquals(AttendanceHistoryResult.Unavailable, repository.attendanceInRange(from, to))
+    }
+
+    @Test
+    fun the_range_io_failure_is_unavailable() {
+        val deadUrl = server.url("/").toString()
+        server.close()
+        val offline = OkHttpAttendanceHistoryRepository(OkHttpClient(), deadUrl, { zone })
+
+        assertEquals(
+            AttendanceHistoryResult.Unavailable,
+            offline.attendanceInRange(Instant.parse("2026-11-12T03:00:00Z"), Instant.parse("2026-11-13T03:00:00Z")),
+        )
+    }
+
     private fun okJson(body: String) =
         MockResponse.Builder().code(200).addHeader("Content-Type", "application/json").body(body).build()
 

@@ -57,4 +57,8 @@
     <string name="access_qr_denied_not_found">No encontramos esta clase.</string>
     <string name="access_qr_error">No pudimos mostrar el QR.</string>
     <string name="access_qr_back">Volver</string>
+    <string name="access_qr_checked_in_title">Ingreso registrado</string>
+    <string name="access_qr_checked_in_time">Hora de ingreso: %1$s</string>
+    <string name="access_qr_checked_in_description">Ingreso registrado. Clase: %1$s. Hora de ingreso: %2$s.</string>
+    <string name="access_qr_checked_in_back">Volver a Mis sesiones</string>
 </resources>
