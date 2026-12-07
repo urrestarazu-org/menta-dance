@@ -185,11 +185,31 @@ Antes: la app tiene que estar creada en la Play Console con el paquete `com.ment
 
    Cuando Google lo procese, comprobá que muestra el paquete `com.menta.android` y el
    `versionCode` y `versionName` que esperabas.
-5. Completá el nombre de la versión (la consola propone uno) y las notas de la versión. Para la
-   primera: «Primera versión: inicio de sesión, tus próximas clases, QR de acceso con
-   confirmación de ingreso e historial de asistencia».
+5. En **Detalles de la versión**:
+   - **Nombre de la versión**: dejá el que propone la consola, con el formato
+     `<versionCode> (<versionName>)`, por ejemplo `1 (0.1.0)`. Es una etiqueta interna para
+     identificar la versión: no la ven los usuarios ni hace falta ponerle un número «beta». El
+     carácter de versión previa ya lo da el `versionName` `0.x.y`; cambiar el número real
+     exige regenerar el AAB (política de versionado).
+   - **Notas de la versión**: el cuadro viene con una frase de ejemplo entre las etiquetas
+     `<es-419>` y `</es-419>`. Reemplazá **solo la frase**, sin borrar las etiquetas. Máximo
+     500 caracteres por idioma. En la pista interna solo las ven los testers. Para la primera:
+
+     ```
+     <es-419>
+     Primera versión de prueba: inicio de sesión, tus próximas clases, QR de acceso con confirmación de ingreso e historial de asistencia.
+     </es-419>
+     ```
+
+     En las versiones siguientes, **Copiar de una versión anterior** pega las notas previas
+     para editarlas.
 6. **Next / Siguiente** abre «Obtener vista previa y confirmar». Los **errores** bloquean el
    lanzamiento; las advertencias no. Resolvé los errores y lanzá la release a la pista interna.
+   Con el AAB actual la consola muestra **una advertencia esperable**: «Este App Bundle
+   contiene código nativo y no subiste símbolos de depuración». Se puede ignorar: el único
+   código nativo es `libandroidx.graphics.path.so`, de una librería de AndroidX (Compose), no
+   propio. Se comprueba con `unzip -l android/build/outputs/bundle/release/android-release.aab | rg '\.so$'`.
+   Los símbolos solo servirían para depurar crashes nativos de código propio, que la app no tiene.
 7. De la pestaña **Testers** copiá el enlace de inscripción y abrilo en el celular con la cuenta
    de Google del tester: instala la app desde Play.
 8. Solo la primera vez: en la página de **Play App Signing** de la consola, comprobá que la

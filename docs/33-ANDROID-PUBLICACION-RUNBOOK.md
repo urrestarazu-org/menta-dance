@@ -6,7 +6,7 @@ Guía operativa de la parte **de la consola de Google Play** para publicar la ap
 
 - **App**: `com.menta.android` (`versionCode = 1`, `versionName = "0.1.0"`, `minSdk = 29`, `targetSdk = 36`), backend de producción `https://api.mentadance.com`
 - **Política de privacidad pública**: `https://mentadance.com/politica-privacidad`
-- **Estado (2026-12-07)**: el keystore de subida se creó fuera del repositorio el 2026-12-07 (el respaldo y el gestor de contraseñas son responsabilidad de la persona titular). **La cuenta de Play Console es de tipo personal y ya está creada** (informado por la persona titular el 2026-12-07; la verificación de identidad y de dispositivo no está confirmada). No se creó la app ni se subió ningún AAB. De las secciones 3 a 7 no se ejecutó nada aún en la consola.
+- **Estado (2026-12-07)**: el keystore de subida se creó fuera del repositorio el 2026-12-07 (el respaldo y el gestor de contraseñas son responsabilidad de la persona titular). **La cuenta de Play Console es de tipo personal y ya está creada** (informado por la persona titular el 2026-12-07; la verificación de identidad y de dispositivo no está confirmada). La app se creó y el primer AAB (`1 (0.1.0)`) se subió a la pista **interna** el 2026-12-07 (ver el registro de la sección 7.5). Falta todo lo demás: ficha, formularios, prueba cerrada y producción.
 - **Fuentes**: todo lo que se afirma sobre Google Play lleva una referencia `[Fn]` a la tabla de la sección 10, con su URL; **todas las páginas se leyeron el 2026-12-07**. Las políticas de Google cambian: antes de ejecutar cada paso hay que releer la fuente. Lo que no se pudo comprobar está en la sección 9 («No verificado»), no en el cuerpo.
 
 > No se registran contraseñas, claves, huellas ni datos personales de la persona titular en este documento. Las credenciales de la cuenta de Play Console, del keystore y de la cuenta de prueba para el revisor viven en el gestor de contraseñas de la persona titular.
@@ -420,7 +420,7 @@ Una release no puede iniciar si hay otras pendientes: hay que completar el despl
 
 | Fecha | `versionCode` | `versionName` | Pista | Notas |
 |---|---|---|---|---|
-| | | | | |
+| 2026-12-07 | 1 | 0.1.0 | Interna | Primera subida. La consola la mostró «Disponible para verificadores internos». Una advertencia esperable (código nativo sin símbolos: es `libandroidx.graphics.path.so`, de AndroidX). Pendiente: probarla en un celular real |
 
 ---
 
