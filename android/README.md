@@ -131,7 +131,8 @@ pantalla o al decodificar una respuesta del API; en ese caso agregá la regla m�
    correos y probá con el enlace de instalación.
 
 La alta de la cuenta, la activación de Play App Signing, la ficha y los formularios de la
-consola son parte de #896 y #897; este documento cubre solo el artefacto.
+consola son parte de #896 y #897; este documento cubre solo el artefacto. La parte de la
+consola de Google Play está en [`docs/33-ANDROID-PUBLICACION-RUNBOOK.md`](../docs/33-ANDROID-PUBLICACION-RUNBOOK.md).
 
 ## Política de versionado
 
