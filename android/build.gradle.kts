@@ -79,11 +79,14 @@ android {
             // El cleartext que esto implica queda habilitado únicamente para
             // debug, vía src/debug/res/xml/network_security_config.xml.
             buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8081\"")
+            // The local BFF (8080) serves the public privacy policy page; 10.0.2.2 as above.
+            buildConfigField("String", "PRIVACY_POLICY_URL", "\"http://10.0.2.2:8080/politica-privacidad\"")
         }
 
         release {
             // HTTPS obligatorio: release no habilita cleartext en ninguna forma.
             buildConfigField("String", "API_BASE_URL", "\"https://api.mentadance.com\"")
+            buildConfigField("String", "PRIVACY_POLICY_URL", "\"https://mentadance.com/politica-privacidad\"")
             // R8: shrinks code and, with isShrinkResources, resources. The rules the app
             // adds on top of the library-bundled ones live in proguard-rules.pro.
             isMinifyEnabled = true

@@ -172,7 +172,7 @@ Las apps nuevas y las actualizaciones deben apuntar a **Android 16 (API 36) o su
 - **QR de acceso**: la credencial del QR es de corta duración, se renueva mientras la pantalla está visible, y la pantalla del QR bloquea capturas y miniatura de recientes (`FLAG_SECURE`).
 - **Quién puede usar la app**: solo el rol `STUDENT`; si inicia sesión otro rol, la sesión se revoca.
 - **Qué muestra**: Mis clases (curso, horario, instructor), QR de acceso con confirmación de ingreso, historial de asistencia por mes, cierre de sesión.
-- **Lo que la app no hace**: no tiene alta de cuenta, ni recuperación de contraseña, ni baja de cuenta, ni enlace a la política de privacidad, ni pagos.
+- **Lo que la app no hace**: no tiene alta de cuenta, ni recuperación de contraseña, ni baja de cuenta, ni pagos. Hasta #905 tampoco tenía enlace a la política de privacidad; desde #905 lo tiene en el login y en el menú lateral (se abre en el navegador).
 
 ### 4.3 Comparación punto por punto
 
@@ -191,7 +191,7 @@ Las apps nuevas y las actualizaciones deben apuntar a **Android 16 (API 36) o su
 | La fecha de nacimiento permite saber si hay **menores** | No hay mención a menores | **Falta**: indicar a partir de qué edad se puede abrir una cuenta y cómo se trata a menores (consentimiento de madre/padre/tutor). Depende de la decisión de público objetivo (sección 5.3). |
 | — | Cabecera «Este texto es una versión de partida, pendiente de revisión por el titular…» (`review-notice`) | **Hay que sacarlo antes de enviar a revisión**: la página pública lo muestra y contradice «política vigente». No se tocó. |
 | — | No identifica al **responsable del tratamiento** (nombre/razón social y domicilio) ni da un email directo | **Falta**: Google exige que la política aplique a la app y describa quién recopila los datos [F17]; el domicilio y el email salen hoy de la página de contacto, que muestra «Datos de contacto pendientes de configuración» si no están cargados. Confirmar que estén cargados. |
-| — | No menciona **el enlace en la app** | **Falta en la app** (no en la política): no hay pantalla ni enlace a la política dentro de la app [F17][F21]. Es un cambio de código: abrir un issue aparte (sección 9.2). |
+| — | No menciona **el enlace en la app** | **Resuelto en la app por #905** (no en la política): enlace «Política de privacidad» en el login y en el menú lateral, que abre `https://mentadance.com/politica-privacidad` en el navegador [F17][F21]. Falta verificarlo en el build de release firmado. |
 
 ### 4.4 Eliminación de cuenta (Account deletion)
 
@@ -431,7 +431,7 @@ Una release no puede iniciar si hay otras pendientes: hay que completar el despl
 - [ ] Cuenta de Play Console verificada (identidad, contacto y dispositivo si es personal) [F7].
 - [ ] App creada con `com.menta.android`, gratis, nombre y email de contacto [F9][F11].
 - [ ] Play App Signing activo y la huella del AAB coincide con la de la upload key [F10].
-- [ ] Política de privacidad publicada, **sin** la cabecera «versión de partida», con los cambios aprobados de la sección 4.5, y enlazada **dentro de la app** (issue de código aparte) [F17][F21].
+- [ ] Política de privacidad publicada, **sin** la cabecera «versión de partida», con los cambios aprobados de la sección 4.5, y enlazada **dentro de la app** (#905: hecho; verificar en el release que se sube) [F17][F21].
 - [ ] Decisión tomada y publicada sobre la baja de cuenta (sección 4.4) y URL cargada si corresponde [F20].
 - [ ] Ficha: título, descripciones, ícono 512 px, gráfico destacado y ≥ 2 capturas (recomendado ≥ 4) [F12].
 - [ ] Data safety completado y coherente con la política [F14].
@@ -489,7 +489,7 @@ Cosas que **no se pudieron confirmar** en una fuente oficial y que no deben toma
 2. **Países de distribución** y, si incluyen la UE o el Reino Unido, el estado de comerciante.
 3. **Baja de cuenta**: opción A (procedimiento manual + página + URL), B (baja automática) o C (no ofrecerla) [sección 4.4].
 4. **Texto definitivo de la política** (sección 4.5), quitar la cabecera de «versión de partida» y cargar los datos de contacto reales en `/contacto`.
-5. **Enlace a la política dentro de la app**: abrir un issue de código aparte (en `android/`), requisito de [F17][F21].
+5. ~~**Enlace a la política dentro de la app**~~ **Resuelta**: #905 (requisito de [F17][F21]); falta comprobarlo en el release firmado.
 6. **Público objetivo**: si hay alumnos menores de 18, qué grupos marcar y qué política de menores aplicar.
 7. **Cuenta de prueba para el revisor**: crearla como `STUDENT` con clases confirmadas (depende de la demo #380, sección 2.15 del runbook del VPS) y guardarla en el gestor de contraseñas.
 8. **Capturas del QR**: mockup o un cambio de código para poder capturarlo (el `FLAG_SECURE` está a propósito).
