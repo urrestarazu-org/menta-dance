@@ -174,8 +174,16 @@ Antes: la app tiene que estar creada en la Play Console con el paquete `com.ment
 3. **Create new release** (la consola la titula «Crea una versión de prueba interna»). La
    primera vez te pide aceptar **Play App Signing**: aceptá; Google genera la clave de firma de
    la app y tu keystore queda como upload key.
-4. En **Paquetes de aplicación** (*App bundles*) usá **Subir** o arrastrá el `.aab`. Nunca un
-   APK. Cuando Google lo procese, comprobá que muestra el paquete `com.menta.android` y el
+4. En **Paquetes de aplicación** (*App bundles*) usá **Subir** o arrastrá el archivo
+   `android/build/outputs/bundle/release/android-release.aab` (ruta relativa a la raíz del
+   repositorio). Nunca un APK. Para ubicarlo en el Finder y arrastrarlo, desde la raíz del
+   repositorio:
+
+   ```bash
+   open -R android/build/outputs/bundle/release/android-release.aab
+   ```
+
+   Cuando Google lo procese, comprobá que muestra el paquete `com.menta.android` y el
    `versionCode` y `versionName` que esperabas.
 5. Completá el nombre de la versión (la consola propone uno) y las notas de la versión. Para la
    primera: «Primera versión: inicio de sesión, tus próximas clases, QR de acceso con
