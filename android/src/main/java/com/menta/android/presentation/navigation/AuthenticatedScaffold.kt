@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.menta.android.R
+import com.menta.android.presentation.link.rememberPrivacyPolicyOpener
 import kotlinx.coroutines.launch
 
 /** One drawer entry per student section; later features add theirs here. */
@@ -40,6 +41,7 @@ fun AuthenticatedScaffold(
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val openPrivacyPolicy = rememberPrivacyPolicyOpener()
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -58,6 +60,16 @@ fun AuthenticatedScaffold(
                         )
                     }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    // Not a StudentSection: it leaves the app for the system browser.
+                    NavigationDrawerItem(
+                        label = { Text(stringResource(R.string.privacy_policy_link)) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            openPrivacyPolicy()
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
                     NavigationDrawerItem(
                         label = { Text(stringResource(R.string.menu_logout)) },
                         selected = false,

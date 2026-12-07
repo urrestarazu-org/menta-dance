@@ -30,6 +30,9 @@
     <string name="menu_section_my_attendance">Mi asistencia</string>
     <string name="menu_logout">Cerrar sesión</string>
 
+    <string name="privacy_policy_link">Política de privacidad</string>
+    <string name="privacy_policy_no_browser">No encontramos un navegador para abrir la política de privacidad.</string>
+
     <string name="common_retry">Reintentar</string>
 
     <string name="my_sessions_title">Mis clases</string>
