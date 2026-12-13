@@ -2571,12 +2571,10 @@ components:
           items:
             type: string
         buyerName:
-          type: string
-          nullable: true
+          type: ["string", "null"]
           description: Nombre del comprador (o su email si la cuenta no tiene perfil).
         buyerEmail:
-          type: string
-          nullable: true
+          type: ["string", "null"]
 
     ExceptionPurchaseDetailResponse:
       type: object
@@ -2600,11 +2598,9 @@ components:
           type: string
           format: uuid
         buyerName:
-          type: string
-          nullable: true
+          type: ["string", "null"]
         buyerEmail:
-          type: string
-          nullable: true
+          type: ["string", "null"]
         targetModality:
           type: string
           enum: [PHYSICAL, VIRTUAL]
@@ -2612,16 +2608,13 @@ components:
           type: string
           description: El `quoteId` (presencial) o el `planId` (virtual) que el pago financia.
         purchaseType:
-          type: string
-          nullable: true
-          enum: [MONTHLY, INDIVIDUAL]
+          type: ["string", "null"]
+          enum: [MONTHLY, INDIVIDUAL, null]
           description: Sólo para una compra presencial cuya cotización todavía existe.
         courseId:
-          type: string
-          nullable: true
+          type: ["string", "null"]
         itemName:
-          type: string
-          nullable: true
+          type: ["string", "null"]
           description: Título del curso o nombre del plan comprado.
         amount:
           type: number
@@ -2640,13 +2633,11 @@ components:
               REJECTED, CANCELLED, EXPIRED
             ]
         paymentStatusChangedAt:
-          type: string
+          type: ["string", "null"]
           format: date-time
-          nullable: true
           description: Cuándo cambió por última vez el estado del pago; `null` mientras no es terminal.
         providerPaymentId:
-          type: string
-          nullable: true
+          type: ["string", "null"]
           description: Id del pago en el proveedor, una vez asociado.
         createdAt:
           type: string
@@ -2667,15 +2658,12 @@ components:
         sessionId:
           type: string
         courseId:
-          type: string
-          nullable: true
+          type: ["string", "null"]
         courseName:
-          type: string
-          nullable: true
+          type: ["string", "null"]
         scheduledAt:
-          type: string
+          type: ["string", "null"]
           format: date-time
-          nullable: true
 
     ExceptionPurchasePageResponse:
       type: object
