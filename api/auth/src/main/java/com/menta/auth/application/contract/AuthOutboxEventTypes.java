@@ -25,6 +25,30 @@ package com.menta.auth.application.contract;
  *       role are invalidated)</li>
  * </ul>
  *
+ * <h2>Token-version payload contract (#918)</h2>
+ *
+ * <p>Four events publish a user's token version so {@code TokenVersionOutboxEventHandler} can project it to Redis
+ * and revoke access tokens issued under an older version: {@link #REFRESH_REVOKED}, {@link #USER_LOGGED_OUT},
+ * {@link #PASSWORD_RESET_COMPLETED} and {@link #USER_ROLE_CHANGED}. The handler rejects a row without them, the
+ * row ends {@code DEAD}, and the revocation never reaches Redis, so every producer MUST write:
+ * </p>
+ * <ul>
+ *   <li>{@code userId} (string, required): the user whose version is projected. The outbox
+ *       {@code aggregate_id} is never a substitute: it is a family, refresh or occurrence key.</li>
+ *   <li>{@code newTokenVersion} (number, required; {@link #USER_LOGGED_OUT} names it {@code tokenVersion}): the
+ *       user's version as stored in the database when the event was written. It is the version to project, never
+ *       a stale or derived value.</li>
+ *   <li>{@code reason} (string, optional, {@link #REFRESH_REVOKED} only): {@code compromised},
+ *       {@code compromised_at_logout} (the version was bumped) or {@code stale_token_version} (nothing was
+ *       bumped; the payload carries the user's current, already higher version).</li>
+ * </ul>
+ *
+ * <p>The projection is monotonic, so replays and out-of-order delivery never lower a version. Because the
+ * {@code (aggregate_id, event_type)} pair is unique, an event that can repeat for one user needs an
+ * {@code aggregate_id} per occurrence (see {@code TokenVersionEventAggregateId}); {@link #REFRESH_REVOKED} is
+ * keyed by the token family, which is revoked, and so closed to a second event, by the event itself.
+ * </p>
+ *
  * <h2>Retired event types (#672)</h2>
  *
  * <p>{@code auth.AuthUserLoggedIn} and {@code auth.RefreshRotated} are no longer produced and

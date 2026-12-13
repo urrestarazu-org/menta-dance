@@ -36,6 +36,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -185,11 +186,17 @@ class LogoutUseCaseImplTest {
             assertThat(user.getTokenVersion()).isGreaterThan(TOKEN_VERSION);
             assertThat(user.getUpdatedAt()).isEqualTo(FIXED_NOW);
             verify(refreshTokenRepository).revokeFamily(FAMILY_ID);
+            // The reconciler projects tokenVersion to Redis from the payload alone (#918): it needs userId.
+            ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
             verify(outboxAppender).append(
                 eq(AuthOutboxEventTypes.REFRESH_REVOKED),
-                anyString(),
-                anyString()
+                eq(FAMILY_ID.toString()),
+                payload.capture()
             );
+            assertThat(payload.getValue())
+                .contains("\"userId\":\"" + USER_ID + "\"")
+                .contains("\"reason\":\"compromised_at_logout\"")
+                .contains("\"newTokenVersion\":" + user.getTokenVersion());
         }
     }
 

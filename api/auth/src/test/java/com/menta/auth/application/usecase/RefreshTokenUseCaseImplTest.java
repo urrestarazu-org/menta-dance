@@ -316,11 +316,18 @@ class RefreshTokenUseCaseImplTest {
             assertThat(user.getTokenVersion()).isEqualTo(2L);
             verify(userRepository, never()).save(any(User.class));
             verify(refreshTokenRepository).revokeFamily(FAMILY_ID);
+            // #918: the payload must be projectable: userId plus the user's current (not bumped) version.
+            ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
             verify(outboxAppender).append(
                 eq(AuthOutboxEventTypes.REFRESH_REVOKED),
-                anyString(),
-                anyString()
+                eq(FAMILY_ID.toString()),
+                payload.capture()
             );
+            assertThat(payload.getValue())
+                .contains("\"userId\":\"" + USER_ID + "\"")
+                .contains("\"reason\":\"stale_token_version\"")
+                .contains("\"newTokenVersion\":2")
+                .doesNotContain("userTokenVersion");
         }
     }
 

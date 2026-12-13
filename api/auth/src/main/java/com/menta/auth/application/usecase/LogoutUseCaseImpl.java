@@ -74,7 +74,9 @@ public class LogoutUseCaseImpl implements LogoutUseCase {
             outboxAppender.append(
                 AuthOutboxEventTypes.REFRESH_REVOKED,
                 presented.getFamilyId().toString(),
-                "{\"reason\":\"compromised_at_logout\",\"newTokenVersion\":"
+                // userId is required by the reconciler to project tokenVersion to Redis (#918).
+                "{\"userId\":\"" + user.getId().getValue()
+                    + "\",\"reason\":\"compromised_at_logout\",\"newTokenVersion\":"
                     + user.getTokenVersion() + "}"
             );
             throw new RefreshTokenCompromisedException();
