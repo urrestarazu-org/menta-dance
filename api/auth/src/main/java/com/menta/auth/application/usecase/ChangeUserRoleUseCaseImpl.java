@@ -69,7 +69,7 @@ public class ChangeUserRoleUseCaseImpl implements ChangeUserRoleUseCase {
         // the old role would keep authorizing until it expires.
         outboxAppender.append(
             AuthOutboxEventTypes.USER_ROLE_CHANGED,
-            saved.getId().getValue().toString(),
+            TokenVersionEventAggregateId.of(saved),
             "{\"userId\":\"" + saved.getId().getValue() + "\",\"newTokenVersion\":"
                 + saved.getTokenVersion() + "}"
         );
