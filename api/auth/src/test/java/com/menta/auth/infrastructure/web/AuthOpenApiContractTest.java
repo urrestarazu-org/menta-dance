@@ -6,12 +6,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.menta.auth.application.dto.ListUsersQuery;
+import com.menta.auth.application.dto.PasswordResetDelivery;
+import com.menta.auth.application.dto.PasswordResetKind;
 import com.menta.auth.application.dto.TokenPair;
 import com.menta.auth.domain.model.Role;
 import com.menta.auth.domain.model.UserProfile;
 import com.menta.auth.domain.model.UserStatus;
 import com.menta.auth.infrastructure.web.dto.ActivateAccountRequest;
 import com.menta.auth.infrastructure.web.dto.ActivationTokenValidationResponse;
+import com.menta.auth.infrastructure.web.dto.AdminPasswordResetRequest;
+import com.menta.auth.infrastructure.web.dto.AdminPasswordResetResponse;
+import com.menta.auth.infrastructure.web.dto.AdminUserDetailResponse;
+import com.menta.auth.infrastructure.web.dto.AdminUserHistoryEntryResponse;
 import com.menta.auth.infrastructure.web.dto.ChangeUserRoleRequest;
 import com.menta.auth.infrastructure.web.dto.CreateUserRequest;
 import com.menta.auth.infrastructure.web.dto.CurrentUserResponse;
@@ -83,6 +89,8 @@ class AuthOpenApiContractTest {
     private static final String LIST_USERS = "GET /api/v1/admin/users";
     private static final String CREATE_USER = "POST /api/v1/admin/users";
     private static final String CHANGE_ROLE = "PATCH /api/v1/admin/users/{userId}/role";
+    private static final String USER_DETAIL = "GET /api/v1/admin/users/{userId}";
+    private static final String PASSWORD_RESET_BY_ADMIN = "POST /api/v1/admin/users/{userId}/password-reset";
     private static final Set<String> VALIDATION_REQUIRED = Set.of("NotNull", "NotBlank", "NotEmpty");
 
     private static Map<String, Object> spec;
@@ -324,6 +332,12 @@ class AuthOpenApiContractTest {
             "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,EMAIL_ALREADY_REGISTERED");
         expect(expected, CHANGE_ROLE, "200,400,401,403,404,409",
             "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,USER_NOT_FOUND,LAST_ADMIN_CANNOT_BE_DEMOTED");
+        expect(expected, USER_DETAIL, "200,400,401,403,404",
+            "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,USER_NOT_FOUND");
+        // #911: 200 for LINK, 202 for EMAIL; demo and frozen accounts are 409 with their own codes.
+        expect(expected, PASSWORD_RESET_BY_ADMIN, "200,202,400,401,403,404,409",
+            "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,USER_NOT_FOUND,USER_IS_DEMO,"
+                + "USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET");
 
         Map<String, List<Set<String>>> documented = new LinkedHashMap<>();
         Map<String, List<Set<String>>> wanted = new LinkedHashMap<>();
@@ -472,6 +486,38 @@ class AuthOpenApiContractTest {
     }
 
     @Test
+    void the_admin_user_detail_matches_what_jackson_writes_including_the_null_names() throws IOException {
+        JsonNode json = wire(new AdminUserDetailResponse(UUID.randomUUID().toString(), "a@example.com", null, null,
+            Role.STUDENT, UserStatus.ACTIVE, false, true, Instant.parse("2026-11-10T09:30:00Z"),
+            List.of(new AdminUserHistoryEntryResponse("ROLE_CHANGED", null, null, null,
+                Instant.parse("2026-12-13T15:00:00Z")))),
+            "AdminUserDetail", "firstName", "lastName");
+        assertThat(json.get("history").get(0).get("occurredAt").asText()).isEqualTo("2026-12-13T15:00:00Z");
+        wire(new AdminUserHistoryEntryResponse("ROLE_CHANGED", null, null, null,
+                Instant.parse("2026-12-13T15:00:00Z")),
+            "AdminUserHistoryEntry", "previousValue", "newValue", "actorEmail");
+        assertThat(list(at("AdminUserDetail/role").get("enum"))).containsExactlyInAnyOrderElementsOf(
+            Arrays.stream(Role.values()).map(Enum::name).collect(Collectors.toList()));
+    }
+
+    @Test
+    void the_admin_password_reset_response_matches_what_jackson_writes() throws IOException {
+        Instant expiresAt = Instant.parse("2026-12-13T16:00:00Z");
+        JsonNode emailed = wire(new AdminPasswordResetResponse(
+            PasswordResetDelivery.EMAIL, PasswordResetKind.ACTIVATION, null, expiresAt),
+            "AdminPasswordResetResponse", "link");
+        assertThat(emailed.get("expiresAt").asText()).isEqualTo("2026-12-13T16:00:00Z");
+        JsonNode linked = mapper.valueToTree(new AdminPasswordResetResponse(
+            PasswordResetDelivery.LINK, PasswordResetKind.PASSWORD_RESET, "https://a/restablecer-contrasena/t",
+            expiresAt));
+        assertThat(linked.get("link").asText()).isEqualTo("https://a/restablecer-contrasena/t");
+        assertThat(list(at("AdminPasswordResetResponse/kind").get("enum"))).containsExactlyInAnyOrderElementsOf(
+            Arrays.stream(PasswordResetKind.values()).map(Enum::name).collect(Collectors.toList()));
+        assertThat(list(at("PasswordResetDelivery").get("enum"))).containsExactlyInAnyOrderElementsOf(
+            Arrays.stream(PasswordResetDelivery.values()).map(Enum::name).collect(Collectors.toList()));
+    }
+
+    @Test
     void the_token_response_is_snake_case_with_a_numeric_expires_in() throws IOException {
         JsonNode json = wire(
             new TokenResponse("jwt", TokenPair.TOKEN_TYPE_BEARER, Duration.ofMinutes(15)), "TokenResponse");
@@ -491,6 +537,7 @@ class AuthOpenApiContractTest {
         requests.put("ActivateAccountRequest", ActivateAccountRequest.class);
         requests.put("CreateUserRequest", CreateUserRequest.class);
         requests.put("ChangeUserRoleRequest", ChangeUserRoleRequest.class);
+        requests.put("AdminPasswordResetRequest", AdminPasswordResetRequest.class);
 
         List<String> drift = new ArrayList<>();
         requests.forEach((name, type) -> {

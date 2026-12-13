@@ -3,6 +3,7 @@ package com.menta.auth.infrastructure.activation;
 import com.menta.auth.application.port.out.ActivationDeliveryCipher;
 import com.menta.auth.application.port.out.ActivationNotificationPort;
 import com.menta.auth.application.port.out.DeliveryEnvelope;
+import com.menta.auth.infrastructure.link.TokenLinks;
 import com.menta.auth.infrastructure.persistence.entity.ActivationTokenJpaEntity;
 import com.menta.auth.infrastructure.persistence.repository.ActivationTokenJpaRepository;
 import java.util.UUID;
@@ -75,20 +76,14 @@ public class SpringMailActivationNotificationAdapter implements ActivationNotifi
     }
 
     private static String stripTrailingSlash(String value) {
-        value = requiredValue(value, "activation public base URL");
-        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+        return TokenLinks.baseUrl(value, "activation public base URL");
     }
 
     private static String normalizeLinkPath(String value) {
-        String path = requiredValue(value, "activation link path").trim();
-        path = path.startsWith("/") ? path : "/" + path;
-        return path.endsWith("/") ? path : path + "/";
+        return TokenLinks.linkPath(value, "activation link path");
     }
 
     private static String requiredValue(String value, String name) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(name + " cannot be blank");
-        }
-        return value;
+        return TokenLinks.requiredValue(value, name);
     }
 }

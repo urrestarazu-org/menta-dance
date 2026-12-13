@@ -92,8 +92,12 @@ import com.menta.bff.application.usecase.GetSessionRosterUseCase;
 import com.menta.bff.application.usecase.GetSessionRosterUseCaseImpl;
 import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCase;
 import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCaseImpl;
+import com.menta.bff.application.usecase.GetUserDetailUseCase;
+import com.menta.bff.application.usecase.GetUserDetailUseCaseImpl;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCase;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCaseImpl;
+import com.menta.bff.application.usecase.IssuePasswordResetUseCase;
+import com.menta.bff.application.usecase.IssuePasswordResetUseCaseImpl;
 import com.menta.bff.application.usecase.ListCourseSessionsUseCase;
 import com.menta.bff.application.usecase.ListCourseSessionsUseCaseImpl;
 import com.menta.bff.application.usecase.ListExceptionPurchasesUseCase;
@@ -365,6 +369,20 @@ public class UseCaseConfig {
     @Bean
     public CreateUserUseCase createUserUseCase(AdminUsersApiClient adminUsersApiClient) {
         return new CreateUserUseCaseImpl(adminUsersApiClient);
+    }
+
+    /** #911: the detail page of an account; its days and moments are worded in the academy's display zone. */
+    @Bean
+    public GetUserDetailUseCase getUserDetailUseCase(
+            AdminUsersApiClient adminUsersApiClient, ClassesProperties classesProperties) {
+        return new GetUserDetailUseCaseImpl(adminUsersApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** #911: the password reset of an account; the expiry is worded in the academy's display zone. */
+    @Bean
+    public IssuePasswordResetUseCase issuePasswordResetUseCase(
+            AdminUsersApiClient adminUsersApiClient, ClassesProperties classesProperties) {
+        return new IssuePasswordResetUseCaseImpl(adminUsersApiClient, classesProperties.getDisplayZone());
     }
 
     @Bean

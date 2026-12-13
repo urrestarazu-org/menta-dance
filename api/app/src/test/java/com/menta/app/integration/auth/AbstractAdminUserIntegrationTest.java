@@ -71,6 +71,7 @@ abstract class AbstractAdminUserIntegrationTest extends AbstractAuthMySqlIntegra
         // the "at least one active admin" rule only ever sees the users the test created.
         jdbcTemplate.update("DELETE FROM auth_user_audit");
         jdbcTemplate.update("DELETE FROM auth_activation_tokens");
+        jdbcTemplate.update("DELETE FROM auth_password_reset_tokens");
         jdbcTemplate.update("DELETE FROM auth_refresh_tokens");
         jdbcTemplate.update("DELETE FROM auth_users");
         outboxRowJpaRepository.deleteAll();

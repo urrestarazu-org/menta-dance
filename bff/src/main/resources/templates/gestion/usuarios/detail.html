@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page(${user.email()}, 'users', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <h1 class="break-all" th:text="${user.email()}">ada@example.com</h1>
+    <a th:href="${listState.listUrl()}">Volver a usuarios</a>
+</div>
+
+<div th:if="${roleChanged}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('success', ${roleChanged})}"></div>
+</div>
+<div th:if="${roleChangeError}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('error', ${roleChangeError})}"></div>
+</div>
+<div th:if="${passwordResetSent}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('success', ${passwordResetSent})}"></div>
+</div>
+<div th:if="${passwordResetError}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('error', ${passwordResetError})}"></div>
+</div>
+
+<section class="card mb-6" aria-labelledby="account-heading">
+    <h2 id="account-heading" class="mb-4">Datos de la cuenta</h2>
+    <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-[max-content_1fr]">
+        <dt class="font-semibold">Nombre y apellido</dt>
+        <dd class="m-0" th:text="${user.displayName()}">Ada Lovelace</dd>
+        <dt class="font-semibold">Rol</dt>
+        <dd class="m-0" th:text="${user.role().label}">Alumno/a</dd>
+        <dt class="font-semibold">Estado</dt>
+        <dd class="m-0">
+            <span class="badge" th:text="${user.status().label}"
+                  th:classappend="${user.status().name() == 'ACTIVE'} ? 'badge-success' : (${user.status().name() == 'PENDING_ACTIVATION'} ? 'badge-warning' : (${user.status().name() == 'INACTIVE'} ? 'badge-neutral' : 'badge-danger'))">Activo</span>
+        </dd>
+        <dt class="font-semibold">Alta</dt>
+        <dd class="m-0"><time th:datetime="${user.createdDate()}" th:text="${user.createdLabel()}">1 de octubre de 2026</time></dd>
+    </dl>
+    <p class="mt-4" th:if="${user.mustSetPassword()}">La persona todavía no eligió su contraseña.</p>
+    <p class="mt-4" th:if="${user.demo()}">Cuenta de demostración.</p>
+</section>
+
+<section class="card mb-6" aria-labelledby="role-heading">
+    <h2 id="role-heading" class="mb-4">Rol</h2>
+    <p class="mb-4">Cambiar el rol cierra todas las sesiones de la persona: tendrá que iniciar sesión de nuevo.</p>
+    <form th:action="@{/gestion/usuarios/{id}/rol(id=${user.id()})}" method="post"
+          class="flex flex-wrap items-end gap-4">
+        <div class="field">
+            <label class="field-label" for="role">Rol</label>
+            <select class="field-input" id="role" name="role">
+                <option th:each="option : ${roles}" th:value="${option.name()}" th:text="${option.label}"
+                        th:selected="${option == user.role()}">Rol</option>
+            </select>
+        </div>
+        <input type="hidden" name="filterRole" th:value="${listState.filterRoleValue()}"/>
+        <input type="hidden" name="q" th:value="${listState.text()}"/>
+        <input type="hidden" name="page" th:value="${listState.page()}"/>
+        <button type="submit" class="btn btn-primary">Cambiar rol</button>
+    </form>
+</section>
+
+<section class="card mb-6" aria-labelledby="password-heading">
+    <h2 id="password-heading" class="mb-4">Contraseña</h2>
+    <p class="mb-4">La persona elige su propia contraseña; tú nunca la conoces.</p>
+    <th:block th:if="${user.passwordActionsAvailable()}">
+        <p class="mb-4" th:if="${user.password().name() == 'PASSWORD_RESET'}">Podés enviarle el enlace para elegir una contraseña nueva a su correo, o generar un enlace de un solo uso para entregárselo por otro canal.</p>
+        <p class="mb-4" th:if="${user.password().name() == 'ACTIVATION'}">La cuenta todavía no está activada. Podés reenviarle el correo de activación, o generar un enlace de activación de un solo uso para entregárselo por otro canal.<th:block th:if="${user.mustSetPassword()}"> Al activarla elige su contraseña.</th:block></p>
+        <div class="flex flex-wrap items-center gap-4">
+            <form th:action="@{/gestion/usuarios/{id}/restablecer-contrasena(id=${user.id()})}" method="post">
+                <input type="hidden" name="delivery" value="EMAIL"/>
+                <input type="hidden" name="email" th:value="${user.email()}"/>
+                <input type="hidden" name="filterRole" th:value="${listState.filterRoleValue()}"/>
+                <input type="hidden" name="q" th:value="${listState.text()}"/>
+                <input type="hidden" name="page" th:value="${listState.page()}"/>
+                <button type="submit" class="btn btn-secondary"
+                        th:text="${user.password().name() == 'ACTIVATION'} ? 'Reenviar correo de activación' : 'Enviar por correo'">Enviar por correo</button>
+            </form>
+            <form th:action="@{/gestion/usuarios/{id}/restablecer-contrasena(id=${user.id()})}" method="post">
+                <input type="hidden" name="delivery" value="LINK"/>
+                <input type="hidden" name="email" th:value="${user.email()}"/>
+                <input type="hidden" name="filterRole" th:value="${listState.filterRoleValue()}"/>
+                <input type="hidden" name="q" th:value="${listState.text()}"/>
+                <input type="hidden" name="page" th:value="${listState.page()}"/>
+                <button type="submit" class="btn btn-secondary"
+                        th:text="${user.password().name() == 'ACTIVATION'} ? 'Generar enlace de activación' : 'Generar enlace'">Generar enlace</button>
+            </form>
+        </div>
+    </th:block>
+    <p th:if="${user.password().name() == 'NONE_DEMO'}">No disponible: las cuentas de demostración no reciben correos ni admiten restablecer la contraseña.</p>
+    <p th:if="${user.password().name() == 'NONE_STATUS'}"
+       th:text="|No disponible: la cuenta está en estado «${user.status().label}», y así la persona no podría entrar aunque elija una contraseña.|">No disponible.</p>
+</section>
+
+<section class="card" aria-labelledby="history-heading">
+    <h2 id="history-heading" class="mb-4">Historial de la cuenta</h2>
+    <p th:if="${user.history().isEmpty()}">Todavía no hay cambios.</p>
+    <div th:unless="${user.history().isEmpty()}" class="overflow-x-auto" role="region" aria-labelledby="history-heading" tabindex="0">
+        <table class="w-full text-left">
+            <caption class="mb-2 text-left">Últimos cambios administrativos, del más reciente al más antiguo (hasta 20)</caption>
+            <thead>
+            <tr class="border-b border-brand-deep/30">
+                <th scope="col" class="p-3 font-semibold">Fecha</th>
+                <th scope="col" class="p-3 font-semibold">Acción</th>
+                <th scope="col" class="p-3 font-semibold">Detalle</th>
+                <th scope="col" class="p-3 font-semibold">Quién</th>
+            </tr>
+            </thead>
+            <tbody class="divide-y divide-brand-deep/15">
+            <tr th:each="entry : ${user.history()}">
+                <td class="p-3 whitespace-nowrap"><time th:datetime="${entry.occurredAt()}" th:text="${entry.occurredLabel()}">13 de diciembre de 2026, 12:00</time></td>
+                <td class="p-3" th:text="${entry.action()}">Cambio de rol</td>
+                <td class="p-3 break-words" th:text="${entry.detail()}">Alumno/a → Profesor/a</td>
+                <td class="p-3 break-all" th:text="${entry.actor()}">root@example.com</td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+</th:block>
+</body>
+</html>

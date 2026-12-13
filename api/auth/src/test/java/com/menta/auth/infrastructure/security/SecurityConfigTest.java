@@ -558,6 +558,10 @@ class SecurityConfigTest {
     private static final String ADMIN_USERS_URL = "/api/v1/admin/users";
     private static final String ADMIN_USER_ROLE_URL =
         "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/role";
+    private static final String ADMIN_USER_DETAIL_URL =
+        "/api/v1/admin/users/00000000-0000-0000-0000-000000000001";
+    private static final String ADMIN_USER_PASSWORD_RESET_URL =
+        "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/password-reset";
 
     /**
      * #378. The user administration routes need no new matcher: the generic {@code /api/v1/admin/**} rule
@@ -612,6 +616,40 @@ class SecurityConfigTest {
             .andExpect(status().isForbidden());
     }
 
+    /** #911: the detail of an account holds the personal data and history of a third person. */
+    @Test
+    void an_unauthenticated_get_of_the_admin_user_detail_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_USER_DETAIL_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void a_non_admin_get_of_the_admin_user_detail_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_USER_DETAIL_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    /** #911: issuing a password reset for another user is as sensitive as changing their role. */
+    @Test
+    void an_unauthenticated_post_of_the_admin_password_reset_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_USER_PASSWORD_RESET_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void a_non_admin_post_of_the_admin_password_reset_route_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(post(ADMIN_USER_PASSWORD_RESET_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
     @Test
     void an_admin_reaches_the_admin_user_routes_past_the_security_layer() throws Exception {
         MockMvc mockMvc = buildSecurityFilterChainMockMvc();
@@ -621,6 +659,10 @@ class SecurityConfigTest {
         mockMvc.perform(post(ADMIN_USERS_URL).with(user("admin").roles("ADMIN")))
             .andExpect(status().isNotFound());
         mockMvc.perform(patch(ADMIN_USER_ROLE_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(post(ADMIN_USER_PASSWORD_RESET_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(get(ADMIN_USER_DETAIL_URL).with(user("admin").roles("ADMIN")))
             .andExpect(status().isNotFound());
     }
 

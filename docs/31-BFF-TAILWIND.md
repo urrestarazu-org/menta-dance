@@ -282,16 +282,19 @@ coinciden con los del usuario, en el orden declarado. Los roles se declaran sin 
 ### Usuarios (`/gestion/usuarios`)
 
 Primera pantalla real del área (#378): lista las cuentas con `GET /api/v1/admin/users`, con el token de acceso de
-la sesión, y solo la ve `ADMIN`. Desde ahí el administrador da de alta cuentas de staff y cambia el rol de
-cualquier cuenta (más abajo): con #378 completo, el `ADMIN` hace todo eso desde la web.
+la sesión, y solo la ve `ADMIN`. Desde ahí el administrador da de alta cuentas de staff y abre el detalle de
+cualquier cuenta (#911), donde cambia su rol, le permite elegir una contraseña nueva y ve su historial (más abajo).
+El listado queda liviano: no tiene formularios por fila.
 
 - **Filtros por GET** (se pueden enlazar y recargar): `role` (select con "Todos"), `q` (email, nombre o apellido) y
   `page` (desde 0). Un rol desconocido o vacío y un `q` en blanco equivalen a no filtrar; `q` se recorta a 100
   caracteres antes de llamar a la API; una `page` negativa es la primera y una pasada del final muestra la última.
   El tamaño de página es fijo (20) y no se expone. Una `page` que no es número responde 400.
-- **Tabla accesible**: `<caption>` con el total, columnas Email, Nombre y apellido, Rol, Estado, Alta y Cambiar rol con
-  `scope="col"`, rol y estado en español y fecha legible (`<time datetime>`). Una cuenta sin perfil muestra
-  "Sin nombre".
+- **Tabla accesible**: `<caption>` con el total, columnas Email, Nombre y apellido, Rol, Estado y Alta con
+  `scope="col"` (más una de acciones con encabezado solo para lector de pantalla), rol y estado en español y fecha
+  legible (`<time datetime>`). Una cuenta sin perfil muestra "Sin nombre". Cada fila termina en el enlace
+  **Gestionar** (estilo botón secundario, con el texto oculto " la cuenta de <email>"), que abre el detalle con el
+  estado del listado como `filterRole`, `q` y `page`.
 - **Paginación**: `<nav aria-label="Paginación de usuarios">` con Anterior, "Página X de Y" (`aria-current="page"`) y
   Siguiente, solo si hay más de una página. Los enlaces conservan los filtros y Thymeleaf codifica sus parámetros;
   en los extremos el enlace que no aplica es un `<a role="link" aria-disabled="true">` sin `href`.
@@ -331,22 +334,22 @@ layout de gestión con `active='users'` y los fragmentos `errorSummary` y `field
 
 #### Cambio de rol (`POST /gestion/usuarios/{id}/rol`)
 
-Cada fila del listado lleva su propio formulario (columna **Cambiar rol**): un `<select>` con los cuatro roles
-(Administrador, Profesor/a, Recepcionista y Alumno/a, con el rol actual elegido), un `<label class="sr-only">` "Rol de
-<email>" que lo nombra para el lector de pantalla y el botón **Cambiar** (con el texto oculto " el rol de <email>",
-para que varios botones no suenen iguales). Se muestra en todas las filas: cualquier cuenta puede pasar a cualquier
-rol y elegir el que ya tiene es un no-op idempotente de la API, así que ningún botón sobra.
+La sección **Rol** del detalle de la cuenta lleva el formulario: un `<select>` con los cuatro roles (Administrador,
+Profesor/a, Recepcionista y Alumno/a, con el rol actual elegido), con su `<label>` "Rol", y el botón **Cambiar rol**.
+Se muestra para cualquier estado: cualquier cuenta puede pasar a cualquier rol y elegir el que ya tiene es un no-op
+idempotente de la API.
 
 - **Campos**: el select se llama `role` (el rol nuevo) y los ocultos `filterRole`, `q` y `page` guardan el estado del
   listado (el filtro de rol no puede llamarse `role`: chocaría con el nuevo). El `id` de la cuenta va en el path.
 - **Validación local** (antes de llamar a la API): el `id` debe ser un UUID (es un segmento del path de la API, que lo
   recibe como variable de URI codificada) y el rol uno de los cuatro. Si no, se responde como un `400`. Sin token de
   sesión se responde como una caída.
-- **Redirección**: siempre Post/Redirect/Get al path fijo `/gestion/usuarios` con a lo sumo `role`, `q` y `page`,
-  revalidados (rol conocido, `q` no vacío de hasta 100 caracteres, `page` entero no negativo; lo demás se descarta) y
-  codificados estrictamente como variables de URI: lo que mande el cliente no puede agregar parámetros, un fragmento
-  ni cambiar el destino. Nunca se redirige a una URL del cliente.
-- **Resultado** (mensaje *flash* de una sola vez en el listado, escapado):
+- **Redirección**: siempre Post/Redirect/Get al detalle `/gestion/usuarios/{id}` con a lo sumo `filterRole`, `q` y
+  `page`, revalidados (rol conocido, `q` no vacío de hasta 100 caracteres, `page` entero no negativo; lo demás se
+  descarta) y codificados estrictamente como variables de URI (`ManagementUsersListState`): lo que mande el cliente no
+  puede agregar parámetros, un fragmento ni cambiar el destino. Un `id` que no es UUID no tiene detalle y vuelve al
+  listado, donde se muestra el aviso. Nunca se redirige a una URL del cliente.
+- **Resultado** (mensaje *flash* de una sola vez en el detalle, escapado):
 
 | Caso | Región | Qué ve el administrador |
 |---|---|---|
@@ -366,11 +369,68 @@ rol y elegir el que ya tiene es un no-op idempotente de la API, así que ningún
   el BFF cierra la sesión web (la invalida, sin llamar a la API: ya está revocada) y redirige a
   `/login?roleChanged`, que muestra en una región `role="status"` "Cambiaste tu propio rol. Iniciá sesión de nuevo."
   Si la API lo rechaza (por ejemplo `409` por ser el último administrador) o pidió el rol que ya tiene, la sesión
-  sigue y se ve el resultado normal en el listado. Se lee `sub` con el mismo lector de claims (sin verificar firma) que
+  sigue y se ve el resultado normal en el detalle. Se lee `sub` con el mismo lector de claims (sin verificar firma) que
   ya extrae `role` en el login: solo decide qué mostrar, la API autoriza cada llamada. Si el token no se puede leer, el
   cambio se trata como ajeno y la sesión revocada se resuelve por el refresco habitual (`/login?sessionExpired=true`).
 - **Privacidad**: todas las respuestas llevan `Cache-Control: no-store`; ni el email, ni el nombre, ni el id, ni el token
   van a un log (solo el nombre de la clase de la excepción). CSRF activo; solo `ADMIN` (`/gestion/usuarios/**`).
+
+#### Detalle de una cuenta (`GET /gestion/usuarios/{id}`)
+
+Página de una cuenta (#911), solo `ADMIN` (`/gestion/usuarios/**`). Lee `GET /api/v1/admin/users/{userId}` con el
+token de la sesión: la cuenta y su historial llegan en la misma respuesta, así que no hay página a medias. El
+literal `/gestion/usuarios/nuevo` (alta) es un mapeo más específico y sigue ganándole a `{id}`. Layout de gestión con
+«Usuarios» activo y `Cache-Control: no-store` (datos e historial de un tercero).
+
+- **Encabezado**: `<h1>` con el email (`break-all`) y «Volver a usuarios» con el estado del listado.
+- **Datos de la cuenta** (`<h2>`): nombre y apellido (o "Sin nombre"), rol, estado con el mismo badge del listado y
+  alta en la zona de la academia. Si el titular todavía no eligió su contraseña: "La persona todavía no eligió su
+  contraseña."; si es demo: "Cuenta de demostración.".
+- **Rol** (`<h2>`): el formulario de cambio de rol (abajo).
+- **Contraseña** (`<h2>`): "La persona elige su propia contraseña; tú nunca la conoces." y acciones según el estado,
+  para no ofrecer nunca algo que la API rechazaría: `ACTIVE`, **Enviar por correo** y **Generar enlace**;
+  `PENDING_ACTIVATION`, **Reenviar correo de activación** y **Generar enlace de activación**; demo, `INACTIVE`,
+  `SUSPENDED` o `LOCKED`, ningún botón y una explicación ("No disponible: …").
+- **Historial de la cuenta** (`<h2>`): tabla con `<caption>` y encabezados `scope="col"` Fecha (zona de la academia,
+  `<time datetime>` en UTC), Acción ("Cambio de rol", "Restablecimiento de contraseña", "Alta de la cuenta"; una acción
+  desconocida se muestra tal cual, escapada), Detalle ("Alumno/a → Profesor/a" con las etiquetas de rol; "Por correo" o
+  "Con enlace", más " de activación" si fue de activación; "Rol inicial: …" en el alta) y Quién (email del actor o
+  "Cuenta eliminada/desconocida"). Sin cambios: "Todavía no hay cambios.". Todo con `th:text`.
+- **Estado del listado**: llega como `filterRole`, `q` y `page`, se revalida y viaja en los ocultos de cada formulario
+  y en «Volver a usuarios».
+- **Errores**: un `id` que no es UUID o una cuenta que la API no conoce (`404 USER_NOT_FOUND`) es un aviso 404 "No
+  encontramos esa cuenta." sin llamar a la API en el primer caso; cualquier otra falla (401, 403, 429, 5xx, cuerpo
+  incompleto, timeout) es un aviso 503 con «Reintentar» y «Volver a usuarios». El cuerpo de la API nunca llega al
+  navegador ni a los logs.
+
+#### Restablecer contraseña (`POST /gestion/usuarios/{id}/restablecer-contrasena`)
+
+Los dos formularios de la sección **Contraseña** del detalle (#911), cada uno con su CSRF, mandan `delivery=EMAIL` o
+`delivery=LINK`. Los ocultos `filterRole`, `q` y `page` guardan el estado del listado y `email` solo se usa para
+redactar el aviso: nunca se manda a la API, que escribe al email que tiene registrado. El administrador nunca conoce
+ni elige la contraseña: la elige el titular.
+
+- **Validación local**: `id` UUID y `delivery` `EMAIL` o `LINK`; si no, se responde como un `400` (un `id` inválido
+  vuelve al listado). Sin token de sesión, como una caída.
+- **Correo** (API `202`): Post/Redirect/Get al detalle, con el estado del listado, y un aviso de una sola vez en
+  `role="status"`: "Enviamos el correo de restablecimiento a <email>." (o "de activación" si la cuenta está pendiente
+  de activación).
+- **Enlace** (API `200`): no hay redirección. La respuesta del mismo POST renderiza `gestion/usuarios/enlace`, con el
+  layout de gestión: el enlace en un `<input readonly>` con su `<label>`, el vencimiento en la zona de la academia
+  ("domingo 13 de diciembre a las 13:00"), que sirve una sola vez, que si se pierde hay que generar otro, el aviso
+  "Entregalo solo a la persona dueña de la cuenta, por un canal que ella controle." y «Volver a la cuenta» (el detalle,
+  con el estado del listado). Lleva `Cache-Control: no-store` y `Pragma: no-cache`; el enlace no queda en la URL, en un
+  flash, en la sesión ni en los logs. Recargar la página reenvía el POST y genera un enlace nuevo, que invalida el
+  anterior.
+- **Errores** (aviso de una sola vez en `role="alert"` del detalle, nunca el cuerpo de la API):
+
+| Caso | Qué ve el administrador |
+|---|---|
+| API `404` con `code` `USER_NOT_FOUND` | "No encontramos esa cuenta." |
+| API `409` con `code` `USER_IS_DEMO` | "Las cuentas de demostración no admiten restablecer la contraseña." |
+| API `409` con `code` `USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET` | "La cuenta está inactiva, suspendida o bloqueada: no se puede restablecer su contraseña." |
+| API `400`, o `id`/`delivery` inválidos | "Revisá los datos e intentá de nuevo." |
+| Cualquier otra respuesta (401, 403, 429, 5xx, otro `404`/`409`, status que no corresponde a la entrega, enlace que no es una URL `http(s)` absoluta, timeout) | "No pudimos restablecer la contraseña. Probá de nuevo en unos minutos." |
 
 ### Recepción (`/gestion/recepcion`)
 

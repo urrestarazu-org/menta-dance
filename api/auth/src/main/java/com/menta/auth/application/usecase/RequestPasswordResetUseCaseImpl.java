@@ -1,11 +1,9 @@
 package com.menta.auth.application.usecase;
 
-import com.menta.auth.application.contract.AuthOutboxEventTypes;
 import com.menta.auth.application.dto.RequestPasswordResetCommand;
 import com.menta.auth.application.dto.RequestPasswordResetResult;
 import com.menta.auth.application.port.in.RequestPasswordResetUseCase;
 import com.menta.auth.application.port.out.Clock;
-import com.menta.auth.application.port.out.DeliveryEnvelope;
 import com.menta.auth.application.port.out.OutboxAppender;
 import com.menta.auth.application.port.out.PasswordResetDeliveryCipher;
 import com.menta.auth.application.port.out.PasswordResetRequestRateLimitPort;
@@ -14,7 +12,6 @@ import com.menta.auth.application.port.out.PasswordResetTokenHasher;
 import com.menta.auth.application.port.out.PasswordResetTokenRepository;
 import com.menta.auth.application.port.out.RateLimitDecision;
 import com.menta.auth.domain.exception.PasswordResetRateLimitedException;
-import com.menta.auth.domain.model.PasswordResetToken;
 import com.menta.auth.domain.model.User;
 import com.menta.auth.domain.model.UserStatus;
 import com.menta.auth.domain.repository.UserRepository;
@@ -35,9 +32,10 @@ import org.slf4j.LoggerFactory;
  * administratively frozen; letting either bootstrap a password reset would
  * be its own hole, so the rule is "ACTIVE only", not an enumerated allowlist
  * of statuses to exclude. Only an ACTIVE account causes a persistence
- * side-effect: prior active tokens are invalidated and a fresh one is issued,
- * mirroring {@code RegisterUserUseCaseImpl}'s generate/hash/encrypt/persist/
- * outbox sequence. A demo account (see {@link User#isDemo()}) is treated like a
+ * side-effect: prior active tokens are invalidated and a fresh one is issued
+ * through {@link PasswordResetTokenIssuer} (generate/hash/encrypt/persist/
+ * outbox), the sequence the reset an administrator asks for shares.
+ * A demo account (see {@link User#isDemo()}) is treated like a
  * non-deliverable one: nothing is issued or enqueued, yet the response is the same.
  * Atomicity is NOT provided here: the caller MUST wrap this
  * use case with a transactional decorator.</p>
@@ -48,14 +46,10 @@ public class RequestPasswordResetUseCaseImpl implements RequestPasswordResetUseC
 
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
-    private final PasswordResetTokenGenerator passwordResetTokenGenerator;
-    private final PasswordResetTokenHasher passwordResetTokenHasher;
-    private final PasswordResetDeliveryCipher passwordResetDeliveryCipher;
     private final PasswordResetRequestRateLimitPort rateLimitPort;
-    private final OutboxAppender outboxAppender;
     private final Clock clock;
-    /** TTL for a freshly-issued reset token (US-AUTH-005/006: 1 hour). */
-    private final Duration resetTokenTtl;
+    /** The generate/hash/encrypt/persist/outbox sequence, shared with the reset an administrator asks for. */
+    private final PasswordResetTokenIssuer passwordResetTokenIssuer;
 
     public RequestPasswordResetUseCaseImpl(
         UserRepository userRepository,
@@ -70,13 +64,12 @@ public class RequestPasswordResetUseCaseImpl implements RequestPasswordResetUseC
     ) {
         this.userRepository = userRepository;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
-        this.passwordResetTokenGenerator = passwordResetTokenGenerator;
-        this.passwordResetTokenHasher = passwordResetTokenHasher;
-        this.passwordResetDeliveryCipher = passwordResetDeliveryCipher;
         this.rateLimitPort = rateLimitPort;
-        this.outboxAppender = outboxAppender;
         this.clock = clock;
-        this.resetTokenTtl = resetTokenTtl;
+        this.passwordResetTokenIssuer = new PasswordResetTokenIssuer(
+            passwordResetTokenRepository, passwordResetTokenGenerator, passwordResetTokenHasher,
+            passwordResetDeliveryCipher, outboxAppender, resetTokenTtl
+        );
     }
 
     @Override
@@ -110,23 +103,7 @@ public class RequestPasswordResetUseCaseImpl implements RequestPasswordResetUseC
     private void issueResetToken(User user) {
         Instant now = clock.now();
         passwordResetTokenRepository.invalidateActiveByUserId(user.getId(), now);
-
-        String rawToken = passwordResetTokenGenerator.generate();
-        String tokenHash = passwordResetTokenHasher.hash(rawToken);
-        PasswordResetToken token = PasswordResetToken.issue(
-            user.getId(), tokenHash, now.plus(resetTokenTtl), now
-        );
-
-        DeliveryEnvelope deliveryEnvelope = passwordResetDeliveryCipher.encrypt(
-            user.getEmail().getValue() + "|" + rawToken
-        );
-        PasswordResetToken savedToken = passwordResetTokenRepository.save(token, deliveryEnvelope);
-
-        outboxAppender.append(
-            AuthOutboxEventTypes.PASSWORD_RESET_REQUESTED,
-            savedToken.getId().toString(),
-            "{\"passwordResetTokenId\":\"" + savedToken.getId() + "\"}"
-        );
+        passwordResetTokenIssuer.issueFor(user, now);
     }
 
     /** Non-reversible SHA-256 fingerprint of the email (mirrors {@code RegisterUserUseCaseImpl}). */

@@ -151,7 +151,9 @@ una regla propia. Sin token responden `401`; con otro rol, `403`.
 | --- | --- | --- |
 | `GET /api/v1/admin/users` | query opcional: `role`, `q`, `page` (0), `size` (20) | `200` con `{ items, page, size, totalElements, totalPages }` |
 | `POST /api/v1/admin/users` | JSON `{ "email", "firstName", "lastName", "role" }` con `ADMIN`, `INSTRUCTOR` o `RECEPTIONIST` | `201` con el usuario creado (`PENDING_ACTIVATION`), sin `Location` |
+| `GET /api/v1/admin/users/{userId}` (#911) | — | `200` con el detalle (`{ id, email, firstName, lastName, role, status, demo, mustSetPassword, createdAt, history }`) y `Cache-Control: no-store` |
 | `PATCH /api/v1/admin/users/{userId}/role` | JSON `{ "role" }` con `ADMIN`, `INSTRUCTOR`, `STUDENT` o `RECEPTIONIST` | `200` con el usuario actualizado |
+| `POST /api/v1/admin/users/{userId}/password-reset` (#911) | JSON `{ "delivery" }` con `EMAIL` o `LINK` | `202` (`EMAIL`) o `200` (`LINK`) con `{ delivery, kind, link, expiresAt }` y `Cache-Control: no-store` |
 
 **Listado.** El orden es fijo: email y, a igual email, id; no hay `sort`. `size`
 máximo es 50 y un valor mayor se rechaza con `400 INVALID_REQUEST`, nunca se
@@ -162,6 +164,18 @@ caracteres es `400`. Cada item es `{ id, email, firstName, lastName, role, statu
 demo, createdAt }`; los nombres son `null` en cuentas sin perfil. La respuesta
 nunca incluye el hash de la contraseña ni `token_version`. No hay índice para la
 búsqueda: la tabla es chica y un `LIKE '%…%'` no lo aprovecharía.
+
+**Detalle de una cuenta (#911).** Devuelve lo mismo que una fila del listado más
+`mustSetPassword` (la creó un administrador y el titular todavía no eligió su
+contraseña) y `history`: las últimas 20 entradas de `auth_user_audit` de la cuenta, de
+la más nueva a la más vieja (a igual instante, por id). Cada entrada es `{ action,
+previousValue, newValue, actorEmail, occurredAt }`; el actor se resuelve a su email con
+una sola consulta para todas las entradas, y es `null` si esa cuenta ya no existe.
+Nunca se exponen ids de otros usuarios, el hash de la contraseña, `token_version`,
+tokens ni el sobre de entrega. La lectura es una transacción de solo lectura
+(`TransactionalGetAdminUserDetailUseCase`), así que la cuenta y su historial salen de
+la misma foto. Un usuario inexistente responde `404 USER_NOT_FOUND`; un `userId` que no
+es UUID, `400 INVALID_REQUEST`. La respuesta lleva `Cache-Control: no-store`.
 
 **Alta de cuentas de staff.** Crea una cuenta `INSTRUCTOR`, `RECEPTIONIST` o `ADMIN`
 (`STUDENT` es `400`: los alumnos se registran solos) y le envía al titular el correo
@@ -225,19 +239,70 @@ y después la del usuario objetivo, y cuenta sobre lo bloqueado. Un usuario
 inexistente responde `404 USER_NOT_FOUND`; un body inválido, un rol desconocido o
 un `userId` que no es UUID, `400 INVALID_REQUEST`.
 
-**Auditoría.** Cada alta y cada cambio efectivo agrega una fila a `auth_user_audit` (solo
-inserción, ver [modelo de datos](22-DATA-MODEL.md)) con el usuario afectado, el
-administrador que lo hizo, la acción (`USER_CREATED` en el alta, con rol anterior
-`NULL`, o `ROLE_CHANGED` en el cambio de rol), el rol anterior y el nuevo y el
-instante, que fija la aplicación.
+**Restablecimiento de contraseña por un administrador (#911).** El administrador le
+permite al usuario elegir **su propia** contraseña; nunca la conoce ni la elige, y no
+existe contraseña por defecto ni temporal. El estado de la cuenta decide qué token se
+emite: una cuenta `ACTIVE` recibe un token de restablecimiento con el mismo generador,
+hash y vencimiento (1 hora, `auth.password-reset.token-ttl`) que `POST /forgot-password`
+(el componente compartido es `PasswordResetTokenIssuer`); una cuenta
+`PENDING_ACTIVATION` recibe un token de activación nuevo (24 horas,
+`auth.activation.token-ttl`, vía `ActivationTokenIssuer`) y el titular elige la
+contraseña al activar. En los dos casos se invalidan antes los tokens vigentes de ese
+tipo del usuario, bajo bloqueo de la fila del usuario, así que sólo sirve el último
+enlace. Una cuenta demo responde `409 USER_IS_DEMO`; una `INACTIVE`, `SUSPENDED` o
+`LOCKED`, `409 USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET`; en ambos casos no se emite nada.
+`LOCKED` es un bloqueo administrativo permanente, no vence solo, y completar un reset
+no lo levanta (sólo cambia la contraseña), así que emitir el enlace no le serviría al
+titular. Un usuario inexistente es `404 USER_NOT_FOUND`; `delivery` ausente o
+desconocido, o un `userId` que no es UUID, `400 INVALID_REQUEST`. A diferencia del
+autoservicio, la respuesta es explícita: el llamante es un administrador que ya ve
+todas las cuentas. Un administrador puede generarlo para su propia cuenta.
 
-La pantalla del BFF `/gestion/usuarios` muestra el listado, el formulario de alta de
+*Entrega.* Con `EMAIL` (`202`) se guarda el sobre cifrado y se encola el evento de
+siempre (`auth.PasswordResetRequested` o `auth.AccountActivationRequested`), así que el
+handler existente envía el correo de siempre al email de la cuenta; `link` es `null`.
+Con `LINK` (`200`) no se envía correo ni se encola nada, y **el token se guarda sólo
+como hash**: las columnas del sobre de entrega (`delivery_ciphertext`, `delivery_nonce`,
+`delivery_key_version`, ya nulables desde V3/V4) quedan vacías, sin migración nueva.
+El token en claro existe únicamente dentro del enlace de la respuesta, que sólo recibe
+el administrador; si se pierde, se genera otro. El enlace absoluto se arma con las
+mismas propiedades que el correo (`auth.password-reset.public-base-url` +
+`auth.password-reset.link-path`, o `auth.activation.public-base-url` +
+`auth.activation.link-path`), así que es la misma URL que llevaría el correo. El token
+y el enlace nunca se registran en logs ni aparecen en mensajes de error.
+
+*Sesiones.* Completar el reset con el enlace (`POST /reset-password`) cierra todas las
+sesiones del usuario, igual que el autoservicio: incrementa `token_version`, revoca
+todos los refresh tokens y publica `auth.PasswordResetCompleted`.
+
+*Sin rate limit propio ni propiedad nueva.* La ruta es sólo para `ADMIN` y cada emisión
+queda auditada.
+
+**Auditoría.** Cada alta, cada cambio efectivo y cada restablecimiento emitido agrega
+una fila a `auth_user_audit` (solo inserción, ver [modelo de datos](22-DATA-MODEL.md))
+con el usuario afectado, el administrador que lo hizo, la acción y el instante, que
+fija la aplicación. Las acciones son `USER_CREATED` en el alta (rol anterior `NULL`,
+rol nuevo), `ROLE_CHANGED` en el cambio de rol (rol anterior y nuevo) y
+`PASSWORD_RESET_ISSUED` en el restablecimiento (valor anterior `NULL`, valor nuevo
+`<delivery>:<kind>`, por ejemplo `LINK:PASSWORD_RESET` o `EMAIL:ACTIVATION`; nunca el
+token).
+
+La pantalla del BFF `/gestion/usuarios` muestra el listado y el formulario de alta de
 cuentas de staff (`POST /api/v1/admin/users`, que traduce `409 EMAIL_ALREADY_REGISTERED`
-en un error del campo email) y, en cada fila, el cambio de rol (`PATCH
-/api/v1/admin/users/{userId}/role`), que traduce `409 LAST_ADMIN_CANNOT_BE_DEMOTED` y
-`404 USER_NOT_FOUND` en avisos del listado. Como cambiar el rol cierra todas las sesiones
+en un error del campo email). Cada fila lleva a la página de detalle de la cuenta
+(`/gestion/usuarios/{id}`, que lee `GET /api/v1/admin/users/{userId}`), donde están el
+cambio de rol (`PATCH /api/v1/admin/users/{userId}/role`, que traduce `409
+LAST_ADMIN_CANNOT_BE_DEMOTED` y `404 USER_NOT_FOUND` en avisos del detalle), las
+acciones de contraseña y el historial. Como cambiar el rol cierra todas las sesiones
 de la cuenta, si el administrador cambia el suyo el BFF cierra su sesión web y lo manda al
 login con un aviso (ver [BFF y Tailwind](31-BFF-TAILWIND.md#usuarios-gestionusuarios)).
+La sección «Contraseña» del detalle tiene «Enviar por correo» y «Generar enlace»
+(`POST /gestion/usuarios/{id}/restablecer-contrasena`), redactadas para activación si la
+cuenta está pendiente y ausentes (con el motivo) si es demo, `INACTIVE`, `SUSPENDED` o
+`LOCKED`. El correo vuelve al detalle (Post/Redirect/Get) con un aviso; el enlace se muestra una sola vez en la
+respuesta del mismo POST (`gestion/usuarios/enlace`), con `Cache-Control: no-store`,
+sin redirección y sin quedar en la URL, un flash, la sesión ni los logs. Recargar esa
+página reenvía el POST y genera un enlace nuevo, que invalida el anterior.
 
 ## Renovación y reutilización
 
@@ -273,7 +338,9 @@ devuelven 503 y bloquean la solicitud; no existe modo fail-open.
 
 Los tokens son aleatorios criptográficamente, de un solo uso y con vencimiento
 corto (una hora). MySQL guarda sólo `token_hash`, vencimiento y uso; el token en
-claro existe únicamente en el enlace enviado al usuario. Restablecer o cambiar la
+claro existe únicamente en el enlace enviado al usuario (o, si lo generó un
+administrador con `delivery` `LINK`, en la única respuesta que lo devuelve; ver
+[Administración de usuarios](#administración-de-usuarios-378)). Restablecer o cambiar la
 contraseña aplica la revocación global MySQL-first y exige Redis reconciliado.
 
 ## Roles

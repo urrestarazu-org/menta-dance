@@ -25,8 +25,13 @@ como valor y se validan mediante puertos; no se crean FKs ni `JOIN`s cruzados.
   `auth_users`, con índice), `actor_id` (el admin que hizo el cambio, sin FK),
   `action VARCHAR(50)`, `previous_value` y `new_value` (`VARCHAR(255)`, nulos) y
   `created_at DATETIME(3)`. Las acciones son `ROLE_CHANGED`, con el rol anterior y
-  el nuevo, y `USER_CREATED` (alta de una cuenta de staff por el admin), con
-  `previous_value` nulo y el rol inicial en `new_value`. El rollback del operador
+  el nuevo, `USER_CREATED` (alta de una cuenta de staff por el admin), con
+  `previous_value` nulo y el rol inicial en `new_value`, y `PASSWORD_RESET_ISSUED`
+  (#911, el admin generó el restablecimiento de contraseña), con `previous_value`
+  nulo y `<delivery>:<kind>` en `new_value` (por ejemplo `LINK:PASSWORD_RESET`);
+  nunca el token. El detalle de una cuenta (`GET /api/v1/admin/users/{userId}`,
+  #911) lee sus últimas 20 entradas por `idx_auth_user_audit_user`, de la más
+  nueva a la más vieja. El rollback del operador
   es `V29_1`, fuera de `db/migration`.
 - `auth_users.must_set_password BOOLEAN NOT NULL DEFAULT FALSE` (V30, #378) marca
   las cuentas que creó un administrador y cuyo titular todavía no eligió
