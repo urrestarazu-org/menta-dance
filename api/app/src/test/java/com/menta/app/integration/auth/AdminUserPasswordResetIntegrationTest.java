@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
+import com.menta.app.outbox.OutboxBlacklistReconciler;
 import com.menta.auth.application.port.out.PasswordResetAttemptRateLimitPort;
 import com.menta.auth.application.port.out.RateLimitDecision;
 import com.menta.auth.domain.model.Role;
@@ -18,6 +19,7 @@ import com.menta.auth.infrastructure.persistence.repository.ActivationTokenJpaRe
 import com.menta.auth.infrastructure.persistence.repository.PasswordResetTokenJpaRepository;
 import com.menta.auth.infrastructure.persistence.repository.UserAuditJpaRepository;
 import com.menta.shared.domain.vo.Email;
+import com.menta.shared.outbox.OutboxStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +54,7 @@ class AdminUserPasswordResetIntegrationTest extends AbstractAdminUserIntegration
     @Autowired private PasswordResetTokenJpaRepository passwordResetTokenRepository;
     @Autowired private ActivationTokenJpaRepository activationTokenRepository;
     @Autowired private PasswordResetAttemptRateLimitPort passwordResetAttemptRateLimitPort;
+    @Autowired private OutboxBlacklistReconciler reconciler;
 
     @BeforeEach
     void allowResetAttempts() {
@@ -145,6 +148,38 @@ class AdminUserPasswordResetIntegrationTest extends AbstractAdminUserIntegration
             Map.of("token", tokenOf(link), "newPassword", "Another7Password")).getStatusCode())
             .isNotEqualTo(HttpStatus.OK);
         assertThat(output.getAll()).doesNotContain(tokenOf(link));
+    }
+
+    @Test
+    void the_same_user_can_complete_two_resets_in_a_row_and_each_one_is_projected() {
+        // #915: both completions used to share aggregate_id = userId, so the second one broke the outbox unique key.
+        final String adminToken = adminToken();
+        final User student = newUser(Role.STUDENT);
+        final String studentId = student.getId().getValue().toString();
+        final long versionBefore = userRepository.findById(student.getId()).orElseThrow().getTokenVersion();
+
+        String firstToken = tokenOf((String) issue(adminToken, student.getId(), "LINK").getBody().get("link"));
+        ResponseEntity<Map> firstReset = post("/api/v1/auth/reset-password",
+            Map.of("token", firstToken, "newPassword", NEW_PASSWORD));
+        String secondToken = tokenOf((String) issue(adminToken, student.getId(), "LINK").getBody().get("link"));
+        ResponseEntity<Map> secondReset = post("/api/v1/auth/reset-password",
+            Map.of("token", secondToken, "newPassword", "Second8NewPassword"));
+
+        assertThat(firstReset.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(secondReset.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(login(student.getEmail().getValue(), "Second8NewPassword").getStatusCode())
+            .isEqualTo(HttpStatus.OK);
+        assertThat(userRepository.findById(student.getId()).orElseThrow().getTokenVersion())
+            .isEqualTo(versionBefore + 2);
+
+        reconciler.processBatch();
+        List<OutboxRowJpaEntity> completed = events("auth.PasswordResetCompleted");
+        assertThat(completed).hasSize(2)
+            .allSatisfy(row -> assertThat(row.getStatus()).isEqualTo(OutboxStatus.COMPLETED))
+            .allSatisfy(row -> assertThat(row.getPayload()).contains(studentId));
+        assertThat(completed).extracting(OutboxRowJpaEntity::getAggregateId).doesNotHaveDuplicates();
+        // Only the second event carries versionBefore + 2, so this proves it was consumed too.
+        assertThat(projectedVersions).containsEntry(studentId, versionBefore + 2);
     }
 
     @Test
