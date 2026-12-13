@@ -8,7 +8,9 @@ import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.menta.bff.infrastructure.integration.HtmlSections.mainOf;
-import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTwentyFourHourInput;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTimeSelect;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.selectElement;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.selectedValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -191,7 +193,7 @@ class ManagementSessionChangesIntegrationTest extends BaseIntegrationTest {
                 .containsPattern("<button[^>]*type=\"submit\"[^>]*>\\s*Reprogramar sesión\\s*</button>")
                 .containsPattern("<a href=\"" + SESSIONS + "\">Volver a las sesiones</a>")
                 .doesNotContain("alumnos asignados").doesNotContain("data-error-summary");
-        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("value=\"22:00\"");
+        assertThat(selectedValue(assertTimeSelect(main, "localTime"))).isEqualTo("22:00");
     }
 
     @Test
@@ -291,8 +293,8 @@ class ManagementSessionChangesIntegrationTest extends BaseIntegrationTest {
                         + "ocurrió.</p>")
                 .containsPattern("<input[^>]*id=\"localDate\"[^>]*aria-invalid=\"true\"")
                 .containsPattern("<input[^>]*id=\"localDate\"[^>]*value=\"2026-11-24\"")
-                .containsPattern("<input[^>]*id=\"localTime\"[^>]*value=\"21:00\"")
                 .doesNotContain("secret-detail");
+        assertThat(selectedValue(selectElement(main, "localTime"))).isEqualTo("21:00");
     }
 
     @Test
@@ -356,8 +358,9 @@ class ManagementSessionChangesIntegrationTest extends BaseIntegrationTest {
         assertThat(main).contains("Hay 1 error en el formulario")
                 .containsPattern("<a href=\"#localTime\">Ingresá la hora con el formato HH:mm</a>")
                 .contains("<p class=\"field-error\">Ingresá la hora con el formato HH:mm</p>");
-        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("aria-invalid=\"true\"")
-                .contains("value=\"" + time + "\"");
+        String select = assertTimeSelect(main, "localTime");
+        assertThat(select).contains("aria-invalid=\"true\"");
+        assertThat(selectedValue(select)).isEqualTo(time);
         WIRE_MOCK_SERVER.verify(0, patchRequestedFor(urlPathEqualTo(SESSION_API + SESSION_A)));
     }
 

@@ -3,7 +3,7 @@
       th:replace="~{fragments/management :: page('Reprogramar sesión', 'cursos-presenciales', ~{::main-content})}">
 <body>
 <th:block th:fragment="main-content">
-<div class="max-w-xl">
+<div>
     <h1 class="mb-6">Reprogramar sesión</h1>
 
     <p class="mb-4">
@@ -29,7 +29,7 @@
         <div th:replace="~{fragments/components :: errorSummary(${ {'localDate':'localDate', 'localTime':'localTime'} })}"></div>
 
         <div th:replace="~{fragments/components :: field('localDate', 'Nueva fecha', 'date', 'localDate', 'off', *{localDate}, null, ${!#fields.hasErrors('*')}, ${#fields.errors('localDate')})}"></div>
-        <div th:replace="~{fragments/components :: timeField('localTime', 'Nueva hora de inicio', 'localTime', *{localTime}, 'Formato HH:mm, por ejemplo 19:30.', ${#fields.errors('localTime')})}"></div>
+        <div th:replace="~{fragments/components :: timeField('localTime', 'Nueva hora de inicio', 'localTime', *{localTime}, 'Elegí la hora de inicio (24 h).', ${#fields.errors('localTime')})}"></div>
 
         <div class="flex items-center gap-4">
             <button type="submit" class="btn btn-primary">Reprogramar sesión</button>

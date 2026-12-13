@@ -10,7 +10,10 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.menta.bff.infrastructure.integration.HtmlSections.mainOf;
-import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTwentyFourHourInput;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTimeSelect;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.gridValues;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.optionValues;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.selectedValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -53,9 +56,12 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
     private static final String ADA_ID = "0a1b2c3d-1d2a-4e3b-9c4d-5b6f7c8e9f00";
     private static final String COURSES_API = "/api/v1/admin/physical/courses";
     private static final String COURSE_API = COURSES_API + "/" + COURSE_ID;
+    private static final String PRICING_API = "/api/v1/billing/physical/courses/" + COURSE_ID + "/pricing";
+    private static final String PRICE = LIST + "/" + COURSE_ID + "/precio";
     private static final String USERS_API = "/api/v1/admin/users";
     private static final String ME_API = "/api/v1/users/me";
     private static final String NO_STORE = "no-store";
+    private static final String ALERT_WARNING = "<[^>]*role=\"status\"[^>]*>\\s*<p>";
     private static final String[] FIELDS = {"title", "description", "professorId", "localDay", "localTime",
         "durationMinutes", "level", "capacity"};
 
@@ -104,6 +110,15 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
                 .withStatus(status).withHeader("Content-Type", "application/problem+json")
                 .withBody(("{\"type\":\"https://menta.dance/problems/x\",\"status\":%d,\"detail\":\"secret-detail\","
                         + "\"code\":\"%s\"}").formatted(status, code))));
+    }
+
+    /** Published on 2026-11-18T01:00Z. */
+    private static void stubPricing() {
+        WIRE_MOCK_SERVER.stubFor(WireMock.get(urlPathEqualTo(PRICING_API)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody(("{\"courseId\":\"%s\",\"monthlyPrice\":25000.50,\"currency\":\"ARS\","
+                        + "\"individualSurchargePercent\":20.00,\"version\":3,"
+                        + "\"updatedAt\":\"2026-11-18T01:00:00Z\"}").formatted(COURSE_ID))));
     }
 
     private static void stubCreated() {
@@ -334,7 +349,8 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
         for (String field : FIELDS) {
             assertThat(main).containsPattern("<label[^>]*for=\"" + field + "\"");
         }
-        assertTwentyFourHourInput(main, "localTime");
+        assertThat(selectedValue(assertTimeSelect(main, "localTime"))).isEmpty();
+        assertThat(main).contains("<option value=\"\">Elegí la hora</option>");
         WIRE_MOCK_SERVER.verify(getRequestedFor(urlPathEqualTo(USERS_API)).withQueryParam("role", equalTo("INSTRUCTOR"))
                 .withQueryParam("size", equalTo("50")).withQueryParam("page", equalTo("0")));
     }
@@ -471,10 +487,10 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
 
         assertThat(main).contains("Hay 3 errores en el formulario")
                 .containsPattern("<input[^>]*id=\"durationMinutes\"[^>]*value=\"0\"")
-                .containsPattern("<input[^>]*id=\"localTime\"[^>]*value=\"25:00\"")
                 .contains("value=\"&quot;&gt;&lt;b&gt;x&lt;/b&gt;\"").doesNotContain("<b>x</b>")
                 .containsPattern("<option[^>]*value=\"" + ADA_ID + "\"[^>]*selected[^>]*>")
                 .containsPattern("<option[^>]*value=\"TUESDAY\"[^>]*selected[^>]*>");
+        assertThat(selectedValue(assertTimeSelect(main, "localTime"))).isEqualTo("25:00");
     }
 
     @ParameterizedTest(name = "\"{0}\" is refused at the field and stays typed")
@@ -492,8 +508,9 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
         assertThat(main).contains("Hay 1 error en el formulario")
                 .containsPattern("<a href=\"#localTime\">Ingresá la hora de inicio con el formato HH:mm</a>")
                 .contains("<p class=\"field-error\">Ingresá la hora de inicio con el formato HH:mm</p>");
-        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("aria-invalid=\"true\"")
-                .contains("value=\"" + time + "\"");
+        String select = assertTimeSelect(main, "localTime");
+        assertThat(select).contains("aria-invalid=\"true\"");
+        assertThat(selectedValue(select)).isEqualTo(time);
         WIRE_MOCK_SERVER.verify(0, postRequestedFor(urlPathEqualTo(COURSES_API)));
     }
 
@@ -647,7 +664,6 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
                 .containsPattern("<input[^>]*id=\"title\"[^>]*value=\"Salsa\"")
                 .containsPattern("<textarea[^>]*id=\"description\"[^>]*>Nivel inicial</textarea>")
                 .containsPattern("<option[^>]*value=\"TUESDAY\"[^>]*selected[^>]*>\\s*Martes\\s*</option>")
-                .containsPattern("<input[^>]*id=\"localTime\"[^>]*value=\"22:00\"")
                 .containsPattern("<input[^>]*id=\"durationMinutes\"[^>]*value=\"60\"")
                 .containsPattern("<option[^>]*value=\"BEGINNER\"[^>]*selected[^>]*>\\s*Principiante\\s*</option>")
                 .containsPattern("<input[^>]*id=\"capacity\"[^>]*value=\"15\"")
@@ -657,7 +673,37 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
                 .contains("No se puede cambiar el profesor de un curso.")
                 .doesNotContain("id=\"professorId\"").doesNotContain("name=\"professorId\"");
         assertThat(main).containsPattern("<p>Ada Lovelace</p>");
-        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("value=\"22:00\"");
+        assertThat(selectedValue(assertTimeSelect(main, "localTime"))).isEqualTo("22:00");
+    }
+
+    @Test
+    @DisplayName("the start time is a 24-hour selector every 15 minutes from 06:00 to 23:45, with the course's "
+            + "time selected and no placeholder")
+    void editFormOffersTheTimeGrid() throws Exception {
+        stubCourseList(SALSA);
+
+        String main = mainOfGet(EDIT, logIn("ADMIN"));
+        String select = assertTimeSelect(main, "localTime");
+
+        assertThat(optionValues(select)).containsExactlyElementsOf(gridValues()).hasSize(72)
+                .startsWith("06:00", "06:15").endsWith("23:30", "23:45");
+        assertThat(selectedValue(select)).isEqualTo("22:00");
+        assertThat(select).containsPattern("<option[^>]*value=\"22:00\"[^>]*selected[^>]*>22:00</option>")
+                .containsPattern("<option[^>]*value=\"19:30\"[^>]*>19:30</option>")
+                .doesNotContain("Elegí la hora");
+        assertThat(main).contains("Elegí la hora de inicio (24 h).").doesNotContain("Formato HH:mm, por ejemplo");
+    }
+
+    @Test
+    @DisplayName("a course whose time is off the 15-minute grid keeps it as an extra selected option")
+    void editFormKeepsAnOffGridTime() throws Exception {
+        stubCourseList(courseJson(COURSE_ID, "Salsa", "ACTIVE").replace("01:00:00", "01:10:00"));
+
+        String select = assertTimeSelect(mainOfGet(EDIT, logIn("ADMIN")), "localTime");
+
+        assertThat(selectedValue(select)).isEqualTo("22:10");
+        assertThat(optionValues(select)).hasSize(73).contains("22:10");
+        assertThat(select).containsPattern("<option[^>]*value=\"22:10\"[^>]*selected[^>]*>22:10</option>");
     }
 
     @Test
@@ -668,6 +714,121 @@ class ManagementCoursesIntegrationTest extends BaseIntegrationTest {
         String main = mainOfGet(EDIT, logIn("ADMIN"));
 
         assertThat(main).doesNotContain("<script>alert(1)</script>").contains("&lt;script&gt;alert(1)&lt;/script&gt;");
+    }
+
+    // ---- edit: price section (#910) ----
+
+    private static final String PRICE_SECTION = "(?s)<section[^>]*>\\s*<h2[^>]*>Precio</h2>.*?</section>";
+
+    private static String priceSectionOf(String main) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile(PRICE_SECTION).matcher(main);
+        assertThat(matcher.find()).as("the Precio section is rendered").isTrue();
+        return matcher.group();
+    }
+
+    @Test
+    @DisplayName("the edit form has a Precio section after the form with the published price and a link to change it")
+    void editShowsThePublishedPrice() throws Exception {
+        stubCourseList(SALSA);
+        stubPricing();
+
+        MvcResult result = mockMvc.perform(get(EDIT).cookie(logIn("ADMIN"))).andExpect(status().isOk()).andReturn();
+        String main = mainOf(result.getResponse().getContentAsString());
+        String section = priceSectionOf(main);
+
+        assertThat(main.indexOf("</form>")).isPositive().isLessThan(main.indexOf(section));
+        assertThat(section).containsPattern("<dt[^>]*>Precio mensual</dt>\\s*<dd[^>]*>[^<]*25.000,50</dd>")
+                .containsPattern("<dt[^>]*>Recargo por clase individual</dt>\\s*<dd[^>]*>20 %</dd>")
+                .containsPattern("<dd[^>]*>Pesos argentinos \\(ARS\\)</dd>")
+                .containsPattern("<a[^>]*class=\"btn btn-secondary\"[^>]*href=\"" + PRICE
+                        + "\"[^>]*>\\s*Cambiar precio\\s*</a>")
+                .doesNotContain("Sin precio publicado").doesNotContain("role=\"status\"");
+        String form = main.substring(0, main.indexOf("</form>"));
+        assertThat(form).doesNotContain("Precio del curso").doesNotContain(PRICE)
+                .containsPattern("<a href=\"" + LIST + "\">Cancelar</a>")
+                .containsPattern("<button[^>]*type=\"submit\"[^>]*>\\s*Guardar cambios\\s*</button>");
+        WIRE_MOCK_SERVER.verify(getRequestedFor(urlPathEqualTo(PRICING_API)).withHeader("Authorization",
+                equalTo("Bearer " + TestAccessTokens.withRole("ADMIN"))));
+    }
+
+    @Test
+    @DisplayName("a course with no published price says so and offers to publish one")
+    void editWithoutPrice() throws Exception {
+        stubCourseList(SALSA);
+        stubProblem("GET", PRICING_API, 404, "PHYSICAL_COURSE_PRICING_NOT_FOUND");
+
+        MvcResult result = mockMvc.perform(get(EDIT).cookie(logIn("INSTRUCTOR"))).andExpect(status().isOk())
+                .andReturn();
+        String section = priceSectionOf(mainOf(result.getResponse().getContentAsString()));
+
+        assertThat(section).contains("Sin precio publicado").doesNotContain("<dl")
+                .containsPattern("href=\"" + PRICE + "\"[^>]*>\\s*Publicar precio\\s*</a>")
+                .doesNotContain("No pudimos cargar el precio");
+    }
+
+    @ParameterizedTest(name = "price API {0} {1}")
+    @CsvSource({"403, PRICING_NOT_OWNED", "500, SOMETHING_ELSE"})
+    @DisplayName("when the price cannot be read the edit form still renders with a notice and the link, and the "
+            + "API's body goes nowhere")
+    void editSurvivesAPriceFailure(int apiStatus, String code, CapturedOutput output) throws Exception {
+        stubCourseList(SALSA);
+        stubProblem("GET", PRICING_API, apiStatus, code);
+
+        MvcResult result = mockMvc.perform(get(EDIT).cookie(logIn("ADMIN"))).andExpect(status().isOk()).andReturn();
+        String main = mainOf(result.getResponse().getContentAsString());
+        String section = priceSectionOf(main);
+
+        assertThat(main).containsPattern("<input[^>]*id=\"title\"[^>]*value=\"Salsa\"")
+                .containsPattern("<button[^>]*type=\"submit\"[^>]*>\\s*Guardar cambios\\s*</button>");
+        assertThat(section).containsPattern(ALERT_WARNING + "No pudimos cargar el precio en este momento.</p>")
+                .containsPattern("href=\"" + PRICE + "\"[^>]*>\\s*Ver precio\\s*</a>")
+                .doesNotContain("<dl").doesNotContain("Sin precio publicado");
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("secret-detail").doesNotContain(code);
+        assertThat(output.getAll()).doesNotContain("secret-detail");
+    }
+
+    @Test
+    @DisplayName("the creation form has no Precio section and never asks for a price")
+    void newFormHasNoPriceSection() throws Exception {
+        stubAda();
+
+        String main = mainOfGet(NEW, logIn("ADMIN"));
+
+        assertThat(main).doesNotContain("Precio").doesNotContain("course-price-heading").doesNotContain("<section");
+        WIRE_MOCK_SERVER.verify(0, anyRequestedFor(urlPathEqualTo(PRICING_API)));
+    }
+
+    @Test
+    @DisplayName("the edit form shown again after a validation error keeps the Precio section")
+    void editErrorKeepsThePriceSection() throws Exception {
+        stubCourseList(SALSA);
+        stubPricing();
+
+        MvcResult result = mockMvc.perform(submission(post(EDIT), logIn("ADMIN"), "capacity", "0")).andReturn();
+        String main = mainOf(result.getResponse().getContentAsString());
+
+        assertThat(main).contains("Hay 1 error en el formulario");
+        assertThat(priceSectionOf(main)).contains("25.000,50")
+                .containsPattern("href=\"" + PRICE + "\"[^>]*>\\s*Cambiar precio\\s*</a>");
+    }
+
+    @Test
+    @DisplayName("the edit form shown again after the API refuses the change keeps the Precio section, and a "
+            + "successful save does not read the price")
+    void editRefusalKeepsThePriceSectionAndSaveSkipsIt() throws Exception {
+        stubCourseList(SALSA);
+        stubPricing();
+        Cookie session = logIn("ADMIN");
+
+        stubProblem("PATCH", COURSE_API, 409, "COURSE_HAS_ACTIVE_ASSIGNMENTS");
+        MvcResult refused = mockMvc.perform(submission(post(EDIT), session, "status", "INACTIVE")).andReturn();
+        assertThat(refused.getResponse().getStatus()).isEqualTo(409);
+        assertThat(priceSectionOf(mainOf(refused.getResponse().getContentAsString()))).contains("25.000,50");
+        WIRE_MOCK_SERVER.verify(1, getRequestedFor(urlPathEqualTo(PRICING_API)));
+
+        stubUpdated();
+        mockMvc.perform(submission(post(EDIT), session, "status", "ACTIVE")).andExpect(status().is3xxRedirection());
+        WIRE_MOCK_SERVER.verify(1, getRequestedFor(urlPathEqualTo(PRICING_API)));
     }
 
     @Test

@@ -3,7 +3,7 @@
       th:replace="~{fragments/management :: page('Precio del curso', 'cursos-presenciales', ~{::main-content})}">
 <body>
 <th:block th:fragment="main-content">
-<div class="max-w-xl">
+<div>
     <p class="mb-4"><a th:href="@{/gestion/cursos-presenciales}">Volver a los cursos</a></p>
 
     <h1 class="mb-2">Precio de <span th:text="${pricing.courseTitle()}">Salsa</span></h1>
@@ -47,8 +47,10 @@
           th:object="${form}" method="post" novalidate class="card space-y-4">
         <div th:replace="~{fragments/components :: errorSummary(${ {'monthlyPrice':'monthlyPrice', 'individualSurchargePercent':'individualSurchargePercent', 'individualSurchargePercentPositive':'individualSurchargePercent', 'reason':'reason'} })}"></div>
 
-        <div th:replace="~{fragments/components :: field('monthlyPrice', 'Precio mensual (ARS)', 'text', 'monthlyPrice', 'off', *{monthlyPrice}, 'Cero o más, con hasta dos decimales. Por ejemplo 25000,50.', ${!#fields.hasErrors('*')}, ${#fields.errors('monthlyPrice')})}"></div>
-        <div th:replace="~{fragments/components :: field('individualSurchargePercent', 'Recargo por clase individual (%)', 'text', 'individualSurchargePercent', 'off', *{individualSurchargePercent}, 'Porcentaje que se suma cuando se compra una sola clase. Debe ser mayor a cero. Por ejemplo 20.', false, ${#fields.errors('individualSurchargePercent*')})}"></div>
+        <div class="grid gap-4 md:grid-cols-2">
+            <div th:replace="~{fragments/components :: field('monthlyPrice', 'Precio mensual (ARS)', 'text', 'monthlyPrice', 'off', *{monthlyPrice}, 'Cero o más, con hasta dos decimales. Por ejemplo 25000,50.', ${!#fields.hasErrors('*')}, ${#fields.errors('monthlyPrice')})}"></div>
+            <div th:replace="~{fragments/components :: field('individualSurchargePercent', 'Recargo por clase individual (%)', 'text', 'individualSurchargePercent', 'off', *{individualSurchargePercent}, 'Porcentaje que se suma cuando se compra una sola clase. Debe ser mayor a cero. Por ejemplo 20.', false, ${#fields.errors('individualSurchargePercent*')})}"></div>
+        </div>
         <div th:replace="~{fragments/components :: textareaField('reason', 'Motivo del cambio', 'reason', *{reason}, 3, 'Queda registrado en el historial de cambios. Hasta 500 caracteres.', ${#fields.errors('reason')})}"></div>
 
         <div class="flex items-center gap-4">
