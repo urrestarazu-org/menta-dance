@@ -60,6 +60,7 @@ public class AdminUsersApiAdapter implements AdminUsersApiClient {
 
     private static final String USERS_ENDPOINT = "/api/v1/admin/users";
     private static final String ROLE_ENDPOINT = USERS_ENDPOINT + "/{userId}/role";
+    private static final String PROFILE_ENDPOINT = USERS_ENDPOINT + "/{userId}/profile";
     private static final String EMAIL_TAKEN_CODE = "EMAIL_ALREADY_REGISTERED";
     private static final String USER_NOT_FOUND_CODE = "USER_NOT_FOUND";
     private static final String LAST_ADMIN_CODE = "LAST_ADMIN_CANNOT_BE_DEMOTED";
@@ -159,6 +160,28 @@ public class AdminUsersApiAdapter implements AdminUsersApiClient {
     }
 
     @Override
+    public UserSummary updateProfile(String accessToken, String userId, String firstName, String lastName) {
+        try {
+            UserWire wire = webClient.patch()
+                    .uri(PROFILE_ENDPOINT, userId)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(new UpdateProfileWire(firstName, lastName))
+                    .exchangeToMono(this::readProfileChange)
+                    .timeout(properties.getTimeout())
+                    .block();
+            return toDomain(wire);
+        } catch (UserNotFoundException | UserIsDemoException | InvalidRequestException
+                 | ServiceUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // Class name only: nothing from the request (headers, names) or the response may reach a log.
+            log.warn("Auth API profile change call failed: {}", e.getClass().getSimpleName());
+            throw new ServiceUnavailableException("Auth API unavailable", e);
+        }
+    }
+
+    @Override
     public IssuedPasswordReset issuePasswordReset(String accessToken, String userId, PasswordResetDelivery delivery) {
         try {
             PasswordResetWire wire = webClient.post()
@@ -242,6 +265,24 @@ public class AdminUsersApiAdapter implements AdminUsersApiClient {
         }
         return response.releaseBody().then(Mono.error(status == HttpStatus.BAD_REQUEST.value()
                 ? new InvalidRequestException("Auth API rejected the role change")
+                : unavailable("answered " + status)));
+    }
+
+    /** Only a 200 is success; the typed failures need their code, any other error body is released unread. */
+    private Mono<UserWire> readProfileChange(ClientResponse response) {
+        int status = response.statusCode().value();
+        if (status == HttpStatus.OK.value()) {
+            return response.bodyToMono(UserWire.class);
+        }
+        if (status == HttpStatus.NOT_FOUND.value()) {
+            return failWhenCodeIs(response, USER_NOT_FOUND_CODE,
+                    new UserNotFoundException("Auth API: the account does not exist"));
+        }
+        if (status == HttpStatus.CONFLICT.value()) {
+            return failWhenCodeIs(response, USER_IS_DEMO_CODE, new UserIsDemoException("Auth API: demo account"));
+        }
+        return response.releaseBody().then(Mono.error(status == HttpStatus.BAD_REQUEST.value()
+                ? new InvalidRequestException("Auth API rejected the profile change")
                 : unavailable("answered " + status)));
     }
 
@@ -388,6 +429,15 @@ public class AdminUsersApiAdapter implements AdminUsersApiClient {
 
     /** Request body of the role change, as {@code ChangeUserRoleRequest} in {@code auth-v1.yaml} names it. */
     private record ChangeRoleWire(String role) {
+    }
+
+    /** Request body of the name change, as {@code UpdateUserProfileRequest} in {@code auth-v1.yaml} names it. */
+    private record UpdateProfileWire(String firstName, String lastName) {
+
+        @Override
+        public String toString() {
+            return "UpdateProfileWire[firstName=***, lastName=***]";
+        }
     }
 
     /** Request body of the password reset, as {@code AdminPasswordResetRequest} in {@code auth-v1.yaml} names it. */

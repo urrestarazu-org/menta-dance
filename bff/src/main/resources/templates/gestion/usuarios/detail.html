@@ -14,6 +14,12 @@
 <div th:if="${roleChangeError}" class="mb-4">
     <div th:replace="~{fragments/components :: alert('error', ${roleChangeError})}"></div>
 </div>
+<div th:if="${profileUpdated}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('success', ${profileUpdated})}"></div>
+</div>
+<div th:if="${profileError}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('error', ${profileError})}"></div>
+</div>
 <div th:if="${passwordResetSent}" class="mb-4">
     <div th:replace="~{fragments/components :: alert('success', ${passwordResetSent})}"></div>
 </div>
@@ -22,7 +28,14 @@
 </div>
 
 <section class="card mb-6" aria-labelledby="account-heading">
-    <h2 id="account-heading" class="mb-4">Datos de la cuenta</h2>
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <h2 id="account-heading">Datos de la cuenta</h2>
+        <div class="flex flex-wrap items-center gap-2">
+            <a th:unless="${user.demo()}" th:href="${listState.editUrl(user.id())}" class="btn btn-secondary"
+               aria-label="Editar nombre y apellido">Editar</a>
+            <!--/* #912: «Cambiar email» goes here, next to «Editar». */-->
+        </div>
+    </div>
     <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-[max-content_1fr]">
         <dt class="font-semibold">Nombre y apellido</dt>
         <dd class="m-0" th:text="${user.displayName()}">Ada Lovelace</dd>

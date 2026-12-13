@@ -168,6 +168,8 @@ import com.menta.bff.application.usecase.UpdateCourseSessionUseCase;
 import com.menta.bff.application.usecase.UpdateCourseSessionUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateManagedCourseUseCase;
 import com.menta.bff.application.usecase.UpdateManagedCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateUserProfileUseCase;
+import com.menta.bff.application.usecase.UpdateUserProfileUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateVirtualCourseUseCase;
 import com.menta.bff.application.usecase.UpdateVirtualCourseUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateVirtualLessonUseCase;
@@ -391,6 +393,11 @@ public class UseCaseConfig {
     public ChangeUserRoleUseCase changeUserRoleUseCase(
             AdminUsersApiClient adminUsersApiClient, AccessTokenClaimsReader accessTokenClaimsReader) {
         return new ChangeUserRoleUseCaseImpl(adminUsersApiClient, accessTokenClaimsReader);
+    }
+
+    @Bean
+    public UpdateUserProfileUseCase updateUserProfileUseCase(AdminUsersApiClient adminUsersApiClient) {
+        return new UpdateUserProfileUseCaseImpl(adminUsersApiClient);
     }
 
     /**

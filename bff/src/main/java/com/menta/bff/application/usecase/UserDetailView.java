@@ -12,6 +12,8 @@ import java.util.List;
  * @param id              account identifier, normalized
  * @param email           account email
  * @param displayName     first and last name, or {@code "Sin nombre"}
+ * @param firstName       trimmed first name for the edit form, empty when the account has none
+ * @param lastName        trimmed last name for the edit form, empty when the account has none
  * @param role            account role
  * @param status          account status
  * @param demo            whether it is a demo account
@@ -26,6 +28,8 @@ public record UserDetailView(
         String id,
         String email,
         String displayName,
+        String firstName,
+        String lastName,
         UserRole role,
         UserStatus status,
         boolean demo,
@@ -61,7 +65,8 @@ public record UserDetailView(
     }
 
     static UserDetailView of(Outcome outcome) {
-        return new UserDetailView(outcome, null, null, null, null, null, false, false, null, null, null, List.of());
+        return new UserDetailView(
+                outcome, null, null, null, null, null, null, null, false, false, null, null, null, List.of());
     }
 
     /** Whether the page offers the two password actions. */

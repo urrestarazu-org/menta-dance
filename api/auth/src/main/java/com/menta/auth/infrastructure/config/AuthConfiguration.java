@@ -15,6 +15,7 @@ import com.menta.auth.application.port.in.RequestPasswordResetUseCase;
 import com.menta.auth.application.port.in.ResendActivationUseCase;
 import com.menta.auth.application.port.in.ResetPasswordUseCase;
 import com.menta.auth.application.port.in.ResolveUserDisplayNamesUseCase;
+import com.menta.auth.application.port.in.UpdateUserProfileUseCase;
 import com.menta.auth.application.port.in.ValidateActivationTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
 import com.menta.auth.application.port.out.AccountTokenLinkBuilder;
@@ -57,6 +58,7 @@ import com.menta.auth.application.usecase.RequestPasswordResetUseCaseImpl;
 import com.menta.auth.application.usecase.ResendActivationUseCaseImpl;
 import com.menta.auth.application.usecase.ResetPasswordUseCaseImpl;
 import com.menta.auth.application.usecase.ResolveUserDisplayNamesUseCaseImpl;
+import com.menta.auth.application.usecase.UpdateUserProfileUseCaseImpl;
 import com.menta.auth.application.usecase.ValidateActivationTokenUseCaseImpl;
 import com.menta.auth.domain.repository.UserRepository;
 import com.menta.auth.infrastructure.activation.AesGcmActivationDeliveryCipher;
@@ -85,6 +87,7 @@ import com.menta.auth.infrastructure.transaction.TransactionalRegisterUserUseCas
 import com.menta.auth.infrastructure.transaction.TransactionalRequestPasswordResetUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalResendActivationUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalResetPasswordUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalUpdateUserProfileUseCase;
 import jakarta.annotation.PostConstruct;
 import java.time.Duration;
 import java.util.Set;
@@ -576,6 +579,22 @@ public class AuthConfiguration {
             clock
         );
         return new TransactionalChangeUserRoleUseCase(implementation);
+    }
+
+    /**
+     * #917: an administrator changes the first and last name of a user; the update and its audit entry share one
+     * transaction.
+     */
+    @Bean
+    public UpdateUserProfileUseCase updateUserProfileUseCase(
+        UserAdminRepository userAdminRepository,
+        UserRepository userRepository,
+        UserAuditRepository userAuditRepository,
+        Clock clock
+    ) {
+        return new TransactionalUpdateUserProfileUseCase(
+            new UpdateUserProfileUseCaseImpl(userAdminRepository, userRepository, userAuditRepository, clock)
+        );
     }
 
     /**

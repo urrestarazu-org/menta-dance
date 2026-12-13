@@ -945,6 +945,89 @@ paths:
                 detail: No se puede quitar el rol de administrador al último administrador activo.
                 code: LAST_ADMIN_CANNOT_BE_DEMOTED
 
+  /api/v1/admin/users/{userId}/profile:
+    patch:
+      tags: [Administración de usuarios]
+      summary: Cambiar el nombre y apellido de un usuario
+      description: |
+        Reemplaza el nombre y el apellido del usuario (#917), con las mismas reglas que el alta de cuenta: ambos
+        obligatorios, sin espacios en los extremos (se recortan) y de hasta 100 caracteres. El teléfono y la fecha de
+        nacimiento no se tocan. Una cuenta sin nombre («Sin nombre») recibe uno.
+
+        El nombre no forma parte del access token, así que este cambio **no cierra sesiones** ni toca la
+        `token_version`, la contraseña, el rol ni el estado.
+
+        Cada cambio real se audita (`PROFILE_CHANGED`) en la misma transacción: quién, cuándo, el nombre anterior
+        (`null` si no tenía) y el nuevo, ambos como `<nombre> <apellido>` en `previousValue` y `newValue`. Enviar el
+        nombre que la cuenta ya tiene (tras recortar) es un no-op idempotente: responde `200` con el usuario sin
+        escribir ni auditar.
+
+        Las cuentas de demostración se rechazan con `409 USER_IS_DEMO`, como el resto de las acciones de
+        administración sobre ellas. Un administrador puede cambiar su propio nombre.
+      operationId: updateUserProfile
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserProfileRequest'
+      responses:
+        '200':
+          description: El usuario con su nombre actual.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserSummary'
+        '400':
+          description: >-
+            Cuerpo inválido o ilegible (JSON mal formado), nombre o apellido ausente, en blanco o de más de 100
+            caracteres, o `userId` que no es un UUID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: La solicitud contiene datos inválidos.
+                code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          description: El usuario no existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/user_not_found
+                title: Not Found
+                status: 404
+                detail: El usuario no existe.
+                code: USER_NOT_FOUND
+        '409':
+          description: Es una cuenta de demostración.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/user_is_demo
+                title: Conflict
+                status: 409
+                detail: Las cuentas de demostración no admiten cambiar el nombre.
+                code: USER_IS_DEMO
+
   /api/v1/admin/users/{userId}:
     get:
       tags: [Administración de usuarios]
@@ -956,8 +1039,9 @@ paths:
 
         Cada entrada nombra a quien hizo el cambio por su email (`actorEmail`), o `null` si esa cuenta ya no existe.
         Nunca se exponen ids de otros usuarios, hashes de contraseña, tokens ni el sobre de entrega. Las acciones
-        posibles son `USER_CREATED`, `ROLE_CHANGED` y `PASSWORD_RESET_ISSUED` (en este último, `newValue` es
-        `<delivery>:<kind>`, por ejemplo `LINK:PASSWORD_RESET`); un cliente debe tolerar acciones nuevas.
+        posibles son `USER_CREATED`, `ROLE_CHANGED`, `PASSWORD_RESET_ISSUED` (en este, `newValue` es
+        `<delivery>:<kind>`, por ejemplo `LINK:PASSWORD_RESET`) y `PROFILE_CHANGED` (nombre anterior y nuevo, como
+        `<nombre> <apellido>`); un cliente debe tolerar acciones nuevas.
 
         La respuesta lleva `Cache-Control: no-store`: contiene datos personales de un tercero.
       operationId: getAdminUserDetail
@@ -1361,6 +1445,22 @@ components:
       enum: [PENDING_ACTIVATION, ACTIVE, INACTIVE, SUSPENDED, LOCKED]
       example: ACTIVE
 
+    UpdateUserProfileRequest:
+      type: object
+      description: Nombre y apellido nuevos; las mismas reglas que el alta de cuenta.
+      required: [firstName, lastName]
+      properties:
+        firstName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Ada
+        lastName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Lovelace
+
     ChangeUserRoleRequest:
       type: object
       required: [role]
@@ -1415,14 +1515,14 @@ components:
       properties:
         action:
           type: string
-          description: '`USER_CREATED`, `ROLE_CHANGED` o `PASSWORD_RESET_ISSUED`; puede haber acciones nuevas.'
+          description: '`USER_CREATED`, `ROLE_CHANGED`, `PASSWORD_RESET_ISSUED` o `PROFILE_CHANGED`; puede haber acciones nuevas.'
           example: ROLE_CHANGED
         previousValue:
           type: [string, 'null']
-          description: Valor anterior (por ejemplo el rol), o `null`.
+          description: Valor anterior (por ejemplo el rol o, en `PROFILE_CHANGED`, el nombre completo), o `null`.
         newValue:
           type: [string, 'null']
-          description: Valor nuevo; en `PASSWORD_RESET_ISSUED` es `<delivery>:<kind>`. Nunca un token.
+          description: Valor nuevo; en `PASSWORD_RESET_ISSUED` es `<delivery>:<kind>` y en `PROFILE_CHANGED` el nombre completo `<nombre> <apellido>`. Nunca un token.
         actorEmail:
           type: [string, 'null']
           format: email
