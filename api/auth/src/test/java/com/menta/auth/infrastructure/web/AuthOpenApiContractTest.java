@@ -89,6 +89,7 @@ class AuthOpenApiContractTest {
     private static final String LIST_USERS = "GET /api/v1/admin/users";
     private static final String CREATE_USER = "POST /api/v1/admin/users";
     private static final String CHANGE_ROLE = "PATCH /api/v1/admin/users/{userId}/role";
+    private static final String CHANGE_PROFILE = "PATCH /api/v1/admin/users/{userId}/profile";
     private static final String USER_DETAIL = "GET /api/v1/admin/users/{userId}";
     private static final String PASSWORD_RESET_BY_ADMIN = "POST /api/v1/admin/users/{userId}/password-reset";
     private static final Set<String> VALIDATION_REQUIRED = Set.of("NotNull", "NotBlank", "NotEmpty");
@@ -332,6 +333,9 @@ class AuthOpenApiContractTest {
             "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,EMAIL_ALREADY_REGISTERED");
         expect(expected, CHANGE_ROLE, "200,400,401,403,404,409",
             "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,USER_NOT_FOUND,LAST_ADMIN_CANNOT_BE_DEMOTED");
+        // #917: a demo account is 409 USER_IS_DEMO; invalid names are 400.
+        expect(expected, CHANGE_PROFILE, "200,400,401,403,404,409",
+            "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,USER_NOT_FOUND,USER_IS_DEMO");
         expect(expected, USER_DETAIL, "200,400,401,403,404",
             "INVALID_REQUEST,AUTHENTICATION_REQUIRED,ACCESS_DENIED,USER_NOT_FOUND");
         // #911: 200 for LINK, 202 for EMAIL; demo and frozen accounts are 409 with their own codes.

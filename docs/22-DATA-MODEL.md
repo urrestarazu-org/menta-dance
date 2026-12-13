@@ -29,7 +29,9 @@ como valor y se validan mediante puertos; no se crean FKs ni `JOIN`s cruzados.
   `previous_value` nulo y el rol inicial en `new_value`, y `PASSWORD_RESET_ISSUED`
   (#911, el admin generó el restablecimiento de contraseña), con `previous_value`
   nulo y `<delivery>:<kind>` en `new_value` (por ejemplo `LINK:PASSWORD_RESET`);
-  nunca el token. El detalle de una cuenta (`GET /api/v1/admin/users/{userId}`,
+  nunca el token, y `PROFILE_CHANGED` (#917, el admin cambió el nombre y apellido),
+  con el nombre completo `<nombre> <apellido>` anterior (nulo si no tenía) y nuevo
+  (hasta 201 caracteres, dentro de los 255 de las columnas: sin migración). El detalle de una cuenta (`GET /api/v1/admin/users/{userId}`,
   #911) lee sus últimas 20 entradas por `idx_auth_user_audit_user`, de la más
   nueva a la más vieja. El rollback del operador
   es `V29_1`, fuera de `db/migration`.

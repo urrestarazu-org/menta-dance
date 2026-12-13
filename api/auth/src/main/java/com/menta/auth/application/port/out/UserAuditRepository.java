@@ -24,6 +24,13 @@ public interface UserAuditRepository {
     String PASSWORD_RESET_ISSUED = "PASSWORD_RESET_ISSUED";
 
     /**
+     * Action recorded when an administrator changes the first and last name of a user (#917). Previous and new
+     * values are the full name, {@code <firstName> <lastName>} (up to 201 characters, within the 255 of the
+     * columns); the previous value is {@code null} for an account that had no name.
+     */
+    String PROFILE_CHANGED = "PROFILE_CHANGED";
+
+    /**
      * Records one audit entry. MUST participate in the caller's transaction so the entry commits with the change
      * it describes.
      *

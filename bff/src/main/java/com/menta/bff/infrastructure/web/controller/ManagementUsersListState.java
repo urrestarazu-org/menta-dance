@@ -56,6 +56,16 @@ public record ManagementUsersListState(UserRole role, String text, Integer page)
         return withState(UriComponentsBuilder.fromPath(LIST_PATH + "/{id}"), "filterRole", variables);
     }
 
+    /** The edit page of an account's name (#917) with this state; a non-UUID id yields the list. */
+    public String editUrl(String id) {
+        if (id == null || !UUID_FORMAT.matcher(id).matches()) {
+            return listUrl();
+        }
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("id", id);
+        return withState(UriComponentsBuilder.fromPath(LIST_PATH + "/{id}/editar"), "filterRole", variables);
+    }
+
     /** The role filter for a hidden field: its name, or empty. */
     public String filterRoleValue() {
         return role == null ? "" : role.name();

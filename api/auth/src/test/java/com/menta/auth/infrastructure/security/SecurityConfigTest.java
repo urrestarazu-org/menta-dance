@@ -560,6 +560,8 @@ class SecurityConfigTest {
         "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/role";
     private static final String ADMIN_USER_DETAIL_URL =
         "/api/v1/admin/users/00000000-0000-0000-0000-000000000001";
+    private static final String ADMIN_USER_PROFILE_URL =
+        "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/profile";
     private static final String ADMIN_USER_PASSWORD_RESET_URL =
         "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/password-reset";
 
@@ -650,6 +652,23 @@ class SecurityConfigTest {
             .andExpect(status().isForbidden());
     }
 
+    /** #917: changing the name of another user is as sensitive as changing their role. */
+    @Test
+    void an_unauthenticated_patch_of_the_admin_user_profile_route_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(patch(ADMIN_USER_PROFILE_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INSTRUCTOR", "STUDENT", "RECEPTIONIST"})
+    void a_non_admin_patch_of_the_admin_user_profile_route_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(patch(ADMIN_USER_PROFILE_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
     @Test
     void an_admin_reaches_the_admin_user_routes_past_the_security_layer() throws Exception {
         MockMvc mockMvc = buildSecurityFilterChainMockMvc();
@@ -661,6 +680,8 @@ class SecurityConfigTest {
         mockMvc.perform(patch(ADMIN_USER_ROLE_URL).with(user("admin").roles("ADMIN")))
             .andExpect(status().isNotFound());
         mockMvc.perform(post(ADMIN_USER_PASSWORD_RESET_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(patch(ADMIN_USER_PROFILE_URL).with(user("admin").roles("ADMIN")))
             .andExpect(status().isNotFound());
         mockMvc.perform(get(ADMIN_USER_DETAIL_URL).with(user("admin").roles("ADMIN")))
             .andExpect(status().isNotFound());

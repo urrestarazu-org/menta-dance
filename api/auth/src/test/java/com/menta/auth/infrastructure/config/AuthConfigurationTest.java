@@ -21,6 +21,7 @@ import com.menta.auth.application.port.in.RequestPasswordResetUseCase;
 import com.menta.auth.application.port.in.ResendActivationUseCase;
 import com.menta.auth.application.port.in.ResetPasswordUseCase;
 import com.menta.auth.application.port.in.ResolveUserDisplayNamesUseCase;
+import com.menta.auth.application.port.in.UpdateUserProfileUseCase;
 import com.menta.auth.application.port.in.ValidateActivationTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
 import com.menta.auth.application.port.out.AccountTokenLinkBuilder;
@@ -76,6 +77,7 @@ import com.menta.auth.infrastructure.transaction.TransactionalRegisterUserUseCas
 import com.menta.auth.infrastructure.transaction.TransactionalRequestPasswordResetUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalResendActivationUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalResetPasswordUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalUpdateUserProfileUseCase;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.Environment;
@@ -269,6 +271,16 @@ class AuthConfigurationTest {
         );
 
         assertThat(useCase).isInstanceOf(TransactionalChangeUserRoleUseCase.class);
+    }
+
+    @Test
+    void wires_the_update_user_profile_use_case_bean() {
+        UpdateUserProfileUseCase useCase = configuration.updateUserProfileUseCase(
+            mock(UserAdminRepository.class), mock(UserRepository.class), mock(UserAuditRepository.class),
+            mock(Clock.class)
+        );
+
+        assertThat(useCase).isInstanceOf(TransactionalUpdateUserProfileUseCase.class);
     }
 
     @Test

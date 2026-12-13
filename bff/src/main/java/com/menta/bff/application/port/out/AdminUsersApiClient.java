@@ -12,7 +12,8 @@ import com.menta.bff.application.dto.UserSummary;
 /**
  * Port for the administrator's accounts endpoints of the Auth API ({@code /api/v1/admin/users}): the list
  * ({@code GET}), the creation of staff accounts ({@code POST}), the change of an account's role
- * ({@code PATCH /{userId}/role}) and the password reset ({@code POST /{userId}/password-reset}).
+ * ({@code PATCH /{userId}/role}), the change of its name ({@code PATCH /{userId}/profile}) and the password
+ * reset ({@code POST /{userId}/password-reset}).
  *
  * <p>The calls are authenticated with the administrator's access token, which only ever travels in the
  * {@code Authorization} header: it is never logged nor put in an exception message. Neither are the
@@ -84,6 +85,25 @@ public interface AdminUsersApiClient {
     UserSummary changeRole(String accessToken, String userId, UserRole role);
 
     /**
+     * Changes the first and last name of an account ({@code PATCH /api/v1/admin/users/{userId}/profile}, #917).
+     * The API audits a real change and closes no session; sending the names the account already has is an
+     * idempotent {@code 200}. The identifier travels as one encoded path segment.
+     *
+     * @param accessToken caller's access token
+     * @param userId      identifier of the account, already validated as a UUID by the caller
+     * @param firstName   new given name, already trimmed and non-blank
+     * @param lastName    new family name, already trimmed and non-blank
+     * @return the account as it is after the call
+     * @throws UserNotFoundException       if the account does not exist (404 {@code USER_NOT_FOUND})
+     * @throws UserIsDemoException         if it is a demo account (409 {@code USER_IS_DEMO})
+     * @throws InvalidRequestException     if the upstream rejects the request (400)
+     * @throws ServiceUnavailableException for any other failure: timeout, transport error, 401, 403, 429, 5xx,
+     *                                     any other 404 or 409, any status but 200, or a 200 without a usable
+     *                                     account. The call is idempotent, so repeating it is harmless
+     */
+    UserSummary updateProfile(String accessToken, String userId, String firstName, String lastName);
+
+    /**
      * Lets the owner of an account choose a new password ({@code POST /api/v1/admin/users/{userId}/password-reset},
      * #911): the API emails the usual link, or returns a single-use link once for the administrator to hand over.
      * An active account gets a password-reset link and a pending one an activation link. The identifier travels as
@@ -126,7 +146,10 @@ public interface AdminUsersApiClient {
         }
     }
 
-    /** The account is a demo account, which never gets a password reset (409 {@code USER_IS_DEMO}). */
+    /**
+     * The account is a demo account, which admits neither a password reset nor a name change (409
+     * {@code USER_IS_DEMO}).
+     */
     class UserIsDemoException extends RuntimeException {
         public UserIsDemoException(String message) {
             super(message);
