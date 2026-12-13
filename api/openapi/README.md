@@ -68,7 +68,7 @@ Los contratos son **OpenAPI 3.1**, no 3.0. La diferencia que más se cuela es la
 | Campo que admite `null` | `type: ["string", "null"]` | `type: string` + `nullable: true` |
 | Enum que admite `null` | `type: ["string", "null"]` y `enum: [A, B, null]` | `nullable: true` junto al `enum` |
 
-El error se ve como `Property `nullable` is not expected here`.
+El error se ve como ``Property `nullable` is not expected here``.
 
 Dos warnings son esperados y aceptados:
 
