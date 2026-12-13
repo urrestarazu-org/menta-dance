@@ -1,5 +1,6 @@
 package com.menta.auth.infrastructure.web.controller;
 
+import com.menta.auth.domain.exception.DemoUserProfileNotEditableException;
 import com.menta.auth.domain.exception.EmailAlreadyRegisteredException;
 import com.menta.auth.domain.exception.LastAdminCannotBeDemotedException;
 import com.menta.auth.domain.exception.UserIsDemoException;
@@ -52,6 +53,15 @@ public class AdminUserExceptionHandler {
     ResponseEntity<ProblemDetail> userIsDemo(UserIsDemoException exception) {
         return ProblemDetails.response(
             HttpStatus.CONFLICT, "Las cuentas de demostración no admiten restablecer la contraseña.",
+            exception.getErrorCode()
+        );
+    }
+
+    /** The more specific type wins over {@link UserIsDemoException}: same code, wording for the name edit. */
+    @ExceptionHandler(DemoUserProfileNotEditableException.class)
+    ResponseEntity<ProblemDetail> demoProfileNotEditable(DemoUserProfileNotEditableException exception) {
+        return ProblemDetails.response(
+            HttpStatus.CONFLICT, "Las cuentas de demostración no admiten cambiar el nombre.",
             exception.getErrorCode()
         );
     }

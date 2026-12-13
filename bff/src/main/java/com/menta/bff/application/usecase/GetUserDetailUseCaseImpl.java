@@ -31,6 +31,7 @@ public class GetUserDetailUseCaseImpl implements GetUserDetailUseCase {
     private static final String ROLE_CHANGED = "ROLE_CHANGED";
     private static final String USER_CREATED = "USER_CREATED";
     private static final String PASSWORD_RESET_ISSUED = "PASSWORD_RESET_ISSUED";
+    private static final String PROFILE_CHANGED = "PROFILE_CHANGED";
     private static final Locale AR = Locale.forLanguageTag("es-AR");
     private static final DateTimeFormatter DAY_FORMAT = DateTimeFormatter.ofPattern("d 'de' MMMM 'de' yyyy", AR);
     private static final DateTimeFormatter MOMENT_FORMAT =
@@ -60,7 +61,8 @@ public class GetUserDetailUseCaseImpl implements GetUserDetailUseCase {
 
     private UserDetailView toView(String id, UserDetail user) {
         ZonedDateTime createdAt = user.createdAt().atZone(displayZone);
-        return new UserDetailView(Outcome.FOUND, id, user.email(), displayName(user), user.role(), user.status(),
+        return new UserDetailView(Outcome.FOUND, id, user.email(), displayName(user), strip(user.firstName()),
+                strip(user.lastName()), user.role(), user.status(),
                 user.demo(), user.mustSetPassword(), createdAt.toLocalDate(), DAY_FORMAT.format(createdAt),
                 passwordActions(user), user.history().stream().map(this::toRow).toList());
     }
@@ -74,6 +76,10 @@ public class GetUserDetailUseCaseImpl implements GetUserDetailUseCase {
         }
         return user.status() == UserStatus.PENDING_ACTIVATION
                 ? PasswordActions.ACTIVATION : PasswordActions.NONE_STATUS;
+    }
+
+    private static String strip(String name) {
+        return name == null ? "" : name.strip();
     }
 
     private static String displayName(UserDetail user) {
@@ -95,6 +101,7 @@ public class GetUserDetailUseCaseImpl implements GetUserDetailUseCase {
             case ROLE_CHANGED -> "Cambio de rol";
             case PASSWORD_RESET_ISSUED -> "Restablecimiento de contraseña";
             case USER_CREATED -> "Alta de la cuenta";
+            case PROFILE_CHANGED -> "Cambio de nombre";
             default -> action;
         };
     }
@@ -104,6 +111,8 @@ public class GetUserDetailUseCaseImpl implements GetUserDetailUseCase {
             case ROLE_CHANGED -> roleLabel(entry.previousValue()) + " → " + roleLabel(entry.newValue());
             case USER_CREATED -> "Rol inicial: " + roleLabel(entry.newValue());
             case PASSWORD_RESET_ISSUED -> passwordResetDetail(entry.newValue());
+            case PROFILE_CHANGED -> (entry.previousValue() == null ? NO_NAME : entry.previousValue()) + " → "
+                    + (entry.newValue() == null ? "—" : entry.newValue());
             default -> rawDetail(entry.previousValue(), entry.newValue());
         };
     }

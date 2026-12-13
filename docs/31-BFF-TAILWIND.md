@@ -386,15 +386,18 @@ literal `/gestion/usuarios/nuevo` (alta) es un mapeo más específico y sigue ga
 - **Datos de la cuenta** (`<h2>`): nombre y apellido (o "Sin nombre"), rol, estado con el mismo badge del listado y
   alta en la zona de la academia. Si el titular todavía no eligió su contraseña: "La persona todavía no eligió su
   contraseña."; si es demo: "Cuenta de demostración.".
+  Junto al `<h2>` está «Editar» (enlace con aspecto de botón, `aria-label` «Editar nombre y apellido», no se ofrece en
+  cuentas demo) hacia la pantalla de edición (abajo); ahí queda el lugar de «Cambiar email» (#912).
 - **Rol** (`<h2>`): el formulario de cambio de rol (abajo).
 - **Contraseña** (`<h2>`): "La persona elige su propia contraseña; tú nunca la conoces." y acciones según el estado,
   para no ofrecer nunca algo que la API rechazaría: `ACTIVE`, **Enviar por correo** y **Generar enlace**;
   `PENDING_ACTIVATION`, **Reenviar correo de activación** y **Generar enlace de activación**; demo, `INACTIVE`,
   `SUSPENDED` o `LOCKED`, ningún botón y una explicación ("No disponible: …").
 - **Historial de la cuenta** (`<h2>`): tabla con `<caption>` y encabezados `scope="col"` Fecha (zona de la academia,
-  `<time datetime>` en UTC), Acción ("Cambio de rol", "Restablecimiento de contraseña", "Alta de la cuenta"; una acción
+  `<time datetime>` en UTC), Acción ("Cambio de rol", "Cambio de nombre", "Restablecimiento de contraseña", "Alta de la cuenta"; una acción
   desconocida se muestra tal cual, escapada), Detalle ("Alumno/a → Profesor/a" con las etiquetas de rol; "Por correo" o
-  "Con enlace", más " de activación" si fue de activación; "Rol inicial: …" en el alta) y Quién (email del actor o
+  "Con enlace", más " de activación" si fue de activación; "Nombre anterior → nombre nuevo", con "Sin nombre" si no
+  tenía, en el cambio de nombre; "Rol inicial: …" en el alta) y Quién (email del actor o
   "Cuenta eliminada/desconocida"). Sin cambios: "Todavía no hay cambios.". Todo con `th:text`.
 - **Estado del listado**: llega como `filterRole`, `q` y `page`, se revalida y viaja en los ocultos de cada formulario
   y en «Volver a usuarios».
@@ -402,6 +405,33 @@ literal `/gestion/usuarios/nuevo` (alta) es un mapeo más específico y sigue ga
   encontramos esa cuenta." sin llamar a la API en el primer caso; cualquier otra falla (401, 403, 429, 5xx, cuerpo
   incompleto, timeout) es un aviso 503 con «Reintentar» y «Volver a usuarios». El cuerpo de la API nunca llega al
   navegador ni a los logs.
+
+#### Editar nombre y apellido (`GET/POST /gestion/usuarios/{id}/editar`)
+
+Pantalla propia (#917), solo `ADMIN` (`/gestion/usuarios/**`), a la que lleva «Editar» de «Datos de la cuenta». `GET`
+lee `GET /api/v1/admin/users/{userId}` para rellenar el formulario con el nombre actual (vacío si la cuenta no tiene);
+`POST` manda `PATCH /api/v1/admin/users/{userId}/profile` con el token de la sesión. `Cache-Control: no-store` y CSRF.
+Cambiar el nombre no cierra sesiones: la persona no tiene que volver a entrar.
+
+- **Formulario** (estilo del alta, `gestion/usuarios/editar`): `<h1>` «Editar nombre y apellido», campos «Nombre» y
+  «Apellido» con `<label for>`, resumen de errores accesible (`data-error-summary`) y errores por campo con
+  `aria-invalid`/`aria-describedby`; los ocultos `filterRole`, `q` y `page` guardan el estado del listado; «Guardar
+  cambios» y «Volver al detalle». Los nombres se recortan.
+- **Validación local** (las reglas del alta): obligatorios ("Ingresá el nombre", "Ingresá el apellido") y hasta 100
+  caracteres ("El nombre no puede superar los 100 caracteres"); si falla, vuelve al formulario con lo escrito y sin
+  llamar a la API. La API sigue siendo la que decide.
+- **Éxito**: Post/Redirect/Get al detalle con un aviso de una sola vez en `role="status"`: "Actualizamos el nombre de
+  la cuenta: <nombre>." La lista y el detalle muestran el nombre nuevo.
+- **Errores**:
+
+| Caso | Qué ve el administrador |
+|---|---|
+| `id` que no es UUID, o API `404` con `code` `USER_NOT_FOUND` | Aviso 404 "No encontramos esa cuenta." |
+| Cuenta demo (el `GET` no la ofrece; API `409` con `code` `USER_IS_DEMO`) | Vuelve al detalle con "Las cuentas de demostración no admiten cambiar el nombre." en `role="alert"` |
+| API `400` | El formulario con "Revisá los datos e intentá de nuevo." (400) |
+| Cualquier otra respuesta (401, 403, 429, 5xx, otro `404`/`409`, timeout) | El formulario con "No pudimos guardar el nombre. Probá de nuevo en unos minutos." (503) |
+
+El cuerpo de la API nunca llega al navegador, y los nombres no van a la URL ni a los logs.
 
 #### Restablecer contraseña (`POST /gestion/usuarios/{id}/restablecer-contrasena`)
 

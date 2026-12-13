@@ -24,6 +24,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -126,6 +127,11 @@ class GetUserDetailUseCaseImplTest {
                         "LINK:OTHER"),
                 Arguments.of("PASSWORD_RESET_ISSUED", null, "LINK", "Restablecimiento de contraseña", "LINK"),
                 Arguments.of("PASSWORD_RESET_ISSUED", null, null, "Restablecimiento de contraseña", ""),
+                Arguments.of("PROFILE_CHANGED", "Ada Lovelace", "Grace Hopper", "Cambio de nombre",
+                        "Ada Lovelace → Grace Hopper"),
+                Arguments.of("PROFILE_CHANGED", null, "Grace Hopper", "Cambio de nombre",
+                        "Sin nombre → Grace Hopper"),
+                Arguments.of("PROFILE_CHANGED", "Ada Lovelace", null, "Cambio de nombre", "Ada Lovelace → —"),
                 Arguments.of("<b>EMAIL_CHANGED</b>", "old@example.com", "new@example.com", "<b>EMAIL_CHANGED</b>",
                         "old@example.com → new@example.com"),
                 Arguments.of("SOMETHING", "before", null, "SOMETHING", "before"),
@@ -142,6 +148,16 @@ class GetUserDetailUseCaseImplTest {
 
         assertThat(view.history()).containsExactly(new UserHistoryRow("2026-12-13T15:00:00Z",
                 "13 de diciembre de 2026, 12:00", actionLabel, detailLabel, "root@example.com"));
+    }
+
+    @ParameterizedTest(name = "[{index}] first [{0}] last [{1}]")
+    @CsvSource(value = {"' Ada ',Lovelace,Ada,Lovelace", "Ada,'  ',Ada,''", "null,null,'',''"}, nullValues = "null")
+    @DisplayName("hands the trimmed first and last name to the edit form, empty when the account has none")
+    void namesForTheEditForm(String first, String last, String expectedFirst, String expectedLast) {
+        UserDetailView view = read(detail(UserStatus.ACTIVE, false, first, last, List.of()));
+
+        assertThat(view.firstName()).isEqualTo(expectedFirst);
+        assertThat(view.lastName()).isEqualTo(expectedLast);
     }
 
     @Test

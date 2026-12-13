@@ -33,7 +33,9 @@ class AuthRequestExceptionHandlerTest {
      * {@code INVALID_AUTH_REQUEST}, and the administration advice answers {@code INVALID_REQUEST}.
      */
     private static final Set<Class<?>> HANDLED_ELSEWHERE =
-        Set.of(AuthController.class, AdminUserController.class, AdminUserPasswordResetController.class);
+        Set.of(
+            AuthController.class, AdminUserController.class, AdminUserPasswordResetController.class,
+            AdminUserProfileController.class);
 
     private static List<Class<?>> controllers() {
         ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);

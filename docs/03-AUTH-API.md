@@ -153,6 +153,7 @@ una regla propia. Sin token responden `401`; con otro rol, `403`.
 | `POST /api/v1/admin/users` | JSON `{ "email", "firstName", "lastName", "role" }` con `ADMIN`, `INSTRUCTOR` o `RECEPTIONIST` | `201` con el usuario creado (`PENDING_ACTIVATION`), sin `Location` |
 | `GET /api/v1/admin/users/{userId}` (#911) | — | `200` con el detalle (`{ id, email, firstName, lastName, role, status, demo, mustSetPassword, createdAt, history }`) y `Cache-Control: no-store` |
 | `PATCH /api/v1/admin/users/{userId}/role` | JSON `{ "role" }` con `ADMIN`, `INSTRUCTOR`, `STUDENT` o `RECEPTIONIST` | `200` con el usuario actualizado |
+| `PATCH /api/v1/admin/users/{userId}/profile` (#917) | JSON `{ "firstName", "lastName" }` | `200` con el usuario actualizado (la misma forma que el cambio de rol) |
 | `POST /api/v1/admin/users/{userId}/password-reset` (#911) | JSON `{ "delivery" }` con `EMAIL` o `LINK` | `202` (`EMAIL`) o `200` (`LINK`) con `{ delivery, kind, link, expiresAt }` y `Cache-Control: no-store` |
 
 **Listado.** El orden es fijo: email y, a igual email, id; no hay `sort`. `size`
@@ -239,6 +240,23 @@ y después la del usuario objetivo, y cuenta sobre lo bloqueado. Un usuario
 inexistente responde `404 USER_NOT_FOUND`; un body inválido, un rol desconocido o
 un `userId` que no es UUID, `400 INVALID_REQUEST`.
 
+**Cambio de nombre y apellido (#917).** Reemplaza `firstName` y `lastName` de la cuenta con las **mismas
+reglas que el alta** (la misma validación de dominio, `UserProfile`): ambos obligatorios, sin espacios en los
+extremos (se recortan) y de hasta 100 caracteres; no hay reglas de caracteres. Se conservan el teléfono y la fecha de
+nacimiento, y una cuenta «Sin nombre» recibe un perfil nuevo sin ellos. El nombre **no entra en el access token**
+(solo el rol), así que no se cierra ninguna sesión, no se incrementa `token_version` ni se publica ningún evento: no
+cambia contraseña, rol ni estado. En una sola transacción se actualiza la cuenta y se registra la auditoría
+`PROFILE_CHANGED` (administrador, cuenta, nombre anterior y nuevo como `<nombre> <apellido>`; el anterior es `NULL` si
+no tenía). Sin migración: `previous_value` y `new_value` son `VARCHAR(255)` y el nombre completo tiene a lo sumo 201
+caracteres. Enviar el nombre que la cuenta ya tiene (tras recortar) es un no-op idempotente: `200` sin escribir ni
+auditar. Errores: nombre ausente, en blanco o de más de 100 caracteres, body ilegible o `userId` que no es UUID,
+`400 INVALID_REQUEST`; usuario inexistente, `404 USER_NOT_FOUND`; cuenta demo, `409 USER_IS_DEMO` (el mismo código
+que el restablecimiento, con un mensaje propio); solo `ADMIN` (`401`/`403`). Un administrador puede cambiar su propio
+nombre. La entrada aparece en el historial del detalle (`GET /api/v1/admin/users/{userId}`). Los nombres son datos
+personales: no se registran en logs. **Otros módulos:** ninguno guarda una copia del nombre (billing, physical y
+virtual lo resuelven por `UserEmailLookupPort`/`ResolveUserDisplayNamesUseCase` en cada lectura), así que no hay
+nada que sincronizar.
+
 **Restablecimiento de contraseña por un administrador (#911).** El administrador le
 permite al usuario elegir **su propia** contraseña; nunca la conoce ni la elige, y no
 existe contraseña por defecto ni temporal. El estado de la cuenta decide qué token se
@@ -296,7 +314,9 @@ LAST_ADMIN_CANNOT_BE_DEMOTED` y `404 USER_NOT_FOUND` en avisos del detalle), las
 acciones de contraseña y el historial. Como cambiar el rol cierra todas las sesiones
 de la cuenta, si el administrador cambia el suyo el BFF cierra su sesión web y lo manda al
 login con un aviso (ver [BFF y Tailwind](31-BFF-TAILWIND.md#usuarios-gestionusuarios)).
-La sección «Contraseña» del detalle tiene «Enviar por correo» y «Generar enlace»
+«Datos de la cuenta» tiene «Editar» (no para cuentas demo), que abre `/gestion/usuarios/{id}/editar` con el
+formulario de nombre y apellido (`PATCH /api/v1/admin/users/{userId}/profile`, que traduce `404 USER_NOT_FOUND` y
+`409 USER_IS_DEMO`); al guardar vuelve al detalle con un aviso. La sección «Contraseña» del detalle tiene «Enviar por correo» y «Generar enlace»
 (`POST /gestion/usuarios/{id}/restablecer-contrasena`), redactadas para activación si la
 cuenta está pendiente y ausentes (con el motivo) si es demo, `INACTIVE`, `SUSPENDED` o
 `LOCKED`. El correo vuelve al detalle (Post/Redirect/Get) con un aviso; el enlace se muestra una sola vez en la
