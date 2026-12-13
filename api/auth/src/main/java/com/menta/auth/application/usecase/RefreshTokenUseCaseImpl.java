@@ -95,7 +95,12 @@ public class RefreshTokenUseCaseImpl implements RefreshTokenUseCase {
             outboxAppender.append(
                 AuthOutboxEventTypes.REFRESH_REVOKED,
                 presented.getFamilyId().toString(),
-                "{\"reason\":\"stale_token_version\",\"userTokenVersion\":" + user.getTokenVersion() + "}"
+                // No bump here: newTokenVersion is the user's CURRENT version, already higher than the token's.
+                // Projecting it is safe (the Redis projection never lowers a version) and closes the gap if the
+                // event that bumped it was lost (#918).
+                "{\"userId\":\"" + user.getId().getValue()
+                    + "\",\"reason\":\"stale_token_version\",\"newTokenVersion\":"
+                    + user.getTokenVersion() + "}"
             );
             throw new RefreshTokenCompromisedException();
         }
