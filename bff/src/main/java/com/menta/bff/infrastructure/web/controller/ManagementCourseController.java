@@ -4,7 +4,10 @@ import com.menta.bff.application.management.ManagementRoles;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient.CourseManagementException;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient.CourseManagementException.Code;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient.ServiceUnavailableException;
+import com.menta.bff.application.port.out.PhysicalCoursePricingManagementApiClient.PricingManagementException;
+import com.menta.bff.application.usecase.CoursePricingView;
 import com.menta.bff.application.usecase.CreateManagedCourseUseCase;
+import com.menta.bff.application.usecase.GetCoursePricingViewUseCase;
 import com.menta.bff.application.usecase.GetManagedCourseUseCase;
 import com.menta.bff.application.usecase.InstructorOptions;
 import com.menta.bff.application.usecase.ListInstructorsUseCase;
@@ -52,6 +55,11 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
  * The API's body never reaches the browser. Pages are never cached.
  * </p>
  *
+ * <p>The edit form also carries a "Precio" section (#910) with the published price and the way to the pricing
+ * screen. The price is read with {@link GetCoursePricingViewUseCase} on every render of the edit form; when it
+ * cannot be read the form still renders, with a notice in the section instead of the price.
+ * </p>
+ *
  * <p>Part of Clean Architecture infrastructure layer.
  * </p>
  */
@@ -86,6 +94,7 @@ public class ManagementCourseController {
     private final UpdateManagedCourseUseCase updateManagedCourseUseCase;
     private final ListInstructorsUseCase listInstructorsUseCase;
     private final ResolveOwnInstructorUseCase resolveOwnInstructorUseCase;
+    private final GetCoursePricingViewUseCase getCoursePricingViewUseCase;
 
     @ModelAttribute("days")
     Map<String, String> days() {
@@ -178,7 +187,10 @@ public class ManagementCourseController {
             @PathVariable String courseId, HttpServletRequest request, HttpServletResponse response, Model model) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         Optional<ManagedCourseView> course = load(courseId, accessToken(request), model, response);
-        course.ifPresent(found -> model.addAttribute("form", CourseForm.from(found)));
+        course.ifPresent(found -> {
+            model.addAttribute("form", CourseForm.from(found));
+            addPricing(model, accessToken(request), found.courseId());
+        });
         return course.isPresent() ? FORM_VIEW : PROBLEM_VIEW;
     }
 
@@ -197,11 +209,22 @@ public class ManagementCourseController {
         if (course.isEmpty()) {
             return PROBLEM_VIEW;
         }
+        String view = submitEdit(accessToken, course.get(), form, bindingResult, model, response, redirectAttributes);
+        if (FORM_VIEW.equals(view)) {
+            addPricing(model, accessToken, course.get().courseId());
+        }
+        return view;
+    }
+
+    /** Validates and saves an edit; returns the view to render, the form again or a redirect. */
+    private String submitEdit(
+            String accessToken, ManagedCourseView course, CourseForm form, BindingResult bindingResult, Model model,
+            HttpServletResponse response, RedirectAttributes redirectAttributes) {
         if (bindingResult.hasErrors()) {
             return FORM_VIEW;
         }
         try {
-            updateManagedCourseUseCase.execute(accessToken, course.get().courseId(), form.toUpdateCommand());
+            updateManagedCourseUseCase.execute(accessToken, course.courseId(), form.toUpdateCommand());
         } catch (CourseManagementException e) {
             return reportRefusal(e.getCode(), bindingResult, model, response);
         } catch (ServiceUnavailableException e) {
@@ -276,6 +299,25 @@ public class ManagementCourseController {
             problem(model, response, HttpStatus.SERVICE_UNAVAILABLE, "Cursos presenciales", LOAD_FAILED);
         }
         return Optional.empty();
+    }
+
+    /**
+     * Puts the price of the course into the model for the "Precio" section of the edit form. A failure to read it
+     * never fails the page: the section shows a notice instead. Only the exception's message is logged.
+     */
+    private void addPricing(Model model, String accessToken, String courseId) {
+        CoursePricingView pricing = null;
+        boolean unavailable = false;
+        try {
+            pricing = getCoursePricingViewUseCase.execute(accessToken, courseId);
+        } catch (PricingManagementException
+                 | com.menta.bff.application.port.out.PhysicalCoursePricingManagementApiClient
+                         .ServiceUnavailableException e) {
+            log.warn("Price unavailable, rendering the course form without it: {}", e.getMessage());
+            unavailable = true;
+        }
+        model.addAttribute("pricing", pricing);
+        model.addAttribute("pricingUnavailable", unavailable);
     }
 
     private static void problem(

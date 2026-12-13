@@ -70,9 +70,13 @@
     Same for a required multi-line <textarea>.
 
   timeField(id, label, name, value, hint, errors)
-    Required start time in 24 hours (HH:mm). A text field, NOT type="time": the browser draws that control
-    with the system locale (01-12 and a.m./p.m. in many) and HTML cannot force 24 hours. Instead the input
-    asks for HH:mm with inputmode="numeric", a pattern and a placeholder, and the server validates the value
+    Required start time in 24 hours (HH:mm), picked from a <select> with one option every 15 minutes from
+    06:00 to 23:45 (value and text are HH:mm). NOT type="time": the browser draws that control with the
+    system locale (01-12 and a.m./p.m. in many) and HTML cannot force 24 hours. NOT a <datalist> either:
+    Chrome filters its suggestions by the prefilled value, so editing a course at 19:00 would offer one
+    option only. A `value` outside that grid (19:10, or one re-rendered after a validation error such as
+    25:00) is kept as an extra selected option so it is not lost; an empty `value` shows the first option
+    "Elegí la hora" (value ""), which `required` keeps from being submitted. The server validates the value
     again. Wired like field (label, aria-describedby, aria-invalid, errors).
 
   Numbers need no new fragment: call field with type 'number'. Do not use type 'time' (see timeField).
@@ -127,10 +131,17 @@
 
 <div class="field" th:fragment="timeField(id, label, name, value, hint, errors)">
     <label class="field-label" th:for="${id}" th:text="${label}">Label</label>
-    <input class="field-input" th:id="${id}" type="text" th:name="${name}" inputmode="numeric"
-           pattern="([01]\d|2[0-3]):[0-5]\d" placeholder="19:30" autocomplete="off" th:value="${value}" required
-           th:attr="aria-invalid=${!#lists.isEmpty(errors)} ? 'true' : null,
-                    aria-describedby=${!#lists.isEmpty(errors) or hint != null} ? ${id} + '-help' : null"/>
+    <select class="field-input" th:id="${id}" th:name="${name}" required
+            th:attr="aria-invalid=${!#lists.isEmpty(errors)} ? 'true' : null,
+                     aria-describedby=${!#lists.isEmpty(errors) or hint != null} ? ${id} + '-help' : null">
+        <option value="" th:if="${#strings.isEmpty(value)}">Elegí la hora</option>
+        <option th:if="${!#strings.isEmpty(value) and !(value matches '(0[6-9]|1[0-9]|2[0-3]):(00|15|30|45)')}"
+                th:value="${value}" th:text="${value}" selected>19:10</option>
+        <!-- Minutes of the day / 15: 24 is 06:00 and 95 is 23:45. -->
+        <option th:each="slot : ${#numbers.sequence(24, 95)}"
+                th:with="time=${#numbers.formatInteger(slot / 4, 2) + ':' + #numbers.formatInteger(slot % 4 * 15, 2)}"
+                th:value="${time}" th:text="${time}" th:selected="${time == value}">19:30</option>
+    </select>
     <div th:replace="~{fragments/components :: fieldHelp(${id}, ${hint}, ${errors})}"></div>
 </div>
 

@@ -561,6 +561,6 @@ class ManagementCoursePricingIntegrationTest extends BaseIntegrationTest {
 
         String main = mainOfGet(BASE + "/" + COURSE_ID + "/editar", logIn("ADMIN"));
 
-        assertThat(main).contains("<a href=\"/gestion/cursos-presenciales/" + COURSE_ID + "/precio\">");
+        assertThat(main).containsPattern("<a[^>]*href=\"/gestion/cursos-presenciales/" + COURSE_ID + "/precio\"");
     }
 }

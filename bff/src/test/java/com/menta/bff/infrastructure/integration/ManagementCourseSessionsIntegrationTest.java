@@ -10,7 +10,8 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static com.menta.bff.infrastructure.integration.HtmlSections.mainOf;
-import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTwentyFourHourInput;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.assertTimeSelect;
+import static com.menta.bff.infrastructure.integration.TimeInputAssertions.selectedValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -406,7 +407,7 @@ class ManagementCourseSessionsIntegrationTest extends BaseIntegrationTest {
         for (String field : new String[] {"localDate", "localTime", "capacity", "notes"}) {
             assertThat(main).containsPattern("<label[^>]*for=\"" + field + "\"");
         }
-        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("value=\"22:00\"");
+        assertThat(selectedValue(assertTimeSelect(main, "localTime"))).isEqualTo("22:00");
         assertThat(main.indexOf("Sesiones existentes")).isLessThan(main.indexOf("Crear una sesión"));
     }
 
@@ -455,8 +456,9 @@ class ManagementCourseSessionsIntegrationTest extends BaseIntegrationTest {
         assertThat(main).contains("Hay 1 error en el formulario")
                 .containsPattern("<a href=\"#localTime\">Ingresá la hora con el formato HH:mm</a>")
                 .contains("<p class=\"field-error\">Ingresá la hora con el formato HH:mm</p>");
-        assertThat(assertTwentyFourHourInput(main, "localTime")).contains("aria-invalid=\"true\"")
-                .contains("value=\"" + time + "\"");
+        String select = assertTimeSelect(main, "localTime");
+        assertThat(select).contains("aria-invalid=\"true\"");
+        assertThat(selectedValue(select)).isEqualTo(time);
         WIRE_MOCK_SERVER.verify(0, postRequestedFor(urlPathEqualTo(SESSIONS_API)));
     }
 

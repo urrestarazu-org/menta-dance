@@ -3,7 +3,7 @@
       th:replace="~{fragments/management :: page('Cancelar sesión', 'cursos-presenciales', ~{::main-content})}">
 <body>
 <th:block th:fragment="main-content">
-<div class="max-w-xl">
+<div>
     <h1 class="mb-6">Cancelar sesión</h1>
 
     <div th:if="${sessionView.cancelled()}" class="mb-4">
