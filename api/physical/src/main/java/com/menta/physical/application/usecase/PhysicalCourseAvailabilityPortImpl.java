@@ -2,6 +2,8 @@ package com.menta.physical.application.usecase;
 
 import com.menta.physical.application.dto.PhysicalCourseSummary;
 import com.menta.physical.application.dto.PhysicalSessionAvailability;
+import com.menta.physical.application.dto.PhysicalSessionSummary;
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.application.port.in.PhysicalCourseAvailabilityPort;
 import com.menta.physical.application.port.out.PhysicalCapacityAssignmentRepository;
 import com.menta.physical.application.port.out.PhysicalCourseRepository;
@@ -9,6 +11,7 @@ import com.menta.physical.application.port.out.PhysicalSessionRepository;
 import com.menta.physical.domain.model.CourseId;
 import com.menta.physical.domain.model.PhysicalCourse;
 import com.menta.physical.domain.model.PhysicalSession;
+import com.menta.physical.domain.model.SessionId;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -101,6 +104,36 @@ public class PhysicalCourseAvailabilityPortImpl implements PhysicalCourseAvailab
             .filter(row -> row.courseId().toString().equals(course))
             .map(row -> row.sessionId().toString())
             .collect(Collectors.toUnmodifiableSet());
+    }
+
+    @Override
+    public Map<String, PhysicalSessionSummary> findSessionsByIds(Collection<String> sessionIds) {
+        Objects.requireNonNull(sessionIds, "sessionIds");
+        Map<String, SessionId> parsedByInput = new LinkedHashMap<>();
+        for (String input : new LinkedHashSet<>(sessionIds)) {
+            try {
+                parsedByInput.put(input, SessionId.of(input));
+            } catch (IllegalArgumentException malformed) {
+                // Null, blank or non-UUID: unresolvable, never a batch failure.
+            }
+        }
+        if (parsedByInput.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, SessionSummaryRow> rowsById = sessionRepository
+            .findSummariesByIds(new LinkedHashSet<>(parsedByInput.values())).stream()
+            .collect(Collectors.toMap(SessionSummaryRow::sessionId, row -> row));
+        Map<String, PhysicalSessionSummary> result = new LinkedHashMap<>();
+        parsedByInput.forEach((input, id) -> {
+            SessionSummaryRow row = rowsById.get(id.getValue());
+            if (row != null) {
+                result.put(input, new PhysicalSessionSummary(
+                    row.sessionId().toString(), row.courseId().toString(), row.courseTitle(),
+                    row.scheduledAt().toString()
+                ));
+            }
+        });
+        return Map.copyOf(result);
     }
 
     private static PhysicalCourseSummary toSummary(PhysicalCourse course) {

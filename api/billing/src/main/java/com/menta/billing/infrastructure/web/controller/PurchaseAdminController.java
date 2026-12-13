@@ -3,8 +3,10 @@ package com.menta.billing.infrastructure.web.controller;
 import com.menta.billing.application.dto.ExceptionPurchasePage;
 import com.menta.billing.application.dto.PurchaseResolutionResult;
 import com.menta.billing.application.dto.ResolveExceptionPurchaseCommand;
+import com.menta.billing.application.port.in.GetExceptionPurchaseUseCase;
+import com.menta.billing.application.port.in.ListExceptionPurchasesUseCase;
 import com.menta.billing.application.port.in.ResolveExceptionPurchaseUseCase;
-import com.menta.billing.application.port.out.PurchaseRepository;
+import com.menta.billing.infrastructure.web.dto.ExceptionPurchaseDetailResponse;
 import com.menta.billing.infrastructure.web.dto.ExceptionPurchasePageResponse;
 import com.menta.billing.infrastructure.web.dto.ResolveExceptionPurchaseRequest;
 import jakarta.validation.Valid;
@@ -44,12 +46,13 @@ public class PurchaseAdminController {
     private static final int MAX_PAGE_SIZE = 50;
     private static final int DEFAULT_PAGE_SIZE = 20;
 
-    private final PurchaseRepository purchaseRepository;
+    private final ListExceptionPurchasesUseCase listExceptionPurchasesUseCase;
+    private final GetExceptionPurchaseUseCase getExceptionPurchaseUseCase;
     private final ResolveExceptionPurchaseUseCase resolveExceptionPurchaseUseCase;
 
     /**
      * {@code status} is part of the URL contract (D10) but the query itself is fixed to {@code
-     * EXCEPTION} via {@link PurchaseRepository#findInException(int, int)} — mirrors {@code
+     * EXCEPTION} via {@link ListExceptionPurchasesUseCase#list(int, int)} — mirrors {@code
      * PaymentAdminController#list}'s own {@code status}/{@code substatus} contract. {@code size >
      * 50} is rejected with {@code 400} ({@link PaymentExceptionHandler#malformedRequest}), never
      * clamped.
@@ -63,8 +66,22 @@ public class PurchaseAdminController {
         if (size > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException("size must not exceed " + MAX_PAGE_SIZE);
         }
-        ExceptionPurchasePage result = purchaseRepository.findInException(page, size);
+        ExceptionPurchasePage result = listExceptionPurchasesUseCase.list(page, size);
         return ResponseEntity.ok(ExceptionPurchasePageResponse.from(result));
+    }
+
+    /**
+     * Read-only detail of a purchase in {@code EXCEPTION} (#924): its buyer, what it bought, the payment and the
+     * classes left without attendance. {@code 404} when it does not exist or is not in {@code EXCEPTION} any
+     * more; an id that is not a UUID is a {@code 400}.
+     */
+    @GetMapping("/{purchaseId}")
+    public ResponseEntity<ExceptionPurchaseDetailResponse> detail(
+        @PathVariable String purchaseId, Authentication authentication
+    ) {
+        requireAdmin(authentication);
+        return ResponseEntity.ok(ExceptionPurchaseDetailResponse.from(
+            getExceptionPurchaseUseCase.get(UUID.fromString(purchaseId))));
     }
 
     /**

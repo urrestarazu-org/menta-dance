@@ -151,6 +151,13 @@ public class PurchaseRepositoryAdapter implements PurchaseRepository {
         return new ExceptionPurchasePage(items, page, size, jpaPage.getTotalElements(), jpaPage.getTotalPages());
     }
 
+    /** The admin detail of a purchase in exception (#924); REQUIRED for the same reason as {@link #findInException}. */
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
+    public Optional<Purchase> findExceptionById(UUID purchaseId) {
+        return jpaRepository.findByIdAndStatus(purchaseId, "EXCEPTION").map(this::toDomainWithoutLocking);
+    }
+
     /**
      * Same mapping as {@link #toDomain} but with the NON-locking session read (#559). The plain
      * {@link #findByPaymentId(PaymentId)} also runs inside the student status read's READ ONLY

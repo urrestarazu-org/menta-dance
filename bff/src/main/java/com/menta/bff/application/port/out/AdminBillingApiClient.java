@@ -1,6 +1,7 @@
 package com.menta.bff.application.port.out;
 
 import com.menta.bff.application.dto.CorrectionDecision;
+import com.menta.bff.application.dto.ExceptionPurchaseDetail;
 import com.menta.bff.application.dto.ExceptionPurchasePage;
 import com.menta.bff.application.dto.PaymentDetail;
 import com.menta.bff.application.dto.PaymentProof;
@@ -104,6 +105,18 @@ public interface AdminBillingApiClient {
      * @return the requested page; past the last page it has no items but carries the totals
      */
     ExceptionPurchasePage listPurchasesInException(String accessToken, int page, int size);
+
+    /**
+     * Reads one purchase in {@code EXCEPTION} with everything needed to decide ({@code GET /purchases/{purchaseId}},
+     * #924).
+     *
+     * @param accessToken caller's access token
+     * @param purchaseId  identifier of the purchase, already validated as a UUID by the caller
+     * @return the purchase; whatever the API could not resolve is {@code null}
+     * @throws PaymentRefusalException with {@code PURCHASE_NOT_FOUND} when it does not exist or is no longer in
+     *         exception, or {@code INVALID_REQUEST}
+     */
+    ExceptionPurchaseDetail getPurchaseInException(String accessToken, String purchaseId);
 
     /**
      * Closes a purchase in {@code EXCEPTION} ({@code POST /purchases/{purchaseId}/resolution}, 200 whose body

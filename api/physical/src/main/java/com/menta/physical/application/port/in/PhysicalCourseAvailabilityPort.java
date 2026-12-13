@@ -2,6 +2,7 @@ package com.menta.physical.application.port.in;
 
 import com.menta.physical.application.dto.PhysicalCourseSummary;
 import com.menta.physical.application.dto.PhysicalSessionAvailability;
+import com.menta.physical.application.dto.PhysicalSessionSummary;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -101,4 +102,19 @@ public interface PhysicalCourseAvailabilityPort {
      * @return the owned session ids, or an empty set if none.
      */
     Set<String> findSessionIdsAssignedTo(String courseId, UUID studentId, Instant from, Instant to);
+
+    /**
+     * Says which class each given session is — its course, the course title and when it starts — resolved
+     * with a single query however many ids are asked (#924). Billing uses it to show an administrator the
+     * classes a purchase in exception left without attendance.
+     *
+     * <p>Whatever the status of the session or of its course. Null, blank and non-UUID ids are skipped without
+     * failing the batch, and duplicates are looked up once.
+     *
+     * @param sessionIds the opaque session ids to look up; must not be {@code null}
+     * @return an immutable map keyed by the id string exactly as the caller passed it, with only the sessions
+     *     that exist; an unknown id is absent
+     * @throws NullPointerException if {@code sessionIds} is {@code null}
+     */
+    Map<String, PhysicalSessionSummary> findSessionsByIds(Collection<String> sessionIds);
 }

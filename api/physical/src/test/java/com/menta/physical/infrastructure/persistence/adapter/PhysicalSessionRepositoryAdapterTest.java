@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.domain.model.CourseId;
 import com.menta.physical.domain.model.PhysicalSession;
 import com.menta.physical.domain.model.SessionId;
@@ -204,5 +205,23 @@ class PhysicalSessionRepositoryAdapterTest {
         adapter.hasFutureAssignedSessions(courseId);
 
         verify(sessionRepository).existsFutureAssignedSession(courseId.getValue(), NOW);
+    }
+
+    @Test
+    void find_summaries_by_ids_reads_the_raw_ids_in_one_query() {
+        UUID id = UUID.randomUUID();
+        SessionSummaryRow row = new SessionSummaryRow(
+            id, UUID.randomUUID(), "Salsa", Instant.parse("2026-11-20T22:00:00Z"));
+        when(sessionRepository.findSummariesByIds(List.of(id))).thenReturn(List.of(row));
+
+        assertThat(adapter.findSummariesByIds(List.of(
+            SessionId.of(id)))).containsExactly(row);
+    }
+
+    @Test
+    void find_summaries_by_ids_of_nothing_does_not_query() {
+        assertThat(adapter.findSummariesByIds(List.of())).isEmpty();
+
+        verifyNoInteractions(sessionRepository);
     }
 }

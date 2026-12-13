@@ -348,4 +348,35 @@ class PurchaseRepositoryAdapterTest {
         assertThat(found.get().getPhysicalSessionIds()).containsExactly("session-1");
         assertThat(found.get().getResolution()).isEmpty();
     }
+
+    // --- #924: findExceptionById() (admin detail of a purchase in exception) ---------------
+
+    @Test
+    void findExceptionById_reads_only_the_exception_status_with_its_sessions_without_locking() {
+        PurchaseJpaRepository jpaRepository = mock(PurchaseJpaRepository.class);
+        PurchaseSessionJpaRepository sessionJpaRepository = mock(PurchaseSessionJpaRepository.class);
+        UUID purchaseId = UUID.randomUUID();
+        when(jpaRepository.findByIdAndStatus(purchaseId, "EXCEPTION"))
+            .thenReturn(Optional.of(new PurchaseJpaEntity(purchaseId, UUID.randomUUID(), "EXCEPTION")));
+        when(sessionJpaRepository.findByPurchaseIdInOrderByPurchaseIdAscPositionAsc(List.of(purchaseId)))
+            .thenReturn(List.of(new PurchaseSessionJpaEntity(purchaseId, 0, "session-1")));
+
+        Optional<Purchase> found =
+            new PurchaseRepositoryAdapter(jpaRepository, sessionJpaRepository, transactionManager())
+                .findExceptionById(purchaseId);
+
+        assertThat(found).isPresent();
+        assertThat(found.get().getPhysicalSessionIds()).containsExactly("session-1");
+        verify(sessionJpaRepository, times(0)).findByPurchaseIdOrderByPositionAsc(any());
+    }
+
+    @Test
+    void findExceptionById_is_empty_when_the_purchase_is_absent_or_not_in_exception() {
+        PurchaseJpaRepository jpaRepository = mock(PurchaseJpaRepository.class);
+        when(jpaRepository.findByIdAndStatus(any(), eq("EXCEPTION"))).thenReturn(Optional.empty());
+
+        assertThat(new PurchaseRepositoryAdapter(
+            jpaRepository, mock(PurchaseSessionJpaRepository.class), transactionManager())
+            .findExceptionById(UUID.randomUUID())).isEmpty();
+    }
 }

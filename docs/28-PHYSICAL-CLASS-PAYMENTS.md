@@ -136,7 +136,7 @@ Resultado, sin cambios de comportamiento:
 Resolución: no se resuelve automáticamente. El pasaje a `EXCEPTION` envía el aviso al
 alumno y a la dirección operativa (esta última con el `reason`) y la compra aparece en
 `GET /api/v1/admin/billing/purchases?status=EXCEPTION`, inventario de sólo lectura para
-`ADMIN`. El sistema no reasigna ni ejecuta la devolución: el equipo de operaciones decide el
+`ADMIN`, con el detalle de cada compra en `GET /api/v1/admin/billing/purchases/{purchaseId}` (#924). El sistema no reasigna ni ejecuta la devolución: el equipo de operaciones decide el
 tratamiento (devolución o compensación) fuera del producto y luego **cierra la compra con
 registro** (ver "Resolución administrativa de una compra en EXCEPTION"). El motivo
 `ALREADY_ASSIGNED` indica que el problema no es de capacidad. Ver `docs/06-BILLING-API.md` y

@@ -1,5 +1,6 @@
 package com.menta.physical.infrastructure.persistence.repository;
 
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.infrastructure.persistence.entity.PhysicalSessionJpaEntity;
 import java.time.Instant;
 import java.util.Collection;
@@ -184,4 +185,15 @@ public interface PhysicalSessionJpaRepository extends JpaRepository<PhysicalSess
     List<Instant> findScheduledAtByCourseIdAndScheduledAtIn(
         @Param("courseId") UUID courseId, @Param("candidates") Collection<Instant> candidates
     );
+
+    /**
+     * The course and the start of each given session, with the course title, in one statement (#924). Whatever
+     * the status of the session or of its course; an unknown id is simply not returned.
+     */
+    @Query(
+        "SELECT new com.menta.physical.application.dto.SessionSummaryRow(s.id, s.courseId, c.title, s.scheduledAt) "
+            + "FROM PhysicalSessionJpaEntity s, PhysicalCourseJpaEntity c "
+            + "WHERE c.id = s.courseId AND s.id IN :sessionIds"
+    )
+    List<SessionSummaryRow> findSummariesByIds(@Param("sessionIds") Collection<UUID> sessionIds);
 }

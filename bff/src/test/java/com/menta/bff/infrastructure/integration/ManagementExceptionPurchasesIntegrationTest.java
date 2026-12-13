@@ -31,8 +31,9 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
- * The administrator's screen of purchases in exception (#370): the list {@code GET /gestion/compras-con-excepcion}
- * and the resolution of each row. Each case logs in for real against the stubbed APIs and reuses the session cookie,
+ * The administrator's screen of purchases in exception (#370, #924): the list
+ * {@code GET /gestion/compras-con-excepcion}, the page of each purchase and its resolution. Each case logs in for
+ * real against the stubbed APIs and reuses the session cookie,
  * so the flash messages of Post/Redirect/Get are exercised too.
  */
 @DisplayName("Management purchases in exception Integration Tests")
@@ -44,15 +45,41 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
     private static final String LIST = "/gestion/compras-con-excepcion";
     private static final String RESOLVE = LIST + "/" + ID + "/resolver";
     private static final String API = "/api/v1/admin/billing/purchases";
+    private static final String DETAIL = LIST + "/" + ID;
+    private static final String DETAIL_API = API + "/" + ID;
+    private static final String PAYMENT_ID = "1a2b3c4d-1d2a-4e3b-9c4d-0a1b2c3d4e5f";
     private static final String RESOLVE_API = API + "/" + ID + "/resolution";
     private static final String SECRET = "secret-detail";
     private static final String UNAVAILABLE = "No pudimos comunicarnos con el servicio de pagos. Intentá de nuevo.";
 
     private static String item(String id, int sessions) {
+        return item(id, sessions, "\"Ana Pérez\"", "\"ana@example.com\"");
+    }
+
+    private static String item(String id, int sessions, String buyerName, String buyerEmail) {
         String sessionIds = sessions == 0 ? "" : "\"s-1\"" + ",\"s-2\"".repeat(sessions - 1);
         return ("{\"purchaseId\":\"%s\",\"userId\":\"%s\",\"targetModality\":\"PHYSICAL\",\"amount\":25000,"
-                + "\"currency\":\"ARS\",\"createdAt\":\"2026-11-21T02:30:00Z\",\"physicalSessionIds\":[%s]}")
-                .formatted(id, USER_ID, sessionIds);
+                + "\"currency\":\"ARS\",\"createdAt\":\"2026-11-21T02:30:00Z\",\"physicalSessionIds\":[%s],"
+                + "\"buyerName\":%s,\"buyerEmail\":%s}")
+                .formatted(id, USER_ID, sessionIds, buyerName, buyerEmail);
+    }
+
+    private static String detailJson(String buyerName, boolean hasProof, String sessions) {
+        return ("{\"purchaseId\":\"%s\",\"paymentId\":\"%s\",\"userId\":\"%s\",\"buyerName\":%s,"
+                + "\"buyerEmail\":\"ana@example.com\",\"targetModality\":\"PHYSICAL\",\"targetReference\":\"q-1\","
+                + "\"purchaseType\":\"MONTHLY\",\"courseId\":\"c-1\",\"itemName\":\"Salsa inicial\",\"amount\":25000,"
+                + "\"currency\":\"ARS\",\"paymentMethod\":\"BANK_TRANSFER\",\"paymentStatus\":\"COMPLETED\","
+                + "\"paymentStatusChangedAt\":\"2026-11-21T02:45:00Z\",\"providerPaymentId\":\"prov-1\","
+                + "\"createdAt\":\"2026-11-21T02:30:00Z\",\"hasProof\":%s,\"sessions\":[%s]}")
+                .formatted(ID, PAYMENT_ID, USER_ID, buyerName, hasProof, sessions);
+    }
+
+    private static final String TWO_SESSIONS =
+            "{\"sessionId\":\"s-1\",\"courseName\":\"Salsa inicial\",\"scheduledAt\":\"2026-11-28T22:00:00Z\"},"
+                    + "{\"sessionId\":\"s-2\"}";
+
+    private static void stubDetail(String body) {
+        stub(WireMock.get(urlEqualTo(DETAIL_API)), 200, body);
     }
 
     private static void stubList(int page, int size, int totalPages, String... items) {
@@ -107,7 +134,7 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
     // ---- the list ----
 
     @Test
-    @DisplayName("lists the purchases in exception in an accessible table, worded for the screen, never cached")
+    @DisplayName("lists the purchases in exception in an accessible table, without forms, each with its Resolver link")
     void listsPurchases() throws Exception {
         stubList(0, 20, 1, item(ID, 2), item(OTHER_ID, 0));
 
@@ -118,26 +145,42 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
         assertThat(response.getHeader("Cache-Control")).contains("no-store");
         assertThat(main).containsPattern("<caption[^>]*>\\s*Compras con excepción")
                 .containsPattern("<th[^>]*scope=\"col\"[^>]*>\\s*Sesiones afectadas\\s*</th>")
-                .contains("9f8e7d6c").doesNotContain(USER_ID).contains("25.000,00 ARS", "Presencial")
+                .contains("Ana Pérez", "ana@example.com").doesNotContain(">9f8e7d6c<")
+                .contains("25.000,00 ARS", "Presencial")
                 .contains("20 de noviembre de 2026, 23:30").contains("En excepción")
                 .containsPattern("<td[^>]*>2</td>").containsPattern("<td[^>]*>0</td>")
-                .contains("action=\"" + RESOLVE + "?page=0&amp;size=20\"", "Reembolsada", "Compensada")
-                .containsPattern("<summary>\\s*Resolver").contains("Resolver compra").contains("maxlength=\"500\"")
-                .doesNotContain("/api/v1").doesNotContain("<details open");
+                .containsPattern("<a[^>]*href=\"/gestion/usuarios/" + USER_ID + "\"[^>]*>Ana Pérez</a>")
+                .containsPattern("<a[^>]*class=\"btn btn-secondary\"[^>]*href=\"" + LIST + "/" + ID + "\"[^>]*>Resolver"
+                        + "<span class=\"sr-only\">\\s*la compra de Ana Pérez</span></a>")
+                .containsPattern("href=\"" + LIST + "/" + OTHER_ID + "\"")
+                .doesNotContain("<form").doesNotContain("<details").doesNotContain("Reembolsada")
+                .doesNotContain("maxlength").doesNotContain("/api/v1");
         WIRE_MOCK_SERVER.verify(1, getRequestedFor(urlPathEqualTo(API)).withQueryParam("status", equalTo("EXCEPTION"))
                 .withQueryParam("page", equalTo("0")).withQueryParam("size", equalTo("20"))
                 .withHeader("Authorization", equalTo("Bearer " + TestAccessTokens.withRole("ADMIN"))));
+        WIRE_MOCK_SERVER.verify(0, getRequestedFor(urlPathMatching(API + "/.+")));
     }
 
     @Test
-    @DisplayName("each row's fields have their own ids, so labels and descriptions point at the right control")
-    void fieldIdsAreUniquePerRow() throws Exception {
-        stubList(0, 20, 1, item(ID, 1), item(OTHER_ID, 1));
+    @DisplayName("a buyer the API could not resolve shows the short id as plain text, with no link and no email")
+    void unresolvedBuyerHasNoLink() throws Exception {
+        stubList(0, 20, 1, item(ID, 1, "null", "null"));
 
         String main = mainOf(page(logIn("ADMIN"), LIST).getContentAsString());
 
-        assertThat(main).contains("id=\"resolve-note-0\"", "id=\"resolve-note-1\"", "for=\"resolve-note-1\"",
-                "id=\"resolve-resolution-0\"", "id=\"resolve-resolution-1\"");
+        assertThat(main).contains("9f8e7d6c").doesNotContain("/gestion/usuarios/").doesNotContain("@example.com")
+                .containsPattern("href=\"" + LIST + "/" + ID + "\"");
+    }
+
+    @Test
+    @DisplayName("names and emails coming from the API are escaped")
+    void listEscapesTheBuyer() throws Exception {
+        stubList(0, 20, 1, item(ID, 1, "\"<script>alert(1)</script>\"", "\"a<b>@example.com\""));
+
+        String main = mainOf(page(logIn("ADMIN"), LIST).getContentAsString());
+
+        assertThat(main).doesNotContain("<script>alert(1)").contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+                .doesNotContain("a<b>@").contains("a&lt;b&gt;@example.com");
     }
 
     @Test
@@ -213,9 +256,10 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
 
     @ParameterizedTest(name = "{1}")
     @MethodSource("invalidSubmissions")
-    @DisplayName("invalid input re-renders the list with the error in that row, opened, without calling the API")
+    @DisplayName("invalid input re-renders the purchase's page with the error summary and the field errors, "
+            + "without calling the API to resolve")
     void validationErrors(String[] params, String message) throws Exception {
-        stubList(0, 20, 1, item(OTHER_ID, 1), item(ID, 1));
+        stubDetail(detailJson("\"Ana Pérez\"", false, TWO_SESSIONS));
 
         MockHttpServletResponse response = mockMvc.perform(action(logIn("ADMIN"), RESOLVE, params))
                 .andReturn().getResponse();
@@ -223,11 +267,34 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
 
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(response.getHeader("Cache-Control")).contains("no-store");
-        assertThat(main).contains("data-error-summary").containsPattern("<p[^>]*class=\"field-error\"[^>]*>" + message)
-                .contains("aria-invalid=\"true\"").containsOnlyOnce("<details open")
-                .containsPattern("<details open[^>]*>(?s:(?!</details>).)*id=\"resolve-note-1\"");
+        assertThat(main).contains("data-error-summary", "Compra con excepción")
+                .containsPattern("<p[^>]*class=\"field-error\"[^>]*>" + message)
+                .contains("aria-invalid=\"true\"").contains("Ana Pérez");
         assertThat(main.split("class=\"field-error\"", -1)).hasSize(2);
         WIRE_MOCK_SERVER.verify(0, postRequestedFor(urlPathMatching(API + "/.*")));
+    }
+
+    @Test
+    @DisplayName("invalid input keeps what was typed, and the purchase cannot be read: a notice instead of the form")
+    void validationErrorsOnAMissingPurchase() throws Exception {
+        stub(WireMock.get(urlEqualTo(DETAIL_API)), 404, "{\"code\":\"PURCHASE_NOT_FOUND\"}");
+
+        MockHttpServletResponse response = mockMvc.perform(action(logIn("ADMIN"), RESOLVE, "note", "   "))
+                .andReturn().getResponse();
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(mainOf(response.getContentAsString())).contains("No encontramos la compra.");
+    }
+
+    @Test
+    @DisplayName("invalid input keeps the typed note in the form")
+    void validationErrorsKeepTheInput() throws Exception {
+        stubDetail(detailJson("\"Ana Pérez\"", false, TWO_SESSIONS));
+
+        String main = mainOf(mockMvc.perform(action(logIn("ADMIN"), RESOLVE, "resolution", "MAYBE", "note",
+                "Una <nota>")).andReturn().getResponse().getContentAsString());
+
+        assertThat(main).contains("Una &lt;nota&gt;").doesNotContain("Una <nota>");
     }
 
     static Stream<Arguments> refusals() {
@@ -268,6 +335,104 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
         verifyNoBillingCall();
     }
 
+    // ---- the purchase's page ----
+
+    @Test
+    @DisplayName("shows the student, the purchase, the payment, the affected classes and the resolution form")
+    void showsThePurchase() throws Exception {
+        stubDetail(detailJson("\"Ana Pérez\"", true, TWO_SESSIONS));
+
+        MockHttpServletResponse response = page(logIn("ADMIN"), DETAIL);
+        String main = mainOf(response.getContentAsString());
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        assertThat(main).containsPattern("<a[^>]*href=\"" + LIST + "\"[^>]*>Volver al listado</a>")
+                .containsPattern("<h1[^>]*>Compra con excepción</h1>")
+                .containsPattern("<section[^>]*aria-labelledby=\"student-title\"[^>]*>\\s*"
+                        + "<h2[^>]*id=\"student-title\"[^>]*>Alumno")
+                .containsPattern("<h2[^>]*id=\"purchase-title\"[^>]*>Compra</h2>")
+                .containsPattern("<h2[^>]*id=\"payment-title\"[^>]*>Pago</h2>")
+                .containsPattern("<h2[^>]*id=\"sessions-title\"[^>]*>Clases afectadas</h2>")
+                .containsPattern("<h2[^>]*id=\"resolution-title\"[^>]*>Resolución</h2>")
+                .containsPattern("<a[^>]*href=\"/gestion/usuarios/" + USER_ID + "\"[^>]*>Ana Pérez</a>")
+                .contains("ana@example.com", "Presencial", "Mensual", "Salsa inicial", "25.000,00 ARS",
+                        "20 de noviembre de 2026, 23:30", "Transferencia", "Aprobado", "20 de noviembre de 2026, 23:45",
+                        "prov-1", "El sistema todavía no registra el motivo de la excepción.")
+                .containsPattern("<a[^>]*href=\"/gestion/pagos/" + PAYMENT_ID + "/comprobante\"[^>]*>Ver comprobante")
+                .containsPattern("<caption[^>]*>Clases que quedaron sin asistencia")
+                .containsPattern("<th[^>]*scope=\"col\"[^>]*>Curso</th>")
+                .contains("sábado 28 de noviembre de 2026, 19:00", "Sin dato")
+                .containsPattern("<form[^>]*action=\"" + RESOLVE + "\"[^>]*method=\"post\"")
+                .contains("Reembolsada", "Compensada", "Resolver compra", "maxlength=\"500\"")
+                .doesNotContain("/api/v1").doesNotContain(SECRET);
+        WIRE_MOCK_SERVER.verify(1, getRequestedFor(urlEqualTo(DETAIL_API))
+                .withHeader("Authorization", equalTo("Bearer " + TestAccessTokens.withRole("ADMIN"))));
+    }
+
+    @Test
+    @DisplayName("an unresolved student has no link; no proof and no classes are said so")
+    void showsTheGaps() throws Exception {
+        stubDetail(detailJson("null", false, ""));
+
+        String main = mainOf(page(logIn("ADMIN"), DETAIL).getContentAsString());
+
+        assertThat(main).contains("9f8e7d6c", "No adjuntado", "La excepción no dejó clases sin asistencia.")
+                .doesNotContain("/gestion/usuarios/").doesNotContain("Ver comprobante")
+                .doesNotContain("<table");
+    }
+
+    @Test
+    @DisplayName("everything that comes from the API is escaped on the purchase's page")
+    void detailEscapes() throws Exception {
+        stubDetail(detailJson("\"<img src=x onerror=alert(1)>\"", false,
+                "{\"sessionId\":\"s-1\",\"courseName\":\"<b>Salsa</b>\"}"));
+
+        String main = mainOf(page(logIn("ADMIN"), DETAIL).getContentAsString());
+
+        assertThat(main).doesNotContain("<img src=x").doesNotContain("<b>Salsa</b>")
+                .contains("&lt;img src=x onerror=alert(1)&gt;", "&lt;b&gt;Salsa&lt;/b&gt;");
+    }
+
+    @Test
+    @DisplayName("an id that is not a UUID is a 404 notice, without asking the API")
+    void detailWithInvalidId() throws Exception {
+        MockHttpServletResponse response = page(logIn("ADMIN"), LIST + "/not-a-uuid");
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(response.getHeader("Cache-Control")).contains("no-store");
+        assertThat(mainOf(response.getContentAsString())).contains("Compra no encontrada", "No encontramos la compra.")
+                .containsPattern("<a[^>]*href=\"" + LIST + "\"[^>]*>Volver al listado</a>");
+        verifyNoBillingCall();
+    }
+
+    @Test
+    @DisplayName("a purchase that does not exist or is no longer in exception is a 404 notice")
+    void detailOfAMissingPurchase() throws Exception {
+        stub(WireMock.get(urlEqualTo(DETAIL_API)), 404,
+                "{\"code\":\"PURCHASE_NOT_FOUND\",\"detail\":\"" + SECRET + "\"}");
+
+        MockHttpServletResponse response = page(logIn("ADMIN"), DETAIL);
+
+        assertThat(response.getStatus()).isEqualTo(404);
+        assertThat(mainOf(response.getContentAsString())).contains("No encontramos la compra.")
+                .doesNotContain(SECRET).doesNotContain("<form");
+    }
+
+    @ParameterizedTest(name = "API {0}")
+    @ValueSource(ints = {400, 500})
+    @DisplayName("when the API cannot answer the detail, the page is a 503 notice with nothing of its answer")
+    void detailUnavailable(int apiStatus) throws Exception {
+        stub(WireMock.get(urlEqualTo(DETAIL_API)), apiStatus,
+                "{\"code\":\"INVALID_REQUEST\",\"detail\":\"" + SECRET + "\"}");
+
+        MockHttpServletResponse response = page(logIn("ADMIN"), DETAIL);
+
+        assertThat(response.getStatus()).isEqualTo(503);
+        assertThat(mainOf(response.getContentAsString())).contains(UNAVAILABLE).doesNotContain(SECRET)
+                .doesNotContain("<form");
+    }
+
     // ---- access ----
 
     @Test
@@ -281,20 +446,22 @@ class ManagementExceptionPurchasesIntegrationTest extends BaseIntegrationTest {
 
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"INSTRUCTOR", "RECEPTIONIST", "STUDENT"})
-    @DisplayName("every other role gets a 403 on both routes, and the API is never asked")
+    @DisplayName("every other role gets a 403 on every route, and the API is never asked")
     void otherRolesAreRefused(String role) throws Exception {
         Cookie session = logIn(role);
 
         mockMvc.perform(get(LIST).cookie(session)).andExpect(status().isForbidden());
+        mockMvc.perform(get(DETAIL).cookie(session)).andExpect(status().isForbidden());
         mockMvc.perform(action(session, RESOLVE, "resolution", "REFUNDED", "note", "x"))
                 .andExpect(status().isForbidden());
         verifyNoBillingCall();
     }
 
     @Test
-    @DisplayName("an anonymous visitor is sent to the login page on the list and on the resolution")
+    @DisplayName("an anonymous visitor is sent to the login page on every route")
     void anonymousGoesToLogin() throws Exception {
         mockMvc.perform(get(LIST)).andExpect(redirectedUrlPattern("**/login"));
+        mockMvc.perform(get(DETAIL)).andExpect(redirectedUrlPattern("**/login"));
         mockMvc.perform(post(RESOLVE).with(csrf())).andExpect(redirectedUrlPattern("**/login"));
 
         verifyNoBillingCall();

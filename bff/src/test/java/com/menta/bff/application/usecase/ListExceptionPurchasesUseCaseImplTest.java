@@ -47,7 +47,7 @@ class ListExceptionPurchasesUseCaseImplTest {
     private static ExceptionPurchase purchase(PaymentModality modality, List<String> sessions) {
         // 02:30 UTC is still the previous evening in Buenos Aires.
         return new ExceptionPurchase("pur-1", USER_ID, modality, new BigDecimal("1234567.5"), "ARS",
-                Instant.parse("2026-11-21T02:30:00Z"), sessions);
+                Instant.parse("2026-11-21T02:30:00Z"), sessions, "Ana Pérez", "ana@example.com");
     }
 
     @ParameterizedTest(name = "page {0}, size {1} asks the API for page {2}, size {3}")
@@ -70,7 +70,7 @@ class ListExceptionPurchasesUseCaseImplTest {
     }
 
     @Test
-    @DisplayName("words each row: short student id, es-AR amount, date in the academy's zone, sessions, fixed state")
+    @DisplayName("words each row: student name and email, es-AR amount, date in the academy's zone, sessions")
     void formatsRows() {
         when(adminBillingApiClient.listPurchasesInException(TOKEN, 2, 10)).thenReturn(new ExceptionPurchasePage(
                 List.of(purchase(PaymentModality.PHYSICAL, List.of("s-1", "s-2", "s-3"))), 2, 10, 41, 5));
@@ -79,7 +79,10 @@ class ListExceptionPurchasesUseCaseImplTest {
 
         assertThat(view.rows()).singleElement().satisfies(row -> {
             assertThat(row.purchaseId()).isEqualTo("pur-1");
-            assertThat(row.studentLabel()).isEqualTo("5b6f7c8e");
+            assertThat(row.studentLabel()).isEqualTo("Ana Pérez");
+            assertThat(row.studentEmail()).isEqualTo("ana@example.com");
+            assertThat(row.studentUserId()).isEqualTo(USER_ID);
+            assertThat(row.studentLinkable()).isTrue();
             assertThat(row.amountLabel()).isEqualTo("1.234.567,50 ARS");
             assertThat(row.createdLabel()).isEqualTo("20 de noviembre de 2026, 23:30");
             assertThat(row.modalityLabel()).isEqualTo("Presencial");
@@ -92,6 +95,38 @@ class ListExceptionPurchasesUseCaseImplTest {
         assertThat(view.hasPrevious()).isTrue();
         assertThat(view.hasNext()).isTrue();
         assertThat(view.paginated()).isTrue();
+    }
+
+    @ParameterizedTest(name = "name {0}")
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    @DisplayName("a buyer the API could not resolve shows the short id as plain text, with no email and no link")
+    void unresolvedBuyer(String name) {
+        ExceptionPurchase unresolved = new ExceptionPurchase("pur-1", USER_ID, PaymentModality.PHYSICAL,
+                BigDecimal.TEN, "ARS", Instant.parse("2026-11-21T02:30:00Z"), List.of(), name, "ana@example.com");
+        when(adminBillingApiClient.listPurchasesInException(TOKEN, 0, 20))
+                .thenReturn(new ExceptionPurchasePage(List.of(unresolved), 0, 20, 1, 1));
+
+        ExceptionPurchaseView row = useCase.execute(TOKEN, null, null).rows().get(0);
+
+        assertThat(row.studentLabel()).isEqualTo("5b6f7c8e");
+        assertThat(row.studentEmail()).isNull();
+        assertThat(row.studentUserId()).isNull();
+        assertThat(row.studentLinkable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a resolved buyer without email shows just the name")
+    void buyerWithoutEmail() {
+        ExceptionPurchase noEmail = new ExceptionPurchase("pur-1", USER_ID, PaymentModality.PHYSICAL,
+                BigDecimal.TEN, "ARS", Instant.parse("2026-11-21T02:30:00Z"), List.of(), "Ana Pérez", " ");
+        when(adminBillingApiClient.listPurchasesInException(TOKEN, 0, 20))
+                .thenReturn(new ExceptionPurchasePage(List.of(noEmail), 0, 20, 1, 1));
+
+        ExceptionPurchaseView row = useCase.execute(TOKEN, null, null).rows().get(0);
+
+        assertThat(row.studentEmail()).isNull();
+        assertThat(row.studentLinkable()).isTrue();
     }
 
     @ParameterizedTest(name = "{0} -> {1}")

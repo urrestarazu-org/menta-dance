@@ -15,6 +15,8 @@ import java.util.List;
  * @param currency           ISO 4217 currency code of the amount
  * @param createdAt          instant on which the payment was created, in UTC
  * @param physicalSessionIds sessions the exception left without attendance; empty when it had none
+ * @param buyerName          how the buyer is shown, or {@code null} when the account could not be resolved
+ * @param buyerEmail         the buyer's email, or {@code null} when the account could not be resolved
  */
 public record ExceptionPurchase(
         String purchaseId,
@@ -23,5 +25,7 @@ public record ExceptionPurchase(
         BigDecimal amount,
         String currency,
         Instant createdAt,
-        List<String> physicalSessionIds) {
+        List<String> physicalSessionIds,
+        String buyerName,
+        String buyerEmail) {
 }

@@ -45,6 +45,7 @@
 - Cada vez que se agregue, modifique o elimine un endpoint de la API —incluyendo ruta, método, parámetros, autenticación, respuestas, errores o rate limits— verificar si corresponde actualizar la colección versionada de Bruno en `bruno/` y el contrato OpenAPI/Swagger.
 - Cuando el endpoint esté cubierto por Bruno, ajustar la request, sus variables y aserciones para que representen el contrato real; no dejar ejemplos o expectativas obsoletos.
 - Cuando exista documentación OpenAPI/Swagger para el área afectada, actualizar paths, schemas, seguridad, códigos de respuesta y ejemplos en el mismo cambio. Si todavía no corresponde documentarlo, dejar explícito el motivo en la entrega.
+- Los contratos de `api/openapi/` son OpenAPI 3.1: un campo que admite nulo se escribe `type: ["string", "null"]` (y un enum nulo lleva `null` en su lista), nunca `nullable: true`, que es de 3.0 y hace fallar el job `openapi-validation` del CI. Antes de abrir el PR de un cambio que toque un contrato, correr `redocly lint` con el comando de `api/openapi/README.md` («Validación local»).
 
 # Workflow y delivery
 

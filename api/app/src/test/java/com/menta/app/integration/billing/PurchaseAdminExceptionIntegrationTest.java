@@ -36,6 +36,10 @@ import com.menta.billing.infrastructure.persistence.repository.PurchaseJpaReposi
 import com.menta.billing.infrastructure.persistence.repository.PurchaseSessionJpaRepository;
 import com.menta.physical.application.port.in.ProcessPhysicalCheckInUseCase;
 import com.menta.physical.application.port.out.CheckInRateLimitPort;
+import com.menta.physical.infrastructure.persistence.entity.PhysicalCourseJpaEntity;
+import com.menta.physical.infrastructure.persistence.entity.PhysicalSessionJpaEntity;
+import com.menta.physical.infrastructure.persistence.repository.PhysicalCourseJpaRepository;
+import com.menta.physical.infrastructure.persistence.repository.PhysicalSessionJpaRepository;
 import com.menta.shared.domain.vo.Email;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -80,6 +84,8 @@ class PurchaseAdminExceptionIntegrationTest extends AbstractBillingMySqlIntegrat
     @Autowired private PaymentJpaRepository paymentRepository;
     @Autowired private PurchaseJpaRepository purchaseRepository;
     @Autowired private PurchaseSessionJpaRepository purchaseSessionRepository;
+    @Autowired private PhysicalCourseJpaRepository physicalCourseRepository;
+    @Autowired private PhysicalSessionJpaRepository physicalSessionRepository;
 
     @MockitoBean private PaymentPreferencePort paymentPreferencePort;
     @MockitoBean private PaymentProviderPort paymentProviderPort;
@@ -106,6 +112,8 @@ class PurchaseAdminExceptionIntegrationTest extends AbstractBillingMySqlIntegrat
 
     @AfterEach
     void cleanUp() {
+        physicalSessionRepository.deleteAll();
+        physicalCourseRepository.deleteAll();
         purchaseSessionRepository.deleteAll();
         purchaseRepository.deleteAll();
         paymentRepository.deleteAll();
@@ -185,5 +193,114 @@ class PurchaseAdminExceptionIntegrationTest extends AbstractBillingMySqlIntegrat
         ResponseEntity<Map> response = listExceptions(headers);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    // --- #924: the detail of a purchase in exception ----------------------------
+
+    /** Seeds a real buyer, a course with two sessions and an EXCEPTION purchase over them. */
+    private UUID seedDetailedExceptionPurchase(UUID buyerId) {
+        UUID courseId = UUID.randomUUID();
+        physicalCourseRepository.saveAndFlush(new PhysicalCourseJpaEntity(
+            courseId, "Salsa inicial", "desc", UUID.randomUUID(), "Ana Perez", "SATURDAY",
+            java.time.LocalTime.of(19, 0), 60, "BEGINNER", 20, com.menta.physical.domain.model.CourseStatus.ACTIVE,
+            Instant.now(), Instant.now()
+        ));
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        physicalSessionRepository.saveAndFlush(new PhysicalSessionJpaEntity(
+            first, courseId, Instant.parse("2026-11-20T22:00:00Z"), 20, "SCHEDULED", null));
+        physicalSessionRepository.saveAndFlush(new PhysicalSessionJpaEntity(
+            second, courseId, Instant.parse("2026-11-27T22:00:00Z"), 20, "SCHEDULED", null));
+        PaymentId paymentId = PaymentId.generate();
+        paymentRepository.save(PaymentJpaMapper.toEntity(Payment.awaitingManualVerification(
+            paymentId, buyerId, Money.of(new BigDecimal("25000.00"), "ARS"), "PHY-DET-" + paymentId,
+            "0000003100000000000000", PaymentMethod.BANK_TRANSFER,
+            new PaymentTarget.Physical(UUID.randomUUID().toString()), Instant.parse("2026-11-20T10:00:00Z"))));
+        Purchase purchase = Purchase.exception(paymentId, List.of(first.toString(), second.toString()));
+        purchaseRepository.save(PurchaseJpaMapper.toEntity(purchase));
+        purchaseSessionRepository.saveAll(PurchaseJpaMapper.toSessionEntities(purchase));
+        return purchase.getId();
+    }
+
+    @SuppressWarnings("unchecked")
+    private ResponseEntity<Map> detail(Object purchaseId, HttpHeaders headers) {
+        return http.exchange("/api/v1/admin/billing/purchases/" + purchaseId, HttpMethod.GET,
+            new HttpEntity<>(headers), Map.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void an_admin_reads_the_detail_with_the_buyer_and_the_affected_classes() {
+        UUID admin = seedAdmin();
+        UUID purchaseId = seedDetailedExceptionPurchase(admin);
+
+        ResponseEntity<Map> response = detail(purchaseId, headersFor(admin, Role.ADMIN));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = response.getBody();
+        assertThat(body.get("purchaseId")).isEqualTo(purchaseId.toString());
+        assertThat(body.get("userId")).isEqualTo(admin.toString());
+        assertThat(body.get("buyerEmail")).asString().startsWith("admin-");
+        assertThat(body.get("buyerName")).isEqualTo(body.get("buyerEmail"));
+        assertThat(body.get("targetModality")).isEqualTo("PHYSICAL");
+        assertThat(body.get("paymentMethod")).isEqualTo("BANK_TRANSFER");
+        assertThat(body.get("paymentStatus")).isEqualTo("AWAITING_MANUAL_VERIFICATION");
+        assertThat(body.get("hasProof")).isEqualTo(false);
+        assertThat(new BigDecimal(body.get("amount").toString())).isEqualByComparingTo("25000.00");
+        List<Map<String, Object>> sessions = (List<Map<String, Object>>) body.get("sessions");
+        assertThat(sessions).extracting(session -> session.get("courseName"))
+            .containsExactly("Salsa inicial", "Salsa inicial");
+        assertThat(sessions).extracting(session -> session.get("scheduledAt"))
+            .containsExactly("2026-11-20T22:00:00Z", "2026-11-27T22:00:00Z");
+        assertThat(body).doesNotContainKeys("expectedMerchantAccountId", "expectedExternalReference");
+    }
+
+    @Test
+    void the_list_names_each_buyer() {
+        UUID admin = seedAdmin();
+        seedDetailedExceptionPurchase(admin);
+
+        ResponseEntity<Map> response = listExceptions(headersFor(admin, Role.ADMIN));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) response.getBody().get("items");
+        assertThat(items).singleElement().satisfies(item ->
+            assertThat(item.get("buyerEmail")).asString().startsWith("admin-"));
+    }
+
+    @Test
+    void the_detail_of_a_purchase_that_is_no_longer_in_exception_is_not_found() {
+        UUID admin = seedAdmin();
+        PaymentId paymentId = PaymentId.generate();
+        paymentRepository.save(PaymentJpaMapper.toEntity(Payment.awaitingManualVerification(
+            paymentId, admin, Money.of(new BigDecimal("10.00"), "ARS"), "PHY-ASG-" + paymentId,
+            "0000003100000000000000", PaymentMethod.BANK_TRANSFER,
+            new PaymentTarget.Physical(UUID.randomUUID().toString()), Instant.now())));
+        Purchase assigned = new Purchase(UUID.randomUUID(), paymentId, List.of("s-1"),
+            com.menta.billing.domain.model.FulfillmentStatus.ASSIGNED);
+        purchaseRepository.save(PurchaseJpaMapper.toEntity(assigned));
+
+        assertThat(detail(assigned.getId(), headersFor(admin, Role.ADMIN)).getStatusCode())
+            .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(detail(UUID.randomUUID(), headersFor(admin, Role.ADMIN)).getStatusCode())
+            .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void the_detail_is_for_admins_only() {
+        UUID admin = seedAdmin();
+        UUID purchaseId = seedDetailedExceptionPurchase(admin);
+
+        assertThat(detail(purchaseId, headersFor(UUID.randomUUID(), Role.STUDENT)).getStatusCode())
+            .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(detail(purchaseId, headersFor(UUID.randomUUID(), Role.INSTRUCTOR)).getStatusCode())
+            .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(detail(purchaseId, new HttpHeaders()).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void a_detail_id_that_is_not_a_uuid_is_a_bad_request() {
+        assertThat(detail("not-a-uuid", headersFor(seedAdmin(), Role.ADMIN)).getStatusCode())
+            .isEqualTo(HttpStatus.BAD_REQUEST);
     }
 }
