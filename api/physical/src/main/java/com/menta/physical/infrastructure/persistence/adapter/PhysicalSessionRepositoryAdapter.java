@@ -1,5 +1,6 @@
 package com.menta.physical.infrastructure.persistence.adapter;
 
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.application.dto.SessionWithCourse;
 import com.menta.physical.application.port.out.Clock;
 import com.menta.physical.application.port.out.PhysicalSessionRepository;
@@ -109,5 +110,14 @@ public class PhysicalSessionRepositoryAdapter implements PhysicalSessionReposito
     @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
     public boolean hasFutureAssignedSessions(CourseId courseId) {
         return sessionRepository.existsFutureAssignedSession(courseId.getValue(), clock.now());
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED, readOnly = true)
+    public List<SessionSummaryRow> findSummariesByIds(Collection<SessionId> sessionIds) {
+        if (sessionIds.isEmpty()) {
+            return List.of();
+        }
+        return sessionRepository.findSummariesByIds(sessionIds.stream().map(SessionId::getValue).toList());
     }
 }

@@ -222,7 +222,7 @@ Los tests que recorren enlaces ignoran los anchors internos (`#main`) del skip l
 Base del área web para el personal (issue #354). Pantallas hoy: el inicio `GET /gestion` y el listado de
 usuarios `GET /gestion/usuarios` con su alta `GET /gestion/usuarios/nuevo` y `POST /gestion/usuarios` y el cambio de
 rol `POST /gestion/usuarios/{id}/rol` (#378), y la recepción `GET /gestion/recepcion` con el roster de cada sesión y
-el check-in manual (#373), y los cursos presenciales `GET /gestion/cursos-presenciales` con sus sesiones y los alumnos de cada una (#368), y los pagos por transferencia `GET /gestion/pagos` las compras con excepción `GET /gestion/compras-con-excepcion` (#370) y el listado de cursos virtuales `GET /gestion/cursos-virtuales` (#367) y los videos de la biblioteca `GET /gestion/videos` (#842); el resto de las secciones se habilita a medida que llega cada pantalla. La autorización
+el check-in manual (#373), y los cursos presenciales `GET /gestion/cursos-presenciales` con sus sesiones y los alumnos de cada una (#368), y los pagos por transferencia `GET /gestion/pagos` las compras con excepción `GET /gestion/compras-con-excepcion` y el detalle de cada una (#370, #924) y el listado de cursos virtuales `GET /gestion/cursos-virtuales` (#367) y los videos de la biblioteca `GET /gestion/videos` (#842); el resto de las secciones se habilita a medida que llega cada pantalla. La autorización
 real la decide la API; el BFF solo evita mostrar pantallas que un rol no puede usar.
 
 ### Prefijos y roles
@@ -656,26 +656,36 @@ y el token de la sesión. Todas las respuestas llevan `Cache-Control: no-store`.
   Cada refusal se redacta por su `code` (`ILLEGAL_PAYMENT_STATE_TRANSITION` = "ya fue resuelto", por ejemplo ante una
   doble aprobación); el `detail` y el cuerpo de la API nunca se muestran. CSRF activo.
 
-### Compras con excepción (`/gestion/compras-con-excepcion`) (#370)
+### Compras con excepción (`/gestion/compras-con-excepcion`) (#370, #924)
 
 Solo `ADMIN` (`/gestion/compras-con-excepcion/**`, sección `exception-purchases`); lista las compras presenciales que
-quedaron en `EXCEPTION` (la capacidad se agotó tras el pago) y permite cerrarlas, con `AdminBillingApiClient` y el
-token de la sesión. Un solo controller, `ManagementExceptionPurchasesController`. Todas las respuestas llevan
-`Cache-Control: no-store`.
+quedaron en `EXCEPTION` (la capacidad se agotó tras el pago), muestra el detalle de cada una y permite cerrarla, con
+`AdminBillingApiClient` y el token de la sesión. Un solo controller, `ManagementExceptionPurchasesController`. Todas las
+respuestas llevan `Cache-Control: no-store`.
 
-- **`GET /gestion/compras-con-excepcion`**: tabla con `<caption>` (alumno, modalidad, monto, fecha, sesiones afectadas y
-  estado "En excepción"), paginación Anterior/Siguiente con `page` y `size` y estado vacío. El alumno es el `userId`
-  abreviado a 8 caracteres; fecha en la zona de la academia, monto en es-AR. El formateo vive en
-  `ListExceptionPurchasesUseCase`. Si la API cae: aviso y `503`, sin nada de su cuerpo.
-- **Resolución en la lista**: la API no tiene detalle de una compra, así que cada fila lleva un
-  `<details><summary>Resolver</summary>` con un formulario POST sin JavaScript: `resolution` ("Reembolsada" =
-  `REFUNDED`, "Compensada" = `COMPENSATED`) y `note` obligatoria de hasta 500 caracteres. Los ids de los campos llevan el
-  índice de la fila para que etiqueta, ayuda y error apunten al control correcto.
+- **`GET /gestion/compras-con-excepcion`**: tabla con `<caption>` (alumno, modalidad, monto, fecha, sesiones afectadas,
+  estado "En excepción" y un botón «Resolver»), paginación Anterior/Siguiente con `page` y `size` y estado vacío. Sin
+  formularios en las filas. El alumno se muestra con nombre y email, y el nombre enlaza a `/gestion/usuarios/{userId}`;
+  la API de billing resuelve nombre y email de **todos** los compradores de la página con un solo lote
+  (`UserIdentityPort`), así que el BFF no hace una llamada por fila. Si la cuenta no se pudo resolver se muestra el
+  `userId` abreviado a 8 caracteres como texto plano, sin enlace. Fecha en la zona de la academia, monto en es-AR. El
+  formateo vive en `ListExceptionPurchasesUseCase`. Si la API cae: aviso y `503`, sin nada de su cuerpo.
+- **`GET /gestion/compras-con-excepcion/{purchaseId}`** (#924): la página de la compra, a ancho completo, con las
+  secciones **Alumno** (nombre, email y enlace a su cuenta), **Compra** (modalidad, tipo, curso o plan, monto, fecha y el
+  motivo de la excepción: la API todavía no lo guarda y la página lo dice), **Pago** (medio, estado, último cambio,
+  id en el proveedor y enlace al comprobante `/gestion/pagos/{paymentId}/comprobante` si hay), **Clases afectadas**
+  (tabla con curso y fecha de cada clase que quedó sin asistencia) y **Resolución**, con el formulario. Cada sección es
+  un `<section aria-labelledby>` con su `<h2>`; hay un enlace «Volver al listado». Un id que no es UUID, una compra
+  inexistente o que ya no está en excepción dan un aviso `404` ("No encontramos la compra."); si la API no responde,
+  un aviso `503`. Lo que no se pudo resolver dice "Sin dato".
+- **Formulario de resolución** (en la página de la compra): POST sin JavaScript con `resolution` ("Reembolsada" =
+  `REFUNDED`, "Compensada" = `COMPENSATED`) y `note` obligatoria de hasta 500 caracteres.
 - **`POST /gestion/compras-con-excepcion/{purchaseId}/resolver`**: Post/Redirect/Get a la lista con el resultado en un
-  flash (éxito y error en atributos distintos). Si el formulario no valida se vuelve a mostrar la lista con el error
-  junto a los campos de esa fila (su `details` abierto) y no se llama a la API. Cada refusal se redacta por su `code`
-  (`PURCHASE_ALREADY_RESOLVED`, `ILLEGAL_PURCHASE_STATE_TRANSITION`, `PURCHASE_NOT_FOUND`, `INVALID_REQUEST`); el `detail`,
-  el cuerpo de la API y la nota nunca se muestran ni van a un log. CSRF activo.
+  flash (éxito y error en atributos distintos). Si el formulario no valida se vuelve a mostrar la página de la compra
+  con el resumen de errores (que recibe el foco) y el error junto al campo, y no se llama a la API para resolver. Cada
+  refusal se redacta por su `code` (`PURCHASE_ALREADY_RESOLVED`, `ILLEGAL_PURCHASE_STATE_TRANSITION`,
+  `PURCHASE_NOT_FOUND`, `INVALID_REQUEST`); el `detail`, el cuerpo de la API y la nota nunca se muestran ni van a un
+  log. CSRF activo.
 
 ### Cursos virtuales (`/gestion/cursos-virtuales`) (#367)
 

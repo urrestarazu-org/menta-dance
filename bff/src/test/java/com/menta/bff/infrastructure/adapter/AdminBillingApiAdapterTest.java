@@ -19,6 +19,7 @@ import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import com.menta.bff.application.dto.CorrectionDecision;
 import com.menta.bff.application.dto.ExceptionPurchase;
+import com.menta.bff.application.dto.ExceptionPurchaseDetail;
 import com.menta.bff.application.dto.ExceptionPurchasePage;
 import com.menta.bff.application.dto.PaymentDetail;
 import com.menta.bff.application.dto.PaymentModality;
@@ -58,7 +59,8 @@ class AdminBillingApiAdapterTest {
     private static final String PAYMENT_PATH = BASE + "/" + PAYMENT_ID;
     private static final String PURCHASE_ID = "7a1b2c3d-1d2a-4e3b-9c4d-0a1b2c3d4e5f";
     private static final String PURCHASES = "/api/v1/admin/billing/purchases";
-    private static final String RESOLUTION_PATH = PURCHASES + "/" + PURCHASE_ID + "/resolution";
+    private static final String PURCHASE_PATH = PURCHASES + "/" + PURCHASE_ID;
+    private static final String RESOLUTION_PATH = PURCHASE_PATH + "/resolution";
     private static final String TOKEN = "access-token-abc";
     private static final Duration GENEROUS_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration SHORT_TIMEOUT = Duration.ofMillis(300);
@@ -79,6 +81,41 @@ class AdminBillingApiAdapterTest {
              "proofUrl": "/api/v1/billing/payments/5b6f7c8e/proof?token=SIGNED-SECRET"}
             """;
 
+    private static final String PURCHASE_DETAIL_JSON = purchaseDetailJson(null, null);
+
+    /** The detail of a purchase; {@code value} replaces the field, or removes it when it is null. */
+    private static String purchaseDetailJson(String field, String value) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("purchaseId", "\"" + PURCHASE_ID + "\"");
+        fields.put("paymentId", "\"" + PAYMENT_ID + "\"");
+        fields.put("userId", "\"" + USER_ID + "\"");
+        fields.put("buyerName", "\"Ana Pérez\"");
+        fields.put("buyerEmail", "\"ana@example.com\"");
+        fields.put("targetModality", "\"PHYSICAL\"");
+        fields.put("targetReference", "\"quote-1\"");
+        fields.put("purchaseType", "\"MONTHLY\"");
+        fields.put("courseId", "\"course-1\"");
+        fields.put("itemName", "\"Salsa inicial\"");
+        fields.put("amount", "25000.50");
+        fields.put("currency", "\"ARS\"");
+        fields.put("paymentMethod", "\"BANK_TRANSFER\"");
+        fields.put("paymentStatus", "\"COMPLETED\"");
+        fields.put("paymentStatusChangedAt", "\"2026-11-20T15:31:00Z\"");
+        fields.put("providerPaymentId", "\"prov-1\"");
+        fields.put("createdAt", "\"2026-11-20T15:30:00Z\"");
+        fields.put("hasProof", "true");
+        fields.put("sessions", "[{\"sessionId\": \"s-1\", \"courseId\": \"course-1\", "
+                + "\"courseName\": \"Salsa inicial\", \"scheduledAt\": \"2026-11-27T22:00:00Z\"}, "
+                + "{\"sessionId\": \"s-2\"}]");
+        if (value == null) {
+            fields.remove(field);
+        } else {
+            fields.put(field, value);
+        }
+        return fields.entrySet().stream().map(e -> "\"" + e.getKey() + "\": " + e.getValue())
+                .collect(Collectors.joining(",", "{", "}"));
+    }
+
     /** One purchase of the API's list; {@code value} replaces the field, or removes it when it is null. */
     private static String purchaseJson(String field, String value) {
         Map<String, String> fields = new LinkedHashMap<>();
@@ -91,6 +128,8 @@ class AdminBillingApiAdapterTest {
         fields.put("currency", "\"ARS\"");
         fields.put("createdAt", "\"2026-11-20T15:30:00Z\"");
         fields.put("physicalSessionIds", "[\"s-1\", \"s-2\"]");
+        fields.put("buyerName", "\"Ana Pérez\"");
+        fields.put("buyerEmail", "\"ana@example.com\"");
         if (value == null) {
             fields.remove(field);
         } else {
@@ -153,6 +192,8 @@ class AdminBillingApiAdapterTest {
                         a -> a.correctPayment(TOKEN, PAYMENT_ID, CorrectionDecision.APPROVED, "Motivo", "Evidencia")),
                 new Operation("listPurchasesInException", "GET", PURCHASES, purchasesPage(purchaseJson(null, null)),
                         true, a -> a.listPurchasesInException(TOKEN, 1, 50)),
+                new Operation("getPurchaseInException", "GET", PURCHASE_PATH, PURCHASE_DETAIL_JSON, true,
+                        a -> a.getPurchaseInException(TOKEN, PURCHASE_ID)),
                 new Operation("resolvePurchase", "POST", RESOLUTION_PATH, "{\"status\": \"RESOLVED\"}", false,
                         a -> a.resolvePurchase(TOKEN, PURCHASE_ID, PurchaseResolution.REFUNDED, "Reembolso")));
     }
@@ -382,7 +423,7 @@ class AdminBillingApiAdapterTest {
 
         assertThat(page.items().get(0)).isEqualTo(new ExceptionPurchase(PURCHASE_ID, USER_ID,
                 PaymentModality.PHYSICAL, new BigDecimal("25000.50"), "ARS", Instant.parse("2026-11-20T15:30:00Z"),
-                List.of("s-1", "s-2")));
+                List.of("s-1", "s-2"), "Ana Pérez", "ana@example.com"));
         assertThat(page.items().get(1).targetModality()).isEqualTo(PaymentModality.UNKNOWN);
         assertThat(page.items().get(2).physicalSessionIds()).isEmpty();
         assertThat(page).extracting(ExceptionPurchasePage::page, ExceptionPurchasePage::size,
@@ -392,6 +433,15 @@ class AdminBillingApiAdapterTest {
                 .withQueryParam("status", equalTo("EXCEPTION"))
                 .withQueryParam("page", equalTo("1"))
                 .withQueryParam("size", equalTo("50")));
+    }
+
+    @Test
+    @DisplayName("a purchase whose buyer the API could not resolve keeps null name and email")
+    void purchaseWithoutBuyer() {
+        stub("GET", PURCHASES, 200, purchasesPage(purchaseJson("buyerName", "null")));
+
+        assertThat(adapter.listPurchasesInException(TOKEN, 0, 20).items().get(0))
+                .extracting(ExceptionPurchase::buyerName).isNull();
     }
 
     static Stream<Arguments> incompletePurchases() {
@@ -426,6 +476,62 @@ class AdminBillingApiAdapterTest {
             assertThatThrownBy(() -> adapter.listPurchasesInException(TOKEN, 0, 20)).as(body)
                     .isInstanceOf(ServiceUnavailableException.class);
         }
+    }
+
+    @Test
+    @DisplayName("getPurchaseInException reads one purchase and maps every field, resolved or not")
+    void getPurchaseInException() {
+        stub("GET", PURCHASE_PATH, 200, PURCHASE_DETAIL_JSON);
+
+        ExceptionPurchaseDetail detail = adapter.getPurchaseInException(TOKEN, PURCHASE_ID);
+
+        assertThat(detail).isEqualTo(new ExceptionPurchaseDetail(PURCHASE_ID, PAYMENT_ID, USER_ID, "Ana Pérez",
+                "ana@example.com", PaymentModality.PHYSICAL, "MONTHLY", "Salsa inicial", new BigDecimal("25000.50"),
+                "ARS", "BANK_TRANSFER", PaymentStatusType.COMPLETED, Instant.parse("2026-11-20T15:31:00Z"), "prov-1",
+                Instant.parse("2026-11-20T15:30:00Z"), true,
+                List.of(new ExceptionPurchaseDetail.AffectedSession("s-1", "Salsa inicial",
+                                Instant.parse("2026-11-27T22:00:00Z")),
+                        new ExceptionPurchaseDetail.AffectedSession("s-2", null, null))));
+        verify(getRequestedFor(urlPathEqualTo(PURCHASE_PATH)).withHeader("Authorization", equalTo("Bearer " + TOKEN)));
+    }
+
+    @Test
+    @DisplayName("a detail with unresolved optional fields keeps them null, and an unknown enum value degrades")
+    void purchaseDetailOptionalFields() {
+        stub("GET", PURCHASE_PATH, 200, purchaseDetailJson("buyerName", "null")
+                .replace("\"paymentStatus\": \"COMPLETED\"", "\"paymentStatus\": \"NEW_STATE\""));
+
+        ExceptionPurchaseDetail detail = adapter.getPurchaseInException(TOKEN, PURCHASE_ID);
+
+        assertThat(detail.buyerName()).isNull();
+        assertThat(detail.paymentStatus()).isEqualTo(PaymentStatusType.UNKNOWN);
+    }
+
+    static Stream<Arguments> incompleteDetailFields() {
+        return Stream.of("purchaseId", "paymentId", "userId", "targetModality", "amount", "currency",
+                "paymentMethod", "paymentStatus", "createdAt", "hasProof", "sessions").map(Arguments::of);
+    }
+
+    @ParameterizedTest(name = "without {0}")
+    @MethodSource("incompleteDetailFields")
+    @DisplayName("a detail without a required field is unavailable")
+    void incompletePurchaseDetail(String field) {
+        stub("GET", PURCHASE_PATH, 200, purchaseDetailJson(field, null));
+        assertThatThrownBy(() -> adapter.getPurchaseInException(TOKEN, PURCHASE_ID))
+                .isInstanceOf(ServiceUnavailableException.class);
+
+        stub("GET", PURCHASE_PATH, 200, purchaseDetailJson(field, "null"));
+        assertThatThrownBy(() -> adapter.getPurchaseInException(TOKEN, PURCHASE_ID))
+                .isInstanceOf(ServiceUnavailableException.class);
+    }
+
+    @Test
+    @DisplayName("a detail with a session without an id is unavailable")
+    void sessionWithoutId() {
+        stub("GET", PURCHASE_PATH, 200, purchaseDetailJson("sessions", "[{\"courseName\": \"Salsa\"}]"));
+
+        assertThatThrownBy(() -> adapter.getPurchaseInException(TOKEN, PURCHASE_ID))
+                .isInstanceOf(ServiceUnavailableException.class);
     }
 
     @Test

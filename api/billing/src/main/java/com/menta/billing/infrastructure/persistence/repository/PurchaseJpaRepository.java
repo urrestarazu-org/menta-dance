@@ -84,4 +84,7 @@ public interface PurchaseJpaRepository extends JpaRepository<PurchaseJpaEntity, 
             + "JOIN PaymentJpaEntity pay ON pu.paymentId = pay.id WHERE pu.status = :status")
     Page<ExceptionPurchaseRow> findByStatusOrderByPaymentCreatedAt(
         @Param("status") String status, Pageable pageable);
+
+    /** A plain read by primary key restricted to one status (#924), for the admin detail of a purchase in exception. */
+    Optional<PurchaseJpaEntity> findByIdAndStatus(UUID id, String status);
 }

@@ -23,7 +23,8 @@ params:query {
 docs {
   #237. Requires an ADMIN bearer token. Returns physical purchases stuck in
   EXCEPTION, oldest-first by the joined Payment.createdAt. Read-only —
-  no way to resolve, transition, or reassign a purchase.
+  no way to resolve, transition, or reassign a purchase. Each row carries the
+  buyer's name and email (#924), null when the account cannot be resolved.
 
   size above 50 is rejected with 400 — never clamped (same as the
   pending-verification payments inbox).
@@ -31,7 +32,7 @@ docs {
   Success contract (200):
     { items: [{ purchaseId, paymentId, userId, targetModality,
                  targetReference, amount, currency, createdAt,
-                 physicalSessionIds }],
+                 physicalSessionIds, buyerName, buyerEmail }],
       page, size, totalElements, totalPages }
 
   Error contract:

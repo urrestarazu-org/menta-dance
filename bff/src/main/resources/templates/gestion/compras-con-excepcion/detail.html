@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Compra con excepción', 'exception-purchases', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <p class="mb-4"><a th:href="@{/gestion/compras-con-excepcion}">Volver al listado</a></p>
+    <h1 class="mb-6">Compra con excepción</h1>
+
+    <div th:if="${purchasesError}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', ${purchasesError})}"></div>
+    </div>
+
+    <section aria-labelledby="student-title" class="card mb-6">
+        <h2 id="student-title" class="mb-3">Alumno</h2>
+        <dl class="flex flex-wrap gap-x-8 gap-y-3">
+            <div><dt class="font-semibold">Nombre</dt>
+                <dd class="m-0">
+                    <a th:if="${purchase.studentLinkable()}" th:href="@{/gestion/usuarios/{id}(id=${purchase.studentUserId()})}"
+                       th:text="${purchase.studentLabel()}">Ana Pérez</a>
+                    <span th:unless="${purchase.studentLinkable()}" th:text="${purchase.studentLabel()}">5b6f7c8e</span>
+                </dd></div>
+            <div><dt class="font-semibold">Email</dt>
+                <dd class="m-0" th:text="${purchase.studentEmail() != null} ? ${purchase.studentEmail()} : 'Sin dato'">ana@example.com</dd></div>
+        </dl>
+    </section>
+
+    <section aria-labelledby="purchase-title" class="card mb-6">
+        <h2 id="purchase-title" class="mb-3">Compra</h2>
+        <dl class="flex flex-wrap gap-x-8 gap-y-3">
+            <div><dt class="font-semibold">Modalidad</dt><dd class="m-0" th:text="${purchase.modalityLabel()}">Presencial</dd></div>
+            <div><dt class="font-semibold">Tipo</dt><dd class="m-0" th:text="${purchase.purchaseType()}">Mensual</dd></div>
+            <div><dt class="font-semibold">Curso o plan</dt><dd class="m-0" th:text="${purchase.itemLabel()}">Salsa inicial</dd></div>
+            <div><dt class="font-semibold">Monto</dt><dd class="m-0" th:text="${purchase.amountLabel()}">25.000,00 ARS</dd></div>
+            <div><dt class="font-semibold">Fecha</dt>
+                <dd class="m-0"><time th:datetime="${purchase.createdAt()}" th:text="${purchase.createdLabel()}">20 de noviembre de 2026, 23:30</time></dd></div>
+            <div><dt class="font-semibold">Motivo de la excepción</dt><dd class="m-0" th:text="${purchase.reasonLabel()}">Motivo</dd></div>
+        </dl>
+    </section>
+
+    <section aria-labelledby="payment-title" class="card mb-6">
+        <h2 id="payment-title" class="mb-3">Pago</h2>
+        <dl class="flex flex-wrap gap-x-8 gap-y-3">
+            <div><dt class="font-semibold">Medio de pago</dt><dd class="m-0" th:text="${purchase.methodLabel()}">Transferencia</dd></div>
+            <div><dt class="font-semibold">Estado del pago</dt>
+                <dd class="m-0"><span class="badge badge-neutral" th:text="${purchase.statusLabel()}">Aprobado</span></dd></div>
+            <div th:if="${purchase.statusChangedAt()}"><dt class="font-semibold">Último cambio de estado</dt>
+                <dd class="m-0"><time th:datetime="${purchase.statusChangedAt()}" th:text="${purchase.statusChangedLabel()}">20 de noviembre de 2026, 23:31</time></dd></div>
+            <div><dt class="font-semibold">Id en el proveedor</dt><dd class="m-0" th:text="${purchase.providerLabel()}">123456</dd></div>
+            <div><dt class="font-semibold">Comprobante</dt>
+                <dd class="m-0">
+                    <a th:if="${purchase.hasProof()}" th:href="@{/gestion/pagos/{id}/comprobante(id=${purchase.paymentId()})}"
+                       target="_blank" rel="noopener">Ver comprobante<span class="sr-only"> (se abre en una pestaña nueva)</span></a>
+                    <span th:unless="${purchase.hasProof()}">No adjuntado</span>
+                </dd></div>
+        </dl>
+    </section>
+
+    <section aria-labelledby="sessions-title" class="card mb-6">
+        <h2 id="sessions-title" class="mb-3">Clases afectadas</h2>
+        <p th:unless="${purchase.hasSessions()}">La excepción no dejó clases sin asistencia.</p>
+        <div th:if="${purchase.hasSessions()}" class="overflow-x-auto" role="region" aria-labelledby="sessions-title" tabindex="0">
+            <table class="w-full text-left">
+                <caption class="sr-only">Clases que quedaron sin asistencia por la excepción</caption>
+                <thead>
+                <tr class="border-b border-brand-deep/30">
+                    <th scope="col" class="p-3 font-semibold">Curso</th>
+                    <th scope="col" class="p-3 font-semibold">Fecha</th>
+                </tr>
+                </thead>
+                <tbody class="divide-y divide-brand-deep/15">
+                <tr th:each="affected : ${purchase.sessions()}">
+                    <td class="p-3" th:text="${affected.courseLabel()}">Salsa inicial</td>
+                    <td class="p-3 whitespace-nowrap">
+                        <time th:if="${affected.startsAt()}" th:datetime="${affected.startsAt()}" th:text="${affected.startsLabel()}">viernes 20 de noviembre de 2026, 19:00</time>
+                        <span th:unless="${affected.startsAt()}" th:text="${affected.startsLabel()}">Sin dato</span>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section aria-labelledby="resolution-title" class="card mb-6">
+        <h2 id="resolution-title" class="mb-3">Resolución</h2>
+        <p class="mb-4">Elegí cómo se cerró la compra fuera de la plataforma. La nota queda en el registro de auditoría.</p>
+        <form th:action="@{/gestion/compras-con-excepcion/{id}/resolver(id=${purchase.purchaseId()})}"
+              th:object="${resolveForm}" method="post" novalidate class="space-y-4" aria-labelledby="resolution-title">
+            <div th:replace="~{fragments/components :: errorSummary(${ {'resolution':'resolve-resolution','note':'resolve-note'} })}"></div>
+            <div th:replace="~{fragments/components :: selectField('resolve-resolution', 'Resolución', 'resolution', ${ {'REFUNDED':'Reembolsada','COMPENSATED':'Compensada'} }, *{resolution}, 'Elegí una resolución', null, ${#fields.errors('resolution')})}"></div>
+            <div th:replace="~{fragments/components :: limitedTextareaField('resolve-note', 'Nota de la resolución', 'note', *{note}, 4, 500, 'Queda en el registro de auditoría. Hasta 500 caracteres.', ${#fields.errors('note')})}"></div>
+            <button type="submit" class="btn btn-primary">Resolver compra</button>
+        </form>
+    </section>
+</div>
+</th:block>
+</body>
+</html>

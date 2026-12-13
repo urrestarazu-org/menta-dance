@@ -199,6 +199,20 @@ class BillingConfigurationTest {
     }
 
     @Test
+    void wires_the_exception_purchase_read_use_cases() {
+        assertThat(configuration.listExceptionPurchasesUseCase(
+            mock(PurchaseRepository.class), mock(com.menta.shared.auth.UserIdentityPort.class))).isNotNull();
+        assertThat(configuration.getExceptionPurchaseUseCase(
+            mock(PurchaseRepository.class), mock(PaymentRepository.class),
+            mock(com.menta.billing.application.port.out.PaymentProofRepository.class),
+            mock(com.menta.billing.application.port.out.PhysicalCourseQuoteRepository.class),
+            mock(com.menta.billing.application.port.out.PlanRepository.class),
+            mock(com.menta.billing.application.port.out.CourseCatalogPort.class),
+            mock(com.menta.billing.application.port.out.PhysicalSessionLookupPort.class),
+            mock(com.menta.shared.auth.UserIdentityPort.class))).isNotNull();
+    }
+
+    @Test
     void wires_the_billing_plans_rate_limit_port_bean() {
         @SuppressWarnings("unchecked")
         RedisTemplate<String, String> redisTemplate = mock(RedisTemplate.class);

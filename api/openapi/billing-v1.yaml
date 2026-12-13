@@ -1153,6 +1153,69 @@ paths:
         '403':
           description: El caller autenticado no tiene rol ADMIN.
 
+  /api/v1/admin/billing/purchases/{purchaseId}:
+    get:
+      tags: [Excepciones de compras presenciales]
+      summary: Detalle de una compra en EXCEPTION (ADMIN)
+      description: |
+        Detalle de sólo lectura de una compra varada en `EXCEPTION` (#924): reúne lo que el
+        administrador necesita para decidir cómo cerrarla con
+        `POST /api/v1/admin/billing/purchases/{purchaseId}/resolution`. Incluye al comprador
+        (nombre y email), qué compró (curso o plan), el pago (monto, medio, estado, id del
+        proveedor y si hay comprobante) y las clases que quedaron sin asistencia con su curso y
+        fecha. Los datos de otros módulos se resuelven por lote, nunca una consulta por clase.
+
+        Responde `404` cuando la compra no existe **o ya no está en `EXCEPTION`** (asignada o
+        resuelta): el detalle sólo existe mientras la compra está en el inventario. No expone
+        datos sensibles del medio de pago (ni cuenta del comercio, ni referencia externa, ni el
+        contenido del comprobante: éste se consulta por los endpoints del pago). Los campos que
+        no se pueden resolver (cuenta, curso o sesión desconocidos) son `null`.
+
+        **Limitación conocida:** el motivo de la excepción (`Reason`) no se persiste en la
+        compra —sólo viaja en el evento `billing.PurchaseExceptioned` del outbox—, por eso no
+        forma parte de esta respuesta.
+      operationId: getPurchaseInException
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: purchaseId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Detalle de la compra en EXCEPTION.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExceptionPurchaseDetailResponse'
+        '400':
+          description: '`purchaseId` no es un UUID (`INVALID_REQUEST`).'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Falta un access token válido.
+        '403':
+          description: El caller autenticado no tiene rol ADMIN.
+        '404':
+          description: La compra no existe o ya no está en `EXCEPTION` (`PURCHASE_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                compra_inexistente:
+                  value:
+                    type: https://menta.dance/problems/purchase_not_found
+                    title: Not Found
+                    status: 404
+                    detail: No se encontró la compra indicada.
+                    code: PURCHASE_NOT_FOUND
+
   /api/v1/admin/billing/purchases/{purchaseId}/resolution:
     post:
       tags: [Excepciones de compras presenciales]
@@ -2470,7 +2533,8 @@ components:
       type: object
       description: |
         Una fila del inbox de compras en EXCEPTION (#237). No incluye `reason` (no persistido en
-        `billing_purchases`) ni el email del comprador (identificado sólo por `userId`).
+        `billing_purchases`). Desde #924 trae el nombre y el email del comprador (`buyerName`,
+        `buyerEmail`), resueltos por lote; son `null` si la cuenta no se puede resolver.
         `physicalSessionIds` es siempre un arreglo — `[]`, nunca `null`, cuando la excepción se
         originó sin sesiones cubiertas.
       required:
@@ -2506,6 +2570,112 @@ components:
           type: array
           items:
             type: string
+        buyerName:
+          type: string
+          nullable: true
+          description: Nombre del comprador (o su email si la cuenta no tiene perfil).
+        buyerEmail:
+          type: string
+          nullable: true
+
+    ExceptionPurchaseDetailResponse:
+      type: object
+      description: |
+        Detalle de una compra en EXCEPTION (#924). Sin datos sensibles del medio de pago. Los
+        campos `nullable` son `null` cuando el dato no se puede resolver. El motivo de la
+        excepción no se persiste y por eso no figura.
+      required:
+        [
+          purchaseId, paymentId, userId, targetModality, targetReference, amount, currency,
+          paymentMethod, paymentStatus, createdAt, hasProof, sessions
+        ]
+      properties:
+        purchaseId:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        buyerName:
+          type: string
+          nullable: true
+        buyerEmail:
+          type: string
+          nullable: true
+        targetModality:
+          type: string
+          enum: [PHYSICAL, VIRTUAL]
+        targetReference:
+          type: string
+          description: El `quoteId` (presencial) o el `planId` (virtual) que el pago financia.
+        purchaseType:
+          type: string
+          nullable: true
+          enum: [MONTHLY, INDIVIDUAL]
+          description: Sólo para una compra presencial cuya cotización todavía existe.
+        courseId:
+          type: string
+          nullable: true
+        itemName:
+          type: string
+          nullable: true
+          description: Título del curso o nombre del plan comprado.
+        amount:
+          type: number
+          format: decimal
+        currency:
+          type: string
+          example: ARS
+        paymentMethod:
+          type: string
+          enum: [MERCADO_PAGO, BANK_TRANSFER]
+        paymentStatus:
+          type: string
+          enum:
+            [
+              AWAITING_PROVIDER, AWAITING_MANUAL_VERIFICATION, RECONCILIATION_REQUIRED, COMPLETED,
+              REJECTED, CANCELLED, EXPIRED
+            ]
+        paymentStatusChangedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Cuándo cambió por última vez el estado del pago; `null` mientras no es terminal.
+        providerPaymentId:
+          type: string
+          nullable: true
+          description: Id del pago en el proveedor, una vez asociado.
+        createdAt:
+          type: string
+          format: date-time
+        hasProof:
+          type: boolean
+          description: Si se subió un comprobante de transferencia (se consulta por los endpoints del pago).
+        sessions:
+          type: array
+          description: Clases que la excepción dejó sin asistencia, en el orden de la compra; `[]` si no tuvo ninguna.
+          items:
+            $ref: '#/components/schemas/ExceptionPurchaseSessionResponse'
+
+    ExceptionPurchaseSessionResponse:
+      type: object
+      required: [sessionId]
+      properties:
+        sessionId:
+          type: string
+        courseId:
+          type: string
+          nullable: true
+        courseName:
+          type: string
+          nullable: true
+        scheduledAt:
+          type: string
+          format: date-time
+          nullable: true
 
     ExceptionPurchasePageResponse:
       type: object

@@ -277,6 +277,21 @@ existe al confirmar el pago, por lo que no se puede resolver el tipo de asignaci
 `UNIQUE_COLLISION`. Quien investiga una compra en `EXCEPTION` debe usar ese motivo:
 `ALREADY_ASSIGNED` no indica falta de capacidad.
 
+Para decidir, el `ADMIN` consulta el detalle de sólo lectura (#924):
+`GET /api/v1/admin/billing/purchases/{purchaseId}`. Devuelve el comprador (`buyerName`, `buyerEmail`),
+qué compró (`purchaseType`, `courseId`, `itemName`), el pago (monto, medio, `paymentStatus`,
+`providerPaymentId`, `hasProof`) y las clases que quedaron sin asistencia (`sessions`, con curso y fecha
+en UTC). Responde `404 PURCHASE_NOT_FOUND` si la compra no existe **o ya no está en `EXCEPTION`**, y no
+expone datos sensibles del medio de pago (ni la cuenta del comercio, ni la referencia externa, ni el
+contenido del comprobante). El nombre y el email del comprador, el curso o plan y las sesiones se
+resuelven por lote a través de puertos (`UserIdentityPort` de `shared`, `CourseCatalogPort` y
+`PhysicalSessionLookupPort` de billing, implementados en `api:app`), nunca una consulta por clase. El
+listado `GET ...?status=EXCEPTION` trae `buyerName` y `buyerEmail` con una sola consulta por página.
+
+**Limitación conocida:** el motivo de la excepción (`reason`) **no se persiste** en la Purchase; sólo
+viaja en el evento `billing.PurchaseExceptioned` del outbox. Por eso el detalle no lo incluye;
+persistirlo requiere una columna nueva y queda fuera de #924.
+
 Una Purchase en `EXCEPTION` sale de ese estado únicamente por una resolución administrativa
 (#539): `POST /api/v1/admin/billing/purchases/{purchaseId}/resolution` con `resolution`
 (`REFUNDED` o `COMPENSATED`) y una `note` obligatoria de hasta 500 caracteres; requiere `ADMIN`.
