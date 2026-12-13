@@ -33,6 +33,14 @@ public class PasswordResetTokenRepositoryAdapter implements PasswordResetTokenRe
 
     @Override
     @Transactional(propagation = Propagation.REQUIRED)
+    public PasswordResetToken saveWithoutDelivery(PasswordResetToken token) {
+        return PasswordResetTokenJpaMapper.toDomain(
+            repository.save(PasswordResetTokenJpaMapper.toJpaEntity(token, null))
+        );
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED)
     public Optional<PasswordResetToken> findByHash(String tokenHash) {
         return repository.findByTokenHash(tokenHash).map(PasswordResetTokenJpaMapper::toDomain);
     }

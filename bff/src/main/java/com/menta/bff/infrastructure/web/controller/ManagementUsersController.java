@@ -49,6 +49,7 @@ public class ManagementUsersController {
             response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
         }
         model.addAttribute("users", view);
+        model.addAttribute("listState", new ManagementUsersListState(view.role(), view.text(), view.page()));
         model.addAttribute("roles", UserRole.values());
         return "gestion/usuarios/list";
     }

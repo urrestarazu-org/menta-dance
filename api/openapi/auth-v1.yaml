@@ -10,7 +10,7 @@ openapi: 3.1.0
 # ruta, método, parámetro, autenticación, respuesta, error o rate limit.
 #
 # Sólo describe endpoints IMPLEMENTADOS. Cubre todas las rutas de producción de
-# los controllers de auth (14): sesión, registro y activación, recuperación de
+# los controllers de auth (16): sesión, registro y activación, recuperación de
 # contraseña, la cuenta propia y la administración de usuarios. Los endpoints
 # planificados que figuran en docs/03-AUTH-API.md (logout-all, change-password,
 # me/roles) no están acá porque todavía no existen.
@@ -55,9 +55,11 @@ info:
 
     ## Fechas
 
-    `UserSummary.createdAt` es la única fecha de este contrato. Es un instante
-    en **UTC**, en ISO-8601 con `Z` (RFC 3339 `date-time`), como pide el
-    ADR-0048; el cliente lo convierte a la zona de quien lo mira.
+    Las fechas de este contrato (`UserSummary.createdAt`,
+    `AdminUserDetail.createdAt`, `AdminUserHistoryEntry.occurredAt` y
+    `AdminPasswordResetResponse.expiresAt`) son instantes en **UTC**, en ISO-8601 con
+    `Z` (RFC 3339 `date-time`), como pide el ADR-0048; el cliente los convierte
+    a la zona de quien los mira.
 
     ## No enumeración de cuentas
 
@@ -103,7 +105,7 @@ tags:
   - name: Cuenta propia
     description: Lectura de la cuenta del usuario autenticado, cualquiera sea su rol.
   - name: Administración de usuarios
-    description: Listado de cuentas, alta de cuentas de staff y cambio de rol. Requiere el rol `ADMIN`.
+    description: Listado y detalle de cuentas, alta de cuentas de staff, cambio de rol y restablecimiento de contraseña. Requiere el rol `ADMIN`.
 
 paths:
   /api/v1/auth/login:
@@ -943,6 +945,225 @@ paths:
                 detail: No se puede quitar el rol de administrador al último administrador activo.
                 code: LAST_ADMIN_CANNOT_BE_DEMOTED
 
+  /api/v1/admin/users/{userId}:
+    get:
+      tags: [Administración de usuarios]
+      summary: Ver el detalle de un usuario
+      description: |
+        Lo que muestra una fila del listado más `mustSetPassword` (cuenta creada por un administrador cuyo titular
+        todavía no eligió su contraseña) y `history`: las últimas 20 entradas de la auditoría de la cuenta
+        (`auth_user_audit`), de la más nueva a la más vieja.
+
+        Cada entrada nombra a quien hizo el cambio por su email (`actorEmail`), o `null` si esa cuenta ya no existe.
+        Nunca se exponen ids de otros usuarios, hashes de contraseña, tokens ni el sobre de entrega. Las acciones
+        posibles son `USER_CREATED`, `ROLE_CHANGED` y `PASSWORD_RESET_ISSUED` (en este último, `newValue` es
+        `<delivery>:<kind>`, por ejemplo `LINK:PASSWORD_RESET`); un cliente debe tolerar acciones nuevas.
+
+        La respuesta lleva `Cache-Control: no-store`: contiene datos personales de un tercero.
+      operationId: getAdminUserDetail
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: El usuario y sus últimos cambios.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserDetail'
+              example:
+                id: 5b6f7c8e-1d2a-4e3b-9c4d-0a1b2c3d4e5f
+                email: recepcion@example.com
+                firstName: Ada
+                lastName: Lovelace
+                role: RECEPTIONIST
+                status: ACTIVE
+                demo: false
+                mustSetPassword: false
+                createdAt: '2026-10-01T09:30:00Z'
+                history:
+                  - action: PASSWORD_RESET_ISSUED
+                    previousValue: null
+                    newValue: LINK:PASSWORD_RESET
+                    actorEmail: admin@example.com
+                    occurredAt: '2026-12-13T15:00:00Z'
+                  - action: ROLE_CHANGED
+                    previousValue: STUDENT
+                    newValue: RECEPTIONIST
+                    actorEmail: null
+                    occurredAt: '2026-11-02T10:00:00Z'
+        '400':
+          description: '`userId` que no es un UUID.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: La solicitud contiene datos inválidos.
+                code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          description: El usuario no existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/user_not_found
+                title: Not Found
+                status: 404
+                detail: El usuario no existe.
+                code: USER_NOT_FOUND
+
+  /api/v1/admin/users/{userId}/password-reset:
+    post:
+      tags: [Administración de usuarios]
+      summary: Generar el restablecimiento de contraseña de un usuario
+      description: |
+        Le permite al usuario elegir **su propia** contraseña. El administrador nunca la conoce ni la elige: no
+        existe contraseña por defecto ni temporal.
+
+        El estado de la cuenta decide qué token se emite:
+
+        - `ACTIVE`: un token de restablecimiento, igual al de `POST /forgot-password` (mismo generador, hash y
+          vencimiento de 1 hora, `auth.password-reset.token-ttl`). El enlace abre `/restablecer-contrasena/{token}`.
+        - `PENDING_ACTIVATION`: un token de activación nuevo (vence a las 24 horas, `auth.activation.token-ttl`).
+          El enlace abre `/activar/{token}` y el titular elige la contraseña al activar.
+        - Cuenta demo: `409 USER_IS_DEMO`. `INACTIVE`, `SUSPENDED` o `LOCKED`: `409
+          USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET`. En ambos casos no se emite nada. A diferencia del flujo de
+          autoservicio, la respuesta es explícita: quien llama es un administrador que ya ve todas las cuentas.
+
+        En los dos casos se invalidan antes los tokens vigentes de ese tipo del usuario: sólo sirve el último
+        enlace. Un restablecimiento completado cierra todas las sesiones del usuario (`POST /reset-password`).
+
+        Formas de entrega (`delivery`):
+
+        - `EMAIL` (`202`): se encola el correo de siempre al email de la cuenta, por el mismo outbox. La
+          respuesta no trae token ni enlace (`link` es `null`).
+        - `LINK` (`200`): no se envía correo ni se encola nada. La respuesta trae el enlace de un solo uso, que
+          el administrador entrega por otro canal. **El enlace sólo existe en esta respuesta**: el token se guarda
+          únicamente como hash, sin copia cifrada para el correo, así que no se puede recuperar después. Si se
+          pierde, se genera otro (lo que invalida el anterior). El enlace es la misma URL que llevaría el correo.
+
+        Toda respuesta lleva `Cache-Control: no-store`. El token nunca se registra en logs ni aparece en errores.
+
+        Cada emisión se audita (`PASSWORD_RESET_ISSUED`): quién, a qué usuario, cuándo y `<delivery>:<kind>`
+        (por ejemplo `LINK:PASSWORD_RESET`); nunca el token. No hay límite de frecuencia propio: la ruta es sólo
+        para `ADMIN` y queda auditada. Un administrador puede generarlo para su propia cuenta.
+      operationId: issueUserPasswordReset
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminPasswordResetRequest'
+      responses:
+        '200':
+          description: Enlace de un solo uso generado (`delivery` `LINK`).
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPasswordResetResponse'
+              example:
+                delivery: LINK
+                kind: PASSWORD_RESET
+                link: https://mentadance.com/restablecer-contrasena/3q2-7wEXAMPLEtoken
+                expiresAt: '2026-12-13T16:00:00Z'
+        '202':
+          description: Correo encolado (`delivery` `EMAIL`).
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminPasswordResetResponse'
+              example:
+                delivery: EMAIL
+                kind: ACTIVATION
+                link: null
+                expiresAt: '2026-12-14T15:00:00Z'
+        '400':
+          description: Cuerpo inválido, ilegible (JSON mal formado) o vacío, `delivery` ausente o desconocido, o `userId` que no es un UUID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/invalid_request
+                title: Bad Request
+                status: 400
+                detail: La solicitud contiene datos inválidos.
+                code: INVALID_REQUEST
+        '401':
+          $ref: '#/components/responses/AuthenticationRequired'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          description: El usuario no existe.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: https://menta.dance/problems/user_not_found
+                title: Not Found
+                status: 404
+                detail: El usuario no existe.
+                code: USER_NOT_FOUND
+        '409':
+          description: La cuenta es demo, o su estado (`INACTIVE`, `SUSPENDED`, `LOCKED`) no lo permite. No se emite nada.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                demo:
+                  summary: Cuenta demo
+                  value:
+                    type: https://menta.dance/problems/user_is_demo
+                    title: Conflict
+                    status: 409
+                    detail: Las cuentas de demostración no admiten restablecer la contraseña.
+                    code: USER_IS_DEMO
+                notEligible:
+                  summary: Cuenta inactiva, suspendida o bloqueada
+                  value:
+                    type: https://menta.dance/problems/user_not_eligible_for_password_reset
+                    title: Conflict
+                    status: 409
+                    detail: El estado de la cuenta no permite restablecer la contraseña.
+                    code: USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET
+
 components:
 
   securitySchemes:
@@ -1147,6 +1368,107 @@ components:
         role:
           $ref: '#/components/schemas/UserRole'
 
+    AdminUserDetail:
+      type: object
+      description: |
+        Lo que ve un administrador de una cuenta en su detalle. Nunca incluye el hash de la contraseña, la versión
+        de token, tokens ni ids de otros usuarios.
+      required: [id, email, firstName, lastName, role, status, demo, mustSetPassword, createdAt, history]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        firstName:
+          type: [string, 'null']
+          description: '`null` en cuentas sin perfil.'
+        lastName:
+          type: [string, 'null']
+          description: '`null` en cuentas sin perfil.'
+        role:
+          $ref: '#/components/schemas/UserRole'
+        status:
+          $ref: '#/components/schemas/UserStatus'
+        demo:
+          type: boolean
+          description: Cuenta de prueba o demo; no recibe correos salientes.
+        mustSetPassword:
+          type: boolean
+          description: La creó un administrador y el titular todavía no eligió su contraseña.
+        createdAt:
+          type: string
+          format: date-time
+          description: Fecha de alta, en UTC (ISO-8601 con `Z`).
+          example: '2026-10-01T09:30:00Z'
+        history:
+          type: array
+          maxItems: 20
+          description: Últimos cambios administrativos, del más nuevo al más viejo.
+          items:
+            $ref: '#/components/schemas/AdminUserHistoryEntry'
+
+    AdminUserHistoryEntry:
+      type: object
+      required: [action, previousValue, newValue, actorEmail, occurredAt]
+      properties:
+        action:
+          type: string
+          description: '`USER_CREATED`, `ROLE_CHANGED` o `PASSWORD_RESET_ISSUED`; puede haber acciones nuevas.'
+          example: ROLE_CHANGED
+        previousValue:
+          type: [string, 'null']
+          description: Valor anterior (por ejemplo el rol), o `null`.
+        newValue:
+          type: [string, 'null']
+          description: Valor nuevo; en `PASSWORD_RESET_ISSUED` es `<delivery>:<kind>`. Nunca un token.
+        actorEmail:
+          type: [string, 'null']
+          format: email
+          description: Email del administrador que hizo el cambio, o `null` si esa cuenta ya no existe.
+        occurredAt:
+          type: string
+          format: date-time
+          description: Cuándo ocurrió, en UTC (ISO-8601 con `Z`).
+          example: '2026-12-13T15:00:00Z'
+
+    AdminPasswordResetRequest:
+      type: object
+      required: [delivery]
+      properties:
+        delivery:
+          $ref: '#/components/schemas/PasswordResetDelivery'
+
+    PasswordResetDelivery:
+      type: string
+      description: '`EMAIL` envía el correo de siempre; `LINK` devuelve el enlace una sola vez al administrador.'
+      enum: [EMAIL, LINK]
+      example: LINK
+
+    AdminPasswordResetResponse:
+      type: object
+      description: Lo que se emitió. Nunca incluye el token suelto.
+      required: [delivery, kind, link, expiresAt]
+      properties:
+        delivery:
+          $ref: '#/components/schemas/PasswordResetDelivery'
+        kind:
+          type: string
+          description: '`PASSWORD_RESET` para una cuenta activa, `ACTIVATION` para una pendiente de activación.'
+          enum: [PASSWORD_RESET, ACTIVATION]
+        link:
+          type: [string, 'null']
+          format: uri
+          description: |
+            Enlace absoluto de un solo uso, sólo con `LINK`; `null` con `EMAIL`. Es la misma URL que llevaría el
+            correo y no se guarda en ningún lado.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Vencimiento del token, en UTC (ISO-8601 con `Z`).
+          example: '2026-12-13T16:00:00Z'
+
     CreateUserRequest:
       type: object
       description: |
@@ -1302,6 +1624,8 @@ components:
         - LAST_ADMIN_CANNOT_BE_DEMOTED
         - PASSWORD_REQUIRED
         - EMAIL_ALREADY_REGISTERED
+        - USER_IS_DEMO
+        - USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET
 
   responses:
 

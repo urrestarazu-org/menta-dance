@@ -1,0 +1,62 @@
+meta {
+  name: Get User Detail (Admin)
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/v1/admin/users/{{targetUserId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{authToken}}
+}
+
+docs {
+  #911. Requiere un access token de ADMIN. Devuelve el detalle del usuario
+  {{targetUserId}} (definilo en el entorno con un id de "List Users"): lo mismo
+  que una fila del listado, más mustSetPassword y las últimas 20 entradas de su
+  auditoría (history), de la más nueva a la más vieja.
+
+  Cada entrada del historial es { action, previousValue, newValue, actorEmail,
+  occurredAt }. actorEmail es null si la cuenta de quien hizo el cambio ya no
+  existe. Nunca se exponen ids de otros usuarios, hashes, tokens ni el sobre
+  de entrega. La respuesta lleva Cache-Control: no-store.
+
+  Contrato de éxito (200):
+    { id, email, firstName, lastName, role, status, demo, mustSetPassword, createdAt, history }
+  Las fechas son instantes en UTC, ISO-8601 con Z (ADR-0048).
+
+  Contrato de error:
+    400 INVALID_REQUEST → userId que no es UUID
+    401                 → sin access token
+    403                 → el usuario autenticado no es ADMIN
+    404 USER_NOT_FOUND  → el usuario no existe
+}
+
+tests {
+  test("Devuelve el detalle con su historial", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()).to.have.property("mustSetPassword");
+    expect(res.getBody().history).to.be.an("array");
+    expect(res.getBody().history.length).to.be.at.most(20);
+  });
+
+  test("Nunca expone credenciales ni ids de otros usuarios", function() {
+    expect(res.getBody()).to.not.have.property("passwordHash");
+    expect(res.getBody()).to.not.have.property("tokenVersion");
+    res.getBody().history.forEach(function(entry) {
+      expect(entry).to.not.have.property("actorId");
+    });
+  });
+
+  test("No se cachea", function() {
+    expect(res.getHeader("cache-control")).to.contain("no-store");
+  });
+}
+
+assert {
+  res.status: eq 200
+}

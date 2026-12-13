@@ -51,6 +51,27 @@ class PasswordResetTokenRepositoryAdapterTest {
     }
 
     @Test
+    void saveWithoutDelivery_persists_only_the_hash_with_every_delivery_column_empty() {
+        PasswordResetToken token = PasswordResetToken.reconstitute(
+            TOKEN_ID, UserId.of(USER_ID), "a".repeat(64), EXPIRES_AT, NOW, null, null
+        );
+        when(repository.save(any(PasswordResetTokenJpaEntity.class)))
+            .thenAnswer(invocation -> invocation.getArgument(0));
+
+        PasswordResetToken saved = adapter.saveWithoutDelivery(token);
+
+        org.mockito.ArgumentCaptor<PasswordResetTokenJpaEntity> captor =
+            org.mockito.ArgumentCaptor.forClass(PasswordResetTokenJpaEntity.class);
+        verify(repository).save(captor.capture());
+        assertThat(captor.getValue().getTokenHash()).isEqualTo("a".repeat(64));
+        assertThat(captor.getValue().getDeliveryCiphertext()).isNull();
+        assertThat(captor.getValue().getDeliveryNonce()).isNull();
+        assertThat(captor.getValue().getDeliveryKeyVersion()).isNull();
+        assertThat(saved.getId()).isEqualTo(TOKEN_ID);
+        assertThat(saved.getExpiresAt()).isEqualTo(EXPIRES_AT);
+    }
+
+    @Test
     void findByHash_maps_the_entity_when_found() {
         PasswordResetTokenJpaEntity entity = new PasswordResetTokenJpaEntity(
             TOKEN_ID, USER_ID, "a".repeat(64), null, null, null, EXPIRES_AT, NOW, null, null

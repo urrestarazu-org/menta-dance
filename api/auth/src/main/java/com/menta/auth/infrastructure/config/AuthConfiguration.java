@@ -1,8 +1,10 @@
 package com.menta.auth.infrastructure.config;
 
 import com.menta.auth.application.port.in.ActivateAccountUseCase;
+import com.menta.auth.application.port.in.AdminPasswordResetUseCase;
 import com.menta.auth.application.port.in.ChangeUserRoleUseCase;
 import com.menta.auth.application.port.in.CreateUserUseCase;
+import com.menta.auth.application.port.in.GetAdminUserDetailUseCase;
 import com.menta.auth.application.port.in.GetCurrentUserUseCase;
 import com.menta.auth.application.port.in.ListUsersUseCase;
 import com.menta.auth.application.port.in.LoginUseCase;
@@ -15,6 +17,7 @@ import com.menta.auth.application.port.in.ResetPasswordUseCase;
 import com.menta.auth.application.port.in.ResolveUserDisplayNamesUseCase;
 import com.menta.auth.application.port.in.ValidateActivationTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
+import com.menta.auth.application.port.out.AccountTokenLinkBuilder;
 import com.menta.auth.application.port.out.ActivationDeliveryCipher;
 import com.menta.auth.application.port.out.ActivationRateLimitPort;
 import com.menta.auth.application.port.out.ActivationTokenGenerator;
@@ -39,12 +42,15 @@ import com.menta.auth.application.port.out.UserAdminRepository;
 import com.menta.auth.application.port.out.UserAuditRepository;
 import com.menta.auth.application.usecase.ActivateAccountUseCaseImpl;
 import com.menta.auth.application.usecase.ActivationTokenIssuer;
+import com.menta.auth.application.usecase.AdminPasswordResetUseCaseImpl;
 import com.menta.auth.application.usecase.ChangeUserRoleUseCaseImpl;
 import com.menta.auth.application.usecase.CreateUserUseCaseImpl;
+import com.menta.auth.application.usecase.GetAdminUserDetailUseCaseImpl;
 import com.menta.auth.application.usecase.GetCurrentUserUseCaseImpl;
 import com.menta.auth.application.usecase.ListUsersUseCaseImpl;
 import com.menta.auth.application.usecase.LoginUseCaseImpl;
 import com.menta.auth.application.usecase.LogoutUseCaseImpl;
+import com.menta.auth.application.usecase.PasswordResetTokenIssuer;
 import com.menta.auth.application.usecase.RefreshTokenUseCaseImpl;
 import com.menta.auth.application.usecase.RegisterUserUseCaseImpl;
 import com.menta.auth.application.usecase.RequestPasswordResetUseCaseImpl;
@@ -68,8 +74,10 @@ import com.menta.auth.infrastructure.security.RedisLoginRateLimitPort;
 import com.menta.auth.infrastructure.security.Sha256TokenHasher;
 import com.menta.auth.infrastructure.security.TokenBlacklistPortImpl;
 import com.menta.auth.infrastructure.transaction.TransactionalActivateAccountUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalAdminPasswordResetUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalChangeUserRoleUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalCreateUserUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalGetAdminUserDetailUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLoginUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLogoutUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalRefreshTokenUseCase;
@@ -568,6 +576,69 @@ public class AuthConfiguration {
             clock
         );
         return new TransactionalChangeUserRoleUseCase(implementation);
+    }
+
+    /**
+     * #911: the generate/hash/persist sequence of password-reset tokens, with the same TTL as the self-service
+     * flow ({@code auth.password-reset.token-ttl}). {@link RequestPasswordResetUseCaseImpl} builds its own from
+     * the same ports.
+     */
+    @Bean
+    public PasswordResetTokenIssuer passwordResetTokenIssuer(
+        PasswordResetTokenRepository passwordResetTokenRepository,
+        PasswordResetTokenGenerator passwordResetTokenGenerator,
+        PasswordResetTokenHasher passwordResetTokenHasher,
+        PasswordResetDeliveryCipher passwordResetDeliveryCipher,
+        OutboxAppender outboxAppender
+    ) {
+        return new PasswordResetTokenIssuer(
+            passwordResetTokenRepository,
+            passwordResetTokenGenerator,
+            passwordResetTokenHasher,
+            passwordResetDeliveryCipher,
+            outboxAppender,
+            passwordResetTokenTtl
+        );
+    }
+
+    /**
+     * #911: an administrator lets a user choose their own password, by email or with a single-use link. No rate
+     * limiter and no new property: the route is ADMIN only and every issue is audited.
+     */
+    @Bean
+    public AdminPasswordResetUseCase adminPasswordResetUseCase(
+        UserAdminRepository userAdminRepository,
+        PasswordResetTokenRepository passwordResetTokenRepository,
+        ActivationTokenRepository activationTokenRepository,
+        PasswordResetTokenIssuer passwordResetTokenIssuer,
+        ActivationTokenIssuer activationTokenIssuer,
+        AccountTokenLinkBuilder accountTokenLinkBuilder,
+        UserAuditRepository userAuditRepository,
+        Clock clock
+    ) {
+        AdminPasswordResetUseCaseImpl implementation = new AdminPasswordResetUseCaseImpl(
+            userAdminRepository,
+            passwordResetTokenRepository,
+            activationTokenRepository,
+            passwordResetTokenIssuer,
+            activationTokenIssuer,
+            accountTokenLinkBuilder,
+            userAuditRepository,
+            clock
+        );
+        return new TransactionalAdminPasswordResetUseCase(implementation);
+    }
+
+    /** #911: one account and its latest changes for the administrator's detail page; read-only transaction. */
+    @Bean
+    public GetAdminUserDetailUseCase getAdminUserDetailUseCase(
+        UserRepository userRepository,
+        UserAuditRepository userAuditRepository,
+        UserAdminRepository userAdminRepository
+    ) {
+        return new TransactionalGetAdminUserDetailUseCase(
+            new GetAdminUserDetailUseCaseImpl(userRepository, userAuditRepository, userAdminRepository)
+        );
     }
 
     /**

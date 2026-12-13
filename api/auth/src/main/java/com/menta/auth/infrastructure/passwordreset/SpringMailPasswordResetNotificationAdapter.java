@@ -3,6 +3,7 @@ package com.menta.auth.infrastructure.passwordreset;
 import com.menta.auth.application.port.out.DeliveryEnvelope;
 import com.menta.auth.application.port.out.PasswordResetDeliveryCipher;
 import com.menta.auth.application.port.out.PasswordResetNotificationPort;
+import com.menta.auth.infrastructure.link.TokenLinks;
 import com.menta.auth.infrastructure.persistence.entity.PasswordResetTokenJpaEntity;
 import com.menta.auth.infrastructure.persistence.repository.PasswordResetTokenJpaRepository;
 import java.util.UUID;
@@ -83,20 +84,14 @@ public class SpringMailPasswordResetNotificationAdapter implements PasswordReset
     }
 
     private static String stripTrailingSlash(String value) {
-        value = requiredValue(value, "password reset public base URL");
-        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+        return TokenLinks.baseUrl(value, "password reset public base URL");
     }
 
     private static String normalizeLinkPath(String value) {
-        String path = requiredValue(value, "password reset link path").trim();
-        path = path.startsWith("/") ? path : "/" + path;
-        return path.endsWith("/") ? path : path + "/";
+        return TokenLinks.linkPath(value, "password reset link path");
     }
 
     private static String requiredValue(String value, String name) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException(name + " cannot be blank");
-        }
-        return value;
+        return TokenLinks.requiredValue(value, name);
     }
 }
