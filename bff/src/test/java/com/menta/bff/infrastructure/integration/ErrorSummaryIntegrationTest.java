@@ -160,8 +160,9 @@ class ErrorSummaryIntegrationTest extends BaseIntegrationTest {
         String html = mockMvc.perform(get(path)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
+        // /login loads the password toggle (#935), which is not a summary script.
         assertThat(html).doesNotContain("data-error-summary").doesNotContain("error-summary")
-                .doesNotContain("<script");
+                .doesNotContainPattern("<script(?![^>]*password-toggle)");
     }
 
     @Test

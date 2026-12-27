@@ -51,6 +51,28 @@
 </div>
 
 <!--
+  passwordToggle(controls)
+    «Mostrar contraseña» / «Ocultar contraseña» button for password fields (#935). `controls` is
+    the id of the password input, or several ids separated by spaces: in the new-password forms the
+    confirmation field MUST be listed with the first one so both toggle together. Place it right after
+    the field (or next to the form's other links); it renders no input, so it never carries a value.
+    It renders a <button type="button" hidden> (progressive enhancement: without JavaScript it stays
+    hidden and the field works as before), an empty visually hidden status region and the deferred
+    /js/password-toggle.js, which reveals the button and toggles the inputs' type. The script hides
+    the password again on submit and on pagehide/pageshow (back/forward cache). The button's accessible
+    name is its text and flips between the two labels (so it carries no aria-pressed); the new state is
+    also announced in the status region without moving focus. The copy lives in the data-* attributes.
+-->
+<th:block th:fragment="passwordToggle(controls)">
+    <button type="button" class="password-toggle" hidden data-password-toggle
+            th:attr="aria-controls=${controls}"
+            data-label-show="Mostrar contraseña" data-label-hide="Ocultar contraseña"
+            data-status-shown="Contraseña visible" data-status-hidden="Contraseña oculta">Mostrar contraseña</button>
+    <span class="sr-only" role="status" data-password-toggle-status></span>
+    <script th:src="@{/js/password-toggle.js}" defer></script>
+</th:block>
+
+<!--
   selectField(id, label, name, options, selected, placeholder, hint, errors)
     Label + required <select> + optional hint + errors, wired like field. `options` is a
     map value -> label (shown in order); `selected` is the current value or null;

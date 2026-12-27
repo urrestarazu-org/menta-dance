@@ -181,6 +181,7 @@ tecnología asistiva), **Media**, **Baja**.
 | 21 | La fecha de nacimiento no explicaba el formato: un navegador sin calendario muestra un campo de texto y el servidor espera `AAAA-MM-DD`. Se agregó una ayuda vinculada con `aria-describedby` (junto con el error, cuando lo hay). | 3.3.2 Etiquetas o instrucciones, 1.3.1 | Media | Resuelto (slice 3) |
 | 22 | Imágenes: las cuatro fotos de la home tienen texto alternativo descriptivo (revisado en el código); el logo, los íconos SVG de beneficios y del menú son decorativos (`alt=""` o `aria-hidden="true"`); el video de la página de error es `aria-hidden` y la imagen quieta de respaldo lleva `alt="Menta Dance"`. La pertinencia de los textos alternativos es un juicio editorial y no se verificó con usuarios. | 1.1.1 Contenido no textual | Media | Verificado (revisión de código) |
 | 23 | Tras enviar un formulario inválido la página se vuelve a cargar y los errores quedaban solo junto a cada campo, sin resumen y con el foco al comienzo de la página: había que recorrer los campos con Tab para encontrarlos. Ahora los formularios con errores de campo (`/registro`, `/recuperar-contrasena`, `/restablecer-contrasena`, `/reenviar-activacion` y `/activar/{token}` cuando la cuenta debe elegir su contraseña, #378) muestran un resumen de errores (patrón *error summary*): un grupo enfocable con "Hay N errores en el formulario" y un enlace por error que lleva al campo. Un script estático (`/js/error-summary.js`) mueve el foco al resumen al cargar y hace que cada enlace enfoque su campo; sin JavaScript el resumen igual se muestra arriba y los enlaces saltan al campo. El resumen no es una región viva (`role="alert"`): la recarga de la página ya la anuncia el navegador y cada mensaje debe anunciarse una sola vez. El criterio 4.1.3 (mensajes de estado) no aplica: es una recarga completa de la página, no un mensaje de estado dentro de ella. Cubierto por pruebas de integración y un recorrido de Playwright (escrito, no ejecutado localmente). No se probó cómo lo anuncian los lectores de pantalla. | 3.3.1, 3.3.3 (patrón *error summary*) | Media | Resuelto (slice 4); pendiente de prueba manual con lector de pantalla |
+| 24 | La contraseña de `/login` se escribe a ciegas (#935): quien duda de lo que tipeó (teclado móvil, mayúsculas, símbolos) no puede comprobarlo y arriesga un bloqueo por intentos. Se agregó el botón «Mostrar contraseña» / «Ocultar contraseña» (`components :: passwordToggle`, ver "Botón «Mostrar contraseña» (#935)" más abajo). Es un `<button type="button">` que nace `hidden` y que un script propio (`/js/password-toggle.js`) muestra: sin JavaScript no aparece y el campo funciona igual. | 1.3.1, 2.1.1, 2.4.7, 4.1.2, 4.1.3 | Media | Resuelto (login); pendiente de prueba manual con lector de pantalla y gestor de contraseñas |
 
 ### Revisión de código
 
@@ -511,6 +512,61 @@ nuevos que medir.
   `accessibility` de CI no recorre `/gestion`. Los controles nativos de `<video>` dependen de cada navegador y no se
   comprobaron.
 
+## Botón «Mostrar contraseña» (#935)
+
+Fragmento `components :: passwordToggle(controls)` y `static/js/password-toggle.js`. En esta tarea se aplicó **solo a `/login`**;
+no se agregó ningún color nuevo (el botón usa `brand-action` sobre blanco, el mismo par que los enlaces).
+
+### Decisión sobre las demás pantallas
+
+`/registro`, `/activar/{token}` (cuando la cuenta debe elegir su contraseña) y `/restablecer-contrasena` quedan **sin el
+botón**. Tienen dos campos (`password` y `passwordConfirmation`): al aplicarlo, el botón debe alternar **los dos a la vez**
+(`passwordToggle('password passwordConfirmation')`), porque mostrar uno y dejar el otro oculto haría que la persona compare a
+ciegas. Esa pieza (plural en el texto, prueba de cada formulario en un navegador) queda para aplicarlo después.
+
+### Contraste y tamaño
+
+| Par | Resultado |
+|---|---|
+| `brand-action` sobre blanco (texto del botón) | Igual que los enlaces; lo exige `StylesheetContrastTest` (4,5:1), también en `:hover` (`brand-deep`) |
+| Alto del botón | 44 px (`min-h-11`), por encima de los 24 px de 2.5.8 |
+| Foco | Regla global `:focus-visible` (contorno de 2 px `brand-action` con separación) |
+
+### Revisión de código
+
+- **Nombre y estado**: el texto del botón es su nombre accesible y cambia entre «Mostrar contraseña» y «Ocultar contraseña».
+  **No lleva `aria-pressed`**: un botón que cambia de nombre y de estado presionado a la vez se anuncia mal; el cambio de nombre
+  es la alternativa equivalente que acepta el criterio. `aria-controls` apunta al `id` del campo.
+- **Anuncio sin mover el foco**: el script nunca llama a `focus()`; el foco queda en el botón. Además escribe «Contraseña
+  visible» / «Contraseña oculta» en una región `role="status"` (vacía al cargar, solo para lectores de pantalla). Es una región
+  viva a propósito (4.1.3): el cambio ocurre dentro de la página, sin recarga.
+- **Teclado**: es un `<button>` nativo, así que Enter y Espacio lo activan y entra en el orden de Tab justo después del campo.
+- **Mejora progresiva**: `hidden` en el HTML del servidor; el script lo quita. Sin JavaScript no se ofrece una acción que no
+  funciona.
+- **Contraseña a la vista**: vuelve a ocultarse al enviar (`submit`), al salir de la página y al restaurarla del historial
+  (`pagehide` / `pageshow`, *bfcache*). El servidor nunca la escribe en el HTML: el campo se renderiza con `value=""`, también
+  tras un error de login. El script solo cambia el `type` del campo: no lee, guarda ni envía el valor.
+- **Gestor de contraseñas**: el campo conserva `id`, `name` y `autocomplete="current-password"`, y vuelve a `type="password"`
+  al enviar. Con la contraseña visible se agregan `autocapitalize="none"`, `autocorrect="off"` y `spellcheck="false"`.
+- **CSP**: archivo estático del mismo origen, sin código en línea y con hash de contenido (`/js/password-toggle-<hash>.js`),
+  igual que `error-summary.js`; cumple `script-src 'self'`. El BFF no envía `Content-Security-Policy` hoy.
+
+### Qué se verificó y qué no
+
+- **Verificado**: `PasswordToggleIntegrationTest` (HTML de `/login`, también con `?error` y `?logout`: un solo botón
+  `type="button"`, `hidden`, `aria-controls="password"`, sin `aria-pressed`, textos de los dos estados, región de estado,
+  campo con `type="password"`, `autocomplete="current-password"` y sin valor, script externo, diferido y con hash, sin script
+  en línea; el script no usa red, almacenamiento ni `.value`; un login fallido no devuelve la contraseña) y
+  `StylesheetContrastTest`. En un Chromium de Playwright, con una página mínima armada a mano (no la real del BFF y sin
+  la hoja de estilos), se comprobó la lógica del script: el botón aparece al cargar, Enter y Espacio alternan el `type`, el
+  nombre y la región de estado, el foco queda en el botón y el campo vuelve a `password` en `submit` y en `pageshow`.
+- **Escrito, no ejecutado**: tres recorridos de Playwright en `journeys.spec.js` (alternar con teclado y foco en el botón con
+  axe sobre el estado visible; el campo oculto de nuevo tras enviar con error, dentro de `login error state`; sin JavaScript el
+  botón no existe). Su primer resultado válido es el de CI (`bff-accessibility`, perfil `demo`).
+- **No verificado**: lector de pantalla (VoiceOver, NVDA; en particular que el cambio de nombre y la región de estado no se
+  anuncien duplicados), gestores de contraseñas reales, teclados móviles, zoom al 200 % y reflujo a 320 px, otros
+  navegadores, y el bfcache real (se simuló el evento `pageshow`, no la navegación con el historial).
+
 ## Procedimiento de prueba manual
 
 Hacerlo antes de cada release que cambie plantillas o CSS.
@@ -527,6 +583,8 @@ Hacerlo antes de cada release que cambie plantillas o CSS.
    En `/registro` enviado con datos inválidos, el foco debe quedar en el resumen
    de errores y su contorno debe verse; Tab recorre sus enlaces y Enter en cada
    uno mueve el foco al campo correspondiente, con su etiqueta a la vista.
+   En `/login`, Tab desde la contraseña llega a «Mostrar contraseña»; Enter o Espacio muestran el texto, el botón pasa a
+   «Ocultar contraseña» y el foco no se mueve; al enviar (también con error) el campo vuelve a mostrarse oculto.
 4. En una lección: llegar al reproductor con Tab y operarlo con teclado
    (espacio, flechas).
 5. Shift+Tab debe recorrer en sentido inverso sin saltos.
@@ -546,6 +604,8 @@ Hacerlo antes de cada release que cambie plantillas o CSS.
    su campo, que se anuncia con su etiqueta, "no válido" y el mensaje de error.
    Repetir con el JavaScript desactivado: el resumen sigue arriba de la página y
    los enlaces saltan al campo.
+   En `/login`, activar «Mostrar contraseña» (#935): se anuncia el cambio de estado (una sola vez) sin salir del botón;
+   con el JavaScript desactivado el botón no existe y el campo funciona igual.
 5. En una lección: el video se anuncia como "Video de la lección: ...".
 
 ### Zoom y ajustes
@@ -571,7 +631,7 @@ del pipeline de Tailwind (`bff/package.json`), con versiones exactas y
 
 | Qué | Detalle |
 |---|---|
-| Recorridos | Públicos (`/`, `/classes`, detalle de clase, detalle de curso, `/plans`, 404), legales (las siete páginas: términos, privacidad, cookies, devolución, propiedad intelectual, accesibilidad y contacto), autenticación (`/login` y su error, `/registro`, errores de validación del registro con nombre, apellido, teléfono y fecha de nacimiento inválida, resumen de errores del registro con foco y enlaces a cada campo (slice 4), propósito de los campos del registro, `/recuperar-contrasena`, `/reenviar-activacion`) y alumno demo (`/dashboard`, una lección). Los recorridos legales y los del registro con los campos nuevos se agregaron en el slice 3, y el del resumen de errores en el slice 4; no se ejecutaron localmente al escribirlos (sin stack ni `.env` disponibles), así que su primer resultado válido es el de CI. |
+| Recorridos | Públicos (`/`, `/classes`, detalle de clase, detalle de curso, `/plans`, 404), legales (las siete páginas: términos, privacidad, cookies, devolución, propiedad intelectual, accesibilidad y contacto), autenticación (`/login` y su error (con la contraseña vuelta a ocultar tras enviar), el botón «Mostrar contraseña» del login con teclado y sin JavaScript (#935), `/registro`, errores de validación del registro con nombre, apellido, teléfono y fecha de nacimiento inválida, resumen de errores del registro con foco y enlaces a cada campo (slice 4), propósito de los campos del registro, `/recuperar-contrasena`, `/reenviar-activacion`) y alumno demo (`/dashboard`, una lección). Los recorridos legales y los del registro con los campos nuevos se agregaron en el slice 3, y el del resumen de errores en el slice 4; no se ejecutaron localmente al escribirlos (sin stack ni `.env` disponibles), así que su primer resultado válido es el de CI. |
 | No cubierto | El área de gestión (`/gestion/**`, hoy `/gestion/usuarios`, su alta `/gestion/usuarios/nuevo` y el cambio de rol de cada fila, #378, la recepción `/gestion/recepcion` con su roster y el check-in manual, #373, los cursos presenciales `/gestion/cursos-presenciales` con su alta y su edición y sus sesiones, #368, y los pagos `/gestion/pagos` las compras con excepción `/gestion/compras-con-excepcion`, #370, y el listado de cursos virtuales `/gestion/cursos-virtuales`, #367) todavía no tiene recorrido: haría falta iniciar sesión con el administrador demo (docs/26) y no se pudo ejecutar el stack ni Playwright al escribir las pantallas, así que no se agregó a ciegas. La tabla, el formulario de filtros, la paginación, el formulario de alta (etiquetas, `select` de rol, resumen de errores enfocado, `aria-invalid`/`aria-describedby`, confirmación en `role="status"`) y el formulario de cambio de rol de cada fila (`<label class="sr-only">` "Rol de <email>", botón "Cambiar" con texto oculto, éxito en `role="status"` y errores en `role="alert"` sobre la tabla) y, en la recepción, las tablas con `<caption>` y `<th scope>`, el estado de asistencia como texto, la búsqueda (`role="search"`, `<label>`) y el botón "Registrar asistencia" con el alumno en su nombre accesible (texto oculto) y, en los cursos, la tabla con `<caption>` y `<th scope>`, el estado Activo/Inactivo como texto y los formularios con `select`, `textarea` y campos numéricos o de hora (etiqueta, ayuda y error enlazados con `aria-describedby`/`aria-invalid`, resumen de errores enfocado) y, en las sesiones de un curso, la tabla con `<caption>` y `<th scope>`, el estado Programada/Cancelada como texto, los enlaces de acción con el nombre de la sesión en texto oculto, los formularios de alta (una sesión y lote) con el mismo patrón de etiquetas y errores, los avisos en `role="status"` y `role="alert"`, las páginas de confirmación de reprogramar y cancelar (sin modal ni script) y la lista de alumnos de una sesión (tabla con `<caption>` y `<th scope>`, asistencia Presente/Pendiente como texto, búsqueda con `role="search"` y `<label>`) y en los pagos, la tabla con `<caption>` y `<th scope>`, el estado como texto, los formularios de rechazo y corrección con etiqueta, ayuda de 500 caracteres y errores enlazados (`aria-describedby`, `aria-invalid`, resumen de errores enfocado) y el enlace del comprobante que avisa que abre una pestaña nueva y, en las compras con excepción, la tabla con `<caption>` y `<th scope>`, el estado como texto y, en cada fila, un `<details>` con el formulario de resolución (etiquetas con ids únicos por fila, ayuda de 500 caracteres y errores enlazados, resumen de errores enfocado y `details` abierto en la fila con errores) y, en los cursos virtuales, la tabla con `<caption>`, `<th scope>` y región con `tabindex`, y el estado como texto, solo se verificaron con pruebas de integración (estructura HTML), sin axe ni revisión manual con teclado y lector de pantalla. |
 | Datos | Perfil `demo` (datos públicos de siembra, docs/26). Alumno `alumno@menta.dance`; no se usan otras credenciales ni secretos. |
 | Falla el job | Violaciones de impacto `critical` o `serious`. |
