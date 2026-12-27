@@ -76,7 +76,7 @@
   asigna ninguna sesión de la compra (todo o nada, los holds no se convierten) y no se habilita
   asistencia. No se reabre el conjunto de sesiones: queda fijo desde el checkout (decisión de
   #533). Operaciones recibe el aviso y la compra figura en el inventario administrativo
-  (`GET /api/v1/admin/billing/purchases?status=EXCEPTION`); el tratamiento del caso (devolución o
+  (`GET /api/v1/admin/billing/purchases?status=EXCEPTION`, con su detalle en `GET /api/v1/admin/billing/purchases/{purchaseId}`); el tratamiento del caso (devolución o
   compensación) es manual y fuera del producto, y luego se cierra con el escenario 6. Ver [28-PHYSICAL-CLASS-PAYMENTS.md](../28-PHYSICAL-CLASS-PAYMENTS.md).
 
 **Escenario 6: cierre administrativo de una compra en EXCEPTION (#539)**

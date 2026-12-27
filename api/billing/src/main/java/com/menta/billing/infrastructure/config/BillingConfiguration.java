@@ -11,10 +11,12 @@ import com.menta.billing.application.port.in.CreatePhysicalPurchaseCheckoutUseCa
 import com.menta.billing.application.port.in.CreatePlanUseCase;
 import com.menta.billing.application.port.in.CreateSubscriptionCheckoutUseCase;
 import com.menta.billing.application.port.in.GetCurrentSubscriptionUseCase;
+import com.menta.billing.application.port.in.GetExceptionPurchaseUseCase;
 import com.menta.billing.application.port.in.GetPaymentUseCase;
 import com.menta.billing.application.port.in.GetPhysicalCoursePricingUseCase;
 import com.menta.billing.application.port.in.GetPlanUseCase;
 import com.menta.billing.application.port.in.GetSubscriptionHistoryUseCase;
+import com.menta.billing.application.port.in.ListExceptionPurchasesUseCase;
 import com.menta.billing.application.port.in.ListOwnPaymentsUseCase;
 import com.menta.billing.application.port.in.ListPlansUseCase;
 import com.menta.billing.application.port.in.ReceiveWebhookUseCase;
@@ -41,6 +43,7 @@ import com.menta.billing.application.port.out.PhysicalCourseOwnershipPort;
 import com.menta.billing.application.port.out.PhysicalCoursePricingRepository;
 import com.menta.billing.application.port.out.PhysicalCoursePricingRevisionRepository;
 import com.menta.billing.application.port.out.PhysicalCourseQuoteRepository;
+import com.menta.billing.application.port.out.PhysicalSessionLookupPort;
 import com.menta.billing.application.port.out.PlanRepository;
 import com.menta.billing.application.port.out.PurchaseRepository;
 import com.menta.billing.application.port.out.ReconciliationTaskRepository;
@@ -59,10 +62,12 @@ import com.menta.billing.application.usecase.CreatePlanUseCaseImpl;
 import com.menta.billing.application.usecase.CreatePurchaseFromPaymentEventUseCase;
 import com.menta.billing.application.usecase.CreateSubscriptionCheckoutUseCaseImpl;
 import com.menta.billing.application.usecase.GetCurrentSubscriptionUseCaseImpl;
+import com.menta.billing.application.usecase.GetExceptionPurchaseUseCaseImpl;
 import com.menta.billing.application.usecase.GetPaymentUseCaseImpl;
 import com.menta.billing.application.usecase.GetPhysicalCoursePricingUseCaseImpl;
 import com.menta.billing.application.usecase.GetPlanUseCaseImpl;
 import com.menta.billing.application.usecase.GetSubscriptionHistoryUseCaseImpl;
+import com.menta.billing.application.usecase.ListExceptionPurchasesUseCaseImpl;
 import com.menta.billing.application.usecase.ListOwnPaymentsUseCaseImpl;
 import com.menta.billing.application.usecase.ListPlansUseCaseImpl;
 import com.menta.billing.application.usecase.MarkPurchaseAssignedUseCase;
@@ -95,6 +100,7 @@ import com.menta.billing.infrastructure.transaction.TransactionalResolvePaymentP
 import com.menta.billing.infrastructure.transaction.TransactionalSubmitPaymentProofUseCase;
 import com.menta.billing.infrastructure.transaction.TransactionalUpdatePhysicalCoursePricingUseCase;
 import com.menta.shared.auth.UserExistencePort;
+import com.menta.shared.auth.UserIdentityPort;
 import com.menta.shared.billing.VirtualCourseEntitlementPort;
 import com.menta.shared.billing.VirtualCourseReferencePort;
 import jakarta.annotation.PostConstruct;
@@ -605,6 +611,29 @@ public class BillingConfiguration {
         return new TransactionalResolveExceptionPurchaseUseCase(new ResolveExceptionPurchaseUseCaseImpl(
             purchaseRepository, paymentRepository, outboxAppender, clock
         ));
+    }
+
+    /** #924: the admin inbox of purchases in exception, with one batch lookup of their buyers. */
+    @Bean
+    public ListExceptionPurchasesUseCase listExceptionPurchasesUseCase(
+        PurchaseRepository purchaseRepository, UserIdentityPort userIdentityPort
+    ) {
+        return new ListExceptionPurchasesUseCaseImpl(purchaseRepository, userIdentityPort);
+    }
+
+    /**
+     * #924: the read-only detail of a purchase in exception. Deliberately not transactional: the course catalog
+     * port catches a failing module's exception, which an enclosing transaction would turn rollback-only.
+     */
+    @Bean
+    public GetExceptionPurchaseUseCase getExceptionPurchaseUseCase(
+        PurchaseRepository purchaseRepository, PaymentRepository paymentRepository,
+        PaymentProofRepository paymentProofRepository, PhysicalCourseQuoteRepository quoteRepository,
+        PlanRepository planRepository, CourseCatalogPort courseCatalogPort,
+        PhysicalSessionLookupPort sessionLookupPort, UserIdentityPort userIdentityPort
+    ) {
+        return new GetExceptionPurchaseUseCaseImpl(purchaseRepository, paymentRepository, paymentProofRepository,
+            quoteRepository, planRepository, courseCatalogPort, sessionLookupPort, userIdentityPort);
     }
 
     /** #41 PR8: the mirror image of {@code markPurchaseExceptionUseCase} for the success branch (design A3). */
