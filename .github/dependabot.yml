@@ -6,8 +6,9 @@
 # short; major bumps are intentionally left ungrouped so each one gets its own
 # PR and its own risk assessment.
 #
-# npm is not configured on purpose: there is no versioned package.json in the
-# repository, so there is nothing for Dependabot to scan.
+# npm is not configured on purpose: infra/qr-reader/package.json declares no
+# dependencies (it only uses Node's built-in test runner), so there is nothing
+# for Dependabot to scan. Add the npm ecosystem if a dependency is ever added.
 version: 2
 updates:
   # Root Gradle build: all subprojects (api:*, bff, android) and the version

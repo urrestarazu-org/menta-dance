@@ -1,0 +1,44 @@
+name: QR Reader (Node tests)
+
+# Runs the unit tests of the door QR reader bridge (infra/qr-reader, issue #357,
+# ADR-0050 decision 10). It only runs when that directory or this workflow change,
+# so it is NOT a required status check: a path-filtered required check would stay
+# "Expected" forever on every other PR and block the merge.
+# The package has no npm dependencies: the tests use the Node built-in runner.
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'infra/qr-reader/**'
+      - '.github/workflows/qr-reader.yml'
+  push:
+    branches: [develop]
+    paths:
+      - 'infra/qr-reader/**'
+      - '.github/workflows/qr-reader.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same PR supersedes the run in progress.
+concurrency:
+  group: qr-reader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qr-reader-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20.11.1'
+
+      - name: Run tests
+        working-directory: infra/qr-reader
+        run: npm test
