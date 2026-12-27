@@ -1,0 +1,5 @@
+{
+  "apiBaseUrl": "https://api.ejemplo.test",
+  "deviceId": "00000000-0000-0000-0000-000000000000",
+  "deviceToken": "REEMPLAZAR-con-el-valor-que-muestra-el-alta-del-dispositivo"
+}

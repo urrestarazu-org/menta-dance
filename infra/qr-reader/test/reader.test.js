@@ -1,5 +1,5 @@
 "use strict";
-const { describe, it } = require("node:test");
+const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("events");
 const { GM65Reader } = require("../lib/reader");
@@ -19,9 +19,23 @@ class FakeDeviceStream extends EventEmitter {
   key(code, value) { this.send(EV_KEY, code, value); }
 }
 
+// Cada lector creado se detiene al terminar el test: stop() limpia el ScanBuffer
+// y, con él, el timer de `bufferTimeout` (60 s) que, si no, mantiene vivo el
+// proceso y alarga `npm test` a ~60 s.
+const createdReaders = [];
+afterEach(() => {
+  while (createdReaders.length > 0) createdReaders.pop().stop();
+});
+
+function newReader(opts) {
+  const reader = new GM65Reader(opts);
+  createdReaders.push(reader);
+  return reader;
+}
+
 function makeReader(opts = {}) {
   const stream = new FakeDeviceStream();
-  const reader = new GM65Reader({ bufferTimeout: 60000, ...opts, stream });
+  const reader = newReader({ bufferTimeout: 60000, ...opts, stream });
   return { reader, stream };
 }
 
@@ -204,7 +218,7 @@ describe("GM65Reader — flujo scan end-to-end", () => {
 describe("GM65Reader — verbose", () => {
   it("emite keydown cuando verbose es true", async () => {
     const stream = new FakeDeviceStream();
-    const reader = new GM65Reader({ verbose: true, bufferTimeout: 60000, stream });
+    const reader = newReader({ verbose: true, bufferTimeout: 60000, stream });
     reader.start();
 
     const kp = new Promise((res) => reader.once("keydown", res));
@@ -226,7 +240,7 @@ describe("GM65Reader — verbose", () => {
 
   it("usa código hex para teclas desconocidas", async () => {
     const stream = new FakeDeviceStream();
-    const reader = new GM65Reader({ verbose: true, bufferTimeout: 60000, stream });
+    const reader = newReader({ verbose: true, bufferTimeout: 60000, stream });
     reader.start();
 
     const kp = new Promise((res) => reader.once("keydown", res));
@@ -241,7 +255,7 @@ describe("GM65Reader — verbose", () => {
 describe("GM65Reader — timeout", () => {
   it("emite timeout con el contenido parcial", async () => {
     const stream = new FakeDeviceStream();
-    const reader = new GM65Reader({ bufferTimeout: 40, stream });
+    const reader = newReader({ bufferTimeout: 40, stream });
     reader.start();
 
     const tp = new Promise((res) => reader.once("timeout", res));
@@ -252,7 +266,7 @@ describe("GM65Reader — timeout", () => {
 
   it("tras timeout, el siguiente scan empieza limpio", async () => {
     const stream = new FakeDeviceStream();
-    const reader = new GM65Reader({ bufferTimeout: 40, stream });
+    const reader = newReader({ bufferTimeout: 40, stream });
     reader.start();
 
     await new Promise((res) => {
