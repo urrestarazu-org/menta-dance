@@ -5,8 +5,9 @@
  * `outcome.toOutcome` (`{category, code, message}`, category one of
  * accepted | rejected | offline). It may return a promise.
  *
- * PR 3 plugs a GPIO buzzer implementing the same interface (one pattern per
- * category). Until then the bridge only writes the Spanish message to the log.
+ * Implementations: the log notifier (Spanish message in the journal) and the
+ * GPIO buzzer (`buzzer.js`, one pattern per category). The composite runs
+ * several of them without letting one hold up or break the others.
  */
 
 const LEVEL_BY_CATEGORY = { accepted: "info", rejected: "warn", offline: "error" };
@@ -20,4 +21,27 @@ function createLogNotifier(logger) {
   };
 }
 
-module.exports = { createLogNotifier };
+/**
+ * Fans one outcome out to several notifiers, in order. A notifier that throws
+ * or rejects is logged and skipped; none is awaited, so a slow one (a stuck
+ * buzzer process) can never delay the check-in answer.
+ * @param {Array<{notify: Function}>} notifiers
+ * @param {{error: Function}} logger
+ */
+function createCompositeNotifier(notifiers, logger) {
+  const report = (e) => logger.error("notifier_failed", { error: e && e.name });
+  return {
+    notify(outcome) {
+      for (const notifier of notifiers) {
+        try {
+          const result = notifier.notify(outcome);
+          if (result && typeof result.then === "function") result.then(undefined, report);
+        } catch (e) {
+          report(e);
+        }
+      }
+    },
+  };
+}
+
+module.exports = { createLogNotifier, createCompositeNotifier };

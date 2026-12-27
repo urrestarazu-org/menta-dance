@@ -288,7 +288,7 @@ menta-dance/
 | **Ver Videos** | Reproducir lecciones con streaming seguro (URL firmada de Bunny.net) |
 | **Seguir Progreso** | La API guarda el avance por lección; el reproductor web todavía no lo usa para marcar ni retomar |
 | **Comprar Clases** | Adquirir paquetes de clases presenciales |
-| **Check-in QR** | La app Android genera el QR y la API valida el check-in con un lector registrado; el puente del lector físico (Raspberry Pi) está en desarrollo, y mientras tanto la recepción registra la asistencia a mano |
+| **Check-in QR** | La app Android genera el QR y la API valida el check-in con un lector registrado; el puente del lector físico (Raspberry Pi, [`infra/qr-reader`](infra/qr-reader/README.md), ADR-0050) está implementado y falta instalarlo y probarlo con el hardware real; mientras tanto la recepción registra la asistencia a mano |
 | **Ver Historial** | Consultar las asistencias propias en la app Android (la web todavía no tiene el historial) |
 
 ### Para Profesores
