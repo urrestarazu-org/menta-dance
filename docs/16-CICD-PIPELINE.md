@@ -147,6 +147,24 @@ Reportes: `pr-main.yml` sube los XML de `**/build/test-results/test/` (módulos
 JVM) y de `android/build/test-results/testDebugUnitTest/` (convención de AGP). El
 patrón original solo cubría el primero y los reportes de Android se perdían.
 
+### Tests del puente del lector QR (`qr-reader.yml`)
+
+- **Qué corre.** El workflow `.github/workflows/qr-reader.yml` ejecuta `npm test`
+  (`node --test`, sin dependencias npm) en `infra/qr-reader/`, el programa de la Raspberry Pi
+  que lee el GM65 y llama al check-in ([ADR-0050](adr/0050-lector-qr-raspberry-pi.md), #357).
+  Usa Node 20.11.1 (el mismo que `bff-accessibility.yml`), `contents: read` y las actions
+  fijadas por SHA.
+- **Solo cuando cambia ese directorio.** Se dispara en `pull_request` a `develop` y `main`, y
+  en `push` a `develop`, con el filtro `paths:` `infra/qr-reader/**` y el propio workflow.
+  Un PR que no los toca no lo ejecuta.
+- **No es un check requerido.** Un check con filtro de rutas que es requerido queda en
+  «Expected» para siempre en los demás PR y bloquea el merge. Por eso no se agrega a los
+  contextos requeridos de la protección de `develop` ni de `main`; el job se ve en el PR
+  cuando corre y su fallo se revisa a mano. Si se quisiera hacerlo obligatorio hay que
+  quitar el filtro `paths:` (el job corre siempre) o agregar un job agregador.
+- **Fuera de Gradle.** `infra/` no pertenece a ningún módulo de `settings.gradle.kts`, así
+  que `./gradlew build` no ve este código y el job es independiente de `quick-build-and-test`.
+
 ### Caché de Gradle en CI
 
 - **`setup-gradle` reemplaza a la caché de `setup-java`.** `actions/setup-java`
@@ -453,8 +471,9 @@ El análisis de composición de software es responsabilidad de **Dependabot**
 | `gradle` | `/buildSrc` | El build incluido `buildSrc`, que Dependabot no ve desde la raíz |
 | `github-actions` | `/` | Las actions de `.github/workflows/`; actualiza el SHA completo y su comentario `# vX.Y.Z`, por lo que se conserva el pinning de ADR-0024 |
 
-`npm` no está configurado porque no hay un `package.json` versionado en el
-repositorio.
+`npm` no está configurado a propósito: `infra/qr-reader/package.json` no declara ninguna
+dependencia (usa solo el runner de tests de Node), así que no hay nada que escanear. Si se
+agrega una dependencia npm, hay que sumar el ecosistema `npm` para `/infra/qr-reader`.
 
 Dependabot corre los lunes y abre PRs contra `develop`. Los bumps *minor* y
 *patch* llegan agrupados para no inundar la cola de revisión; los *major* llegan

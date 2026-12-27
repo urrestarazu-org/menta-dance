@@ -1,0 +1,14 @@
+{
+  "name": "menta-qr-reader",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Puente del lector QR GM65 (HID) de la puerta hacia el check-in de Menta Dance",
+  "scripts": {
+    "test": "node --test test/*.test.js test/domain/*.test.js test/infrastructure/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "author": "Alejandro Urrestarazu",
+  "license": "MIT"
+}
