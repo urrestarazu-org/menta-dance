@@ -70,6 +70,8 @@ import com.menta.bff.application.usecase.GetCourseSessionUseCase;
 import com.menta.bff.application.usecase.GetCourseSessionUseCaseImpl;
 import com.menta.bff.application.usecase.GetDashboardViewUseCase;
 import com.menta.bff.application.usecase.GetDashboardViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetExceptionPurchaseUseCase;
+import com.menta.bff.application.usecase.GetExceptionPurchaseUseCaseImpl;
 import com.menta.bff.application.usecase.GetLessonViewUseCase;
 import com.menta.bff.application.usecase.GetLessonViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetManagedCourseUseCase;
@@ -570,6 +572,13 @@ public class UseCaseConfig {
     public ListExceptionPurchasesUseCase listExceptionPurchasesUseCase(
             AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
         return new ListExceptionPurchasesUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** The page of one purchase in exception, where it is resolved (#924). */
+    @Bean
+    public GetExceptionPurchaseUseCase getExceptionPurchaseUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new GetExceptionPurchaseUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
     }
 
     @Bean

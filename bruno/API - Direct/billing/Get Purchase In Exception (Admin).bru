@@ -1,0 +1,52 @@
+meta {
+  name: Get Purchase In Exception (Admin)
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{baseUrl}}/api/v1/admin/billing/purchases/{{purchaseId}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{authToken}}
+}
+
+docs {
+  #924. Requires an ADMIN bearer token. Read-only detail of one purchase stuck
+  in EXCEPTION: what an admin needs to decide how to close it with
+  "Resolve Exception Purchase (Admin)". Set purchaseId from an item of
+  "List Purchases In Exception".
+
+  Success contract (200):
+    { purchaseId, paymentId, userId, buyerName, buyerEmail, targetModality,
+      targetReference, purchaseType, courseId, itemName, amount, currency,
+      paymentMethod, paymentStatus, paymentStatusChangedAt, providerPaymentId,
+      createdAt, hasProof,
+      sessions: [{ sessionId, courseId, courseName, scheduledAt }] }
+
+  Fields that cannot be resolved are null. The reason of the exception is not
+  stored on the purchase, so it is not part of the answer. No sensitive payment
+  data (merchant account, external reference, proof content) is exposed.
+
+  Error contract:
+    400 INVALID_REQUEST      → purchaseId is not a UUID
+    401                       → no access token
+    403                       → caller is not ADMIN
+    404 PURCHASE_NOT_FOUND    → it does not exist or is no longer in EXCEPTION
+}
+
+tests {
+  test("Returns the purchase detail", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody()).to.have.property("purchaseId");
+    expect(res.getBody()).to.have.property("sessions");
+    expect(res.getBody()).to.not.have.property("expectedMerchantAccountId");
+  });
+}
+
+assert {
+  res.status: eq 200
+}

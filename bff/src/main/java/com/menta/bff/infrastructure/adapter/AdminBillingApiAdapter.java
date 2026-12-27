@@ -2,6 +2,7 @@ package com.menta.bff.infrastructure.adapter;
 
 import com.menta.bff.application.dto.CorrectionDecision;
 import com.menta.bff.application.dto.ExceptionPurchase;
+import com.menta.bff.application.dto.ExceptionPurchaseDetail;
 import com.menta.bff.application.dto.ExceptionPurchasePage;
 import com.menta.bff.application.dto.PaymentDetail;
 import com.menta.bff.application.dto.PaymentModality;
@@ -59,7 +60,8 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
     private static final String REJECT_ENDPOINT = PAYMENT_ENDPOINT + "/reject";
     private static final String CORRECTIONS_ENDPOINT = PAYMENT_ENDPOINT + "/corrections";
     private static final String PURCHASES_ENDPOINT = "/api/v1/admin/billing/purchases";
-    private static final String RESOLUTION_ENDPOINT = PURCHASES_ENDPOINT + "/{purchaseId}/resolution";
+    private static final String PURCHASE_ENDPOINT = PURCHASES_ENDPOINT + "/{purchaseId}";
+    private static final String RESOLUTION_ENDPOINT = PURCHASE_ENDPOINT + "/resolution";
     private static final Set<Integer> REFUSAL_STATUSES = Set.of(400, 404, 409);
     /** The proof types the API accepts on upload: the only ones the BFF hands to a browser. */
     private static final Set<String> PROOF_CONTENT_TYPES = Set.of("image/png", "image/jpeg", "application/pdf");
@@ -145,6 +147,12 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
                 .queryParam("size", "{size}")
                 .build(page, size));
         return toDomain(call("list purchases in exception", request, accessToken, PurchasePageWire.class));
+    }
+
+    @Override
+    public ExceptionPurchaseDetail getPurchaseInException(String accessToken, String purchaseId) {
+        return toDomain(call("get purchase in exception", webClient.get().uri(PURCHASE_ENDPOINT, purchaseId),
+                accessToken, PurchaseDetailWire.class));
     }
 
     @Override
@@ -262,7 +270,26 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
         }
         return new ExceptionPurchase(item.purchaseId(), item.userId(),
                 ApiEnums.parse(PaymentModality.class, item.targetModality()), item.amount(), item.currency(),
-                item.createdAt(), item.physicalSessionIds());
+                item.createdAt(), item.physicalSessionIds(), item.buyerName(), item.buyerEmail());
+    }
+
+    private static ExceptionPurchaseDetail toDomain(PurchaseDetailWire wire) {
+        if (wire.purchaseId() == null || wire.paymentId() == null || wire.userId() == null
+                || wire.targetModality() == null || wire.amount() == null || wire.currency() == null
+                || wire.paymentMethod() == null || wire.paymentStatus() == null || wire.createdAt() == null
+                || wire.hasProof() == null || wire.sessions() == null
+                || wire.sessions().stream().anyMatch(session -> session == null || session.sessionId() == null)) {
+            throw unavailable("purchase in exception detail is incomplete");
+        }
+        List<ExceptionPurchaseDetail.AffectedSession> sessions = wire.sessions().stream()
+                .map(session -> new ExceptionPurchaseDetail.AffectedSession(session.sessionId(),
+                        session.courseName(), session.scheduledAt()))
+                .toList();
+        return new ExceptionPurchaseDetail(wire.purchaseId(), wire.paymentId(), wire.userId(), wire.buyerName(),
+                wire.buyerEmail(), ApiEnums.parse(PaymentModality.class, wire.targetModality()),
+                wire.purchaseType(), wire.itemName(), wire.amount(), wire.currency(), wire.paymentMethod(),
+                ApiEnums.parse(PaymentStatusType.class, wire.paymentStatus()), wire.paymentStatusChangedAt(),
+                wire.providerPaymentId(), wire.createdAt(), wire.hasProof(), sessions);
     }
 
     private static PaymentDetail toDomain(DetailWire wire) {
@@ -315,7 +342,19 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
     /** {@code ExceptionPurchaseItemResponse}; only the fields the screen needs. */
     private record PurchaseItemWire(
             String purchaseId, String userId, String targetModality, BigDecimal amount, String currency,
-            Instant createdAt, List<String> physicalSessionIds) {
+            Instant createdAt, List<String> physicalSessionIds, String buyerName, String buyerEmail) {
+    }
+
+    /** {@code ExceptionPurchaseDetailResponse}; only the fields the screen needs. */
+    private record PurchaseDetailWire(
+            String purchaseId, String paymentId, String userId, String buyerName, String buyerEmail,
+            String targetModality, String purchaseType, String itemName, BigDecimal amount, String currency,
+            String paymentMethod, String paymentStatus, Instant paymentStatusChangedAt, String providerPaymentId,
+            Instant createdAt, Boolean hasProof, List<PurchaseSessionWire> sessions) {
+    }
+
+    /** {@code ExceptionPurchaseSessionResponse}; only the fields the screen needs. */
+    private record PurchaseSessionWire(String sessionId, String courseName, Instant scheduledAt) {
     }
 
     /** {@code ResolveExceptionPurchaseRequest}. */
