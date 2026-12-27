@@ -825,9 +825,9 @@ stat -c '%a %U:%G' /opt/menta/backup.env                                     # s
 
 Un backup a mano (`systemctl start menta-backup.service`) terminó con `Backup completado` y el check pasó a verde con el último aviso de hace un minuto. **No se probó** el camino de fallo (`BACKUP_PING_URL/fail`) ni la alerta por falta de aviso a tiempo. Para probar la alerta de fallo se puede ejecutar `curl -fsS "$URL/fail"` desde una terminal que ya tenga la URL en una variable (sin escribirla en el historial).
 
-### 2.12 Landing temporal de la membresía Full Pass (#685)
+### 2.12 Landing temporal de la membresía Full Pass (#685, #950)
 
-Para usar `https://mentadance.com/` en la propaganda de la membresía durante un evento, el BFF puede servir en `/` una landing de la **Membresía Full Pass Menta 2027** en lugar de la home del catálogo. Es **temporal** y viene **apagada**: con la propiedad apagada, `/` es la home de siempre. El resto del sitio (login, registro, clases, planes) no cambia en ningún caso; no se anula ninguna otra ruta.
+Para usar `https://mentadance.com/membresia` en la propaganda de la membresía durante un evento, el BFF sirve en `/membresia` una landing de la **Membresía Full Pass Menta 2027**. Es **temporal** pero está **siempre disponible**: no hay interruptor. `/` es siempre la home del catálogo, y el pie de página del sitio tiene un link «Membresía» que lleva a la landing, con y sin sesión. El resto del sitio (login, registro, clases, planes) no cambia.
 
 **Qué muestra.** Qué incluye la membresía, la tabla de precios y las condiciones, tal como figuran en el documento de la membresía (el PDF es la fuente de verdad). La tabla tiene 13 tramos (cuota, cantidad de cuotas y total) y se recalcula en cada request con la fecha de Argentina: el tramo vigente tiene botón de pago y cuenta regresiva, los futuros se ven bloqueados y los vencidos tachados con "Finalizado". El día límite ("Alta hasta") es inclusivo: el precio rige hasta las 23:59 de ese día y a las 00:00 pasa al siguiente. Los dos primeros tramos (asistencia perfecta 2026 y sábado 7 de noviembre) vencen el mismo día y están vigentes a la vez. Pasado el último plazo la página dice que la inscripción finalizó.
 
@@ -835,21 +835,22 @@ Para usar `https://mentadance.com/` en la propaganda de la membresía durante un
 
 | Variable | Qué hace |
 |---|---|
-| `MENTA_LANDING_MEMBERSHIP_ENABLED` | `true` enciende la landing en `/`. Por defecto `false` |
 | `MENTA_LANDING_MEMBERSHIP_PAY_URL_01` a `_13` | Opcional: pisa o agrega el link de suscripción de Mercado Pago de un tramo, en el orden de la tabla (01 = asistencia perfecta 2026, 13 = 11 de octubre de 2027). Si no se define, rige el valor por defecto de `application.yml` |
 
-Los links de suscripción son públicos (se ven en el HTML de la página), así que los conocidos están en `application.yml` como valor por defecto de `pay-url` de cada tramo (`${MENTA_LANDING_MEMBERSHIP_PAY_URL_01:https://mpago.la/...}`): hoy los tramos 01 a 05 (hasta el 11 de enero de 2027). Para los demás hay dos caminos: pegar el link en `application.yml` y hacer un nuevo release, o definir la variable de entorno del tramo sin tocar el código. La variable, si existe, pisa al valor por defecto. Cada link debe ser `https`. Con la landing encendida, el BFF aplica estas reglas al arrancar (el mensaje del error nombra el tramo y la variable):
+Los links de suscripción son públicos (se ven en el HTML de la página), así que los conocidos están en `application.yml` como valor por defecto de `pay-url` de cada tramo (`${MENTA_LANDING_MEMBERSHIP_PAY_URL_01:https://mpago.la/...}`): hoy los tramos 01 a 05 (hasta el 11 de enero de 2027). Para los demás hay dos caminos: pegar el link en `application.yml` y hacer un nuevo release, o definir la variable de entorno del tramo sin tocar el código. La variable, si existe, pisa al valor por defecto. Cada link debe ser `https`. El BFF aplica estas reglas al arrancar (el mensaje del error nombra el tramo y la variable):
 
 - Un link presente que no sea `https` válido **impide arrancar**, sea de un tramo vigente o futuro.
 - Un tramo **vigente hoy** sin link **impide arrancar**: la página no tendría cómo suscribirse.
 - Un tramo **futuro** sin link **no impide arrancar**: se registra un `WARN` que lo nombra y, cuando le llega el turno, su fila muestra "Link de pago próximamente" en lugar del botón. Los links de los tramos siguientes se pueden cargar a medida que se acercan sus fechas, pero hay que **reiniciar el BFF** después de cargarlos.
 - Un tramo vencido no necesita link.
 
-Con la landing apagada no se valida nada. Los precios, cuotas y fechas se cambian en `application.yml`; solo los links van por entorno.
+Los precios, cuotas y fechas se cambian en `application.yml`; solo los links van por entorno.
 
-**Para activarla en el VPS.** El `docker-compose.prod.yml` ya pasa al BFF `MENTA_LANDING_MEMBERSHIP_ENABLED` (con `${VAR:-false}`, #687) y los datos de contacto (`MENTA_CONTACT_*`). Con el tag desplegado, en `/opt/menta/.env` (nunca en el repositorio ni en el historial del shell) hay que cargar `MENTA_LANDING_MEMBERSHIP_ENABLED=true`, `MENTA_CONTACT_NAME` y `MENTA_CONTACT_PHONE`, y reiniciar el BFF (sección 2.10). Se verifica con `curl -s https://mentadance.com/ | grep -c data-price-row`, que debe dar 13. Las `MENTA_LANDING_MEMBERSHIP_PAY_URL_NN` **no** están declaradas en el compose a propósito: un valor vacío en el entorno pisaría el link que trae `application.yml`. Los links de los tramos 06 a 13 se agregan en `application.yml` (y un nuevo release) o, si se prefiere el entorno, declarando esa variable en el compose.
+**Despliegue en el VPS.** No hay nada que activar: con el tag desplegado la landing ya está en `/membresia`. Conviene cargar en `/opt/menta/.env` (nunca en el repositorio ni en el historial del shell) `MENTA_CONTACT_NAME` y `MENTA_CONTACT_PHONE` (el `docker-compose.prod.yml` los pasa al BFF) y reiniciar el BFF (sección 2.10). Se verifica con `curl -s https://mentadance.com/membresia | grep -c data-price-row`, que debe dar 13, y con `curl -s https://mentadance.com/ | grep -c data-price-row`, que debe dar 0 (la home es el catálogo). Un `MENTA_LANDING_MEMBERSHIP_ENABLED` que haya quedado en `/opt/menta/.env` se ignora: el compose ya no lo pasa al BFF y la aplicación no lo lee, así que no hace falta tocar el VPS. Las `MENTA_LANDING_MEMBERSHIP_PAY_URL_NN` **no** están declaradas en el compose a propósito: un valor vacío en el entorno pisaría el link que trae `application.yml`. Los links de los tramos 06 a 13 se agregan en `application.yml` (y un nuevo release) o, si se prefiere el entorno, declarando esa variable en el compose.
 
-**Cómo volver atrás.** Poner `MENTA_LANDING_MEMBERSHIP_ENABLED=false` (o quitar la variable) y reiniciar el BFF: `/` vuelve a la home del catálogo. Cuando termine la campaña se puede borrar la funcionalidad revirtiendo el PR de #685. No hay migraciones ni cambios en la API.
+**Link difundido.** Quien haya guardado o compartido `https://mentadance.com/` con la landing deja de verla en la home: la URL de la membresía es ahora `https://mentadance.com/membresia`. Si ya se difundió para el evento, conviene avisar la nueva URL antes de desplegar.
+
+**Cómo retirarla.** Sin interruptor, bajarla de urgencia implica revertir el cambio y desplegar. Cuando termine la campaña se retira borrando la ruta (`MembershipLandingController`), el link «Membresía» del pie de página (`fragments/site.html`) y la configuración de la landing (`MembershipLandingConfig`, `MembershipLandingProperties`, el bloque `menta.landing.membership` de `application.yml` y la plantilla `membership-landing.html`). No hay migraciones ni cambios en la API.
 
 ### 2.13 Marcar o desmarcar un usuario de prueba (#698)
 

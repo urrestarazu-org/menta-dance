@@ -23,13 +23,13 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
- * The temporary membership landing (#685) rendered through the real Thymeleaf templates, security chain and
- * layout. The tiers are the real ones from application.yml; the date is fixed by stubbing the use case, so the
- * table of any day can be checked. Pay links are fake {@code pay.example.test} ones.
+ * The temporary membership landing (#685), served at {@code /membresia} (#950), rendered through the real
+ * Thymeleaf templates, security chain and layout. The tiers are the real ones from application.yml; the date is
+ * fixed by stubbing the use case, so the table of any day can be checked. Pay links are fake
+ * {@code pay.example.test} ones.
  */
 @DisplayName("Membership landing Integration Tests")
 @TestPropertySource(properties = {
-    "menta.landing.membership.enabled=true",
     "MENTA_LANDING_MEMBERSHIP_PAY_URL_01=https://pay.example.test/plan-1",
     "MENTA_LANDING_MEMBERSHIP_PAY_URL_02=https://pay.example.test/plan-2",
     "MENTA_LANDING_MEMBERSHIP_PAY_URL_03=https://pay.example.test/plan-3",
@@ -58,7 +58,7 @@ class MembershipLandingIntegrationTest extends BaseIntegrationTest {
         List<PriceRow> rows = MembershipPriceSchedule.rowsAt(properties.toPriceTiers(), today);
         when(useCase.execute()).thenReturn(
                 new MembershipLandingView(rows, MembershipPriceSchedule.isSalesClosed(rows), SERVER_NOW));
-        return mockMvc.perform(get("/")).andExpect(status().isOk())
+        return mockMvc.perform(get("/membresia")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
     }
 
@@ -170,7 +170,7 @@ class MembershipLandingIntegrationTest extends BaseIntegrationTest {
         List<PriceRow> rows = MembershipPriceSchedule.rowsAt(tiers, LocalDate.of(2026, 11, 1));
         when(useCase.execute()).thenReturn(new MembershipLandingView(rows, false, SERVER_NOW));
 
-        String main = HtmlSections.mainOf(mockMvc.perform(get("/")).andExpect(status().isOk())
+        String main = HtmlSections.mainOf(mockMvc.perform(get("/membresia")).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
 
         assertThat(main).contains("Link de pago próximamente");

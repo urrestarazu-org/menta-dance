@@ -12,18 +12,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * Temporary membership landing served at {@code /} while it is enabled (#685).
+ * Temporary membership landing served at {@code /membresia} (#685, #950).
  *
- * <p>Binds to application.yml properties prefixed with {@code menta.landing.membership}. It is disabled by
- * default; the tiers, their dates and the subscription links known so far live in application.yml. Each tier's
+ * <p>Binds to application.yml properties prefixed with {@code menta.landing.membership}. The tiers, their dates
+ * and the subscription links known so far live in application.yml. Each tier's
  * Mercado Pago link can be overridden, or loaded when it does not exist yet, with its own environment variable
  * ({@code MENTA_LANDING_MEMBERSHIP_PAY_URL_01} to {@code _13}).
  * </p>
  *
- * <p>When the landing is enabled the application refuses to start if a tier is incomplete or if a pay link
- * is present but is not an https URL. A missing link is not checked here: whether it blocks startup depends
- * on the date (only the tiers in force today need one), see {@link MembershipLandingConfig}. When the landing
- * is disabled nothing is validated.
+ * <p>The application refuses to start if a tier is incomplete or if a pay link is present but is not an
+ * https URL. A missing link is not checked here: whether it blocks startup depends on the date (only the
+ * tiers in force today need one), see {@link MembershipLandingConfig}.
  * </p>
  */
 @Data
@@ -33,7 +32,6 @@ public class MembershipLandingProperties implements InitializingBean {
 
     private static final String PROPERTY_PREFIX = "menta.landing.membership.tiers";
 
-    private boolean enabled = false;
     private List<Tier> tiers = new ArrayList<>();
 
     /** A price tier as bound from configuration. */
@@ -58,9 +56,6 @@ public class MembershipLandingProperties implements InitializingBean {
 
     @Override
     public void afterPropertiesSet() {
-        if (!enabled) {
-            return;
-        }
         List<String> problems = new ArrayList<>();
         if (tiers.isEmpty()) {
             problems.add("it needs at least one tier");
@@ -70,7 +65,7 @@ public class MembershipLandingProperties implements InitializingBean {
         }
         if (!problems.isEmpty()) {
             throw new IllegalStateException(
-                    "menta.landing.membership.enabled is true but the configuration is not usable: "
+                    "menta.landing.membership configuration is not usable: "
                             + String.join("; ", problems));
         }
     }

@@ -107,6 +107,8 @@ public class BffSecurityConfig {
                         // Home page is the public course catalog (#358): exact "/" only,
                         // GET-only, so nothing beneath it or any mutating verb opens up.
                         .requestMatchers(HttpMethod.GET, "/").permitAll()
+                        // Membership landing (#685, #950): public campaign page, exact path and GET-only.
+                        .requestMatchers(HttpMethod.GET, "/membresia").permitAll()
                         // Physical classes (#383): the list and one class page, GET-only and
                         // exact ("*" does not cross "/"), so subpaths and mutating verbs stay closed.
                         .requestMatchers(HttpMethod.GET, "/classes", "/classes/*").permitAll()

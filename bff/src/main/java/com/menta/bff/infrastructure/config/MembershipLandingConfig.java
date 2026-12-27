@@ -11,14 +11,12 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * Wires the temporary membership landing (#685). The use case bean exists only while
- * {@code menta.landing.membership.enabled} is true: its absence is how the home page knows to serve the
- * regular catalog.
+ * Wires the temporary membership landing (#685), served at {@code /membresia} (#950). The use case bean always
+ * exists: there is no switch to turn the page off, retiring it means removing the route and the footer link.
  *
  * <p>Creating the bean also checks the subscription links against today's date: a tier in force without its
  * link stops the startup, a future tier without it only logs a warning (its row reads "Link de pago
@@ -26,7 +24,6 @@ import org.springframework.context.annotation.Configuration;
  * </p>
  */
 @Configuration
-@ConditionalOnProperty(prefix = "menta.landing.membership", name = "enabled", havingValue = "true")
 public class MembershipLandingConfig {
 
     private static final Logger log = LoggerFactory.getLogger(MembershipLandingConfig.class);
@@ -42,7 +39,7 @@ public class MembershipLandingConfig {
         MembershipLandingLinkAudit audit = MembershipLandingLinkAudit.of(tiers, LocalDate.now(clock));
         if (!audit.blocking().isEmpty()) {
             throw new IllegalStateException(
-                    "menta.landing.membership.enabled is true but a tier in force today has no pay link: "
+                    "A membership landing tier in force today has no pay link: "
                             + describe(audit.blocking()));
         }
         if (!audit.warnings().isEmpty()) {
