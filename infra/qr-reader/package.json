@@ -4,6 +4,7 @@
   "private": true,
   "description": "Puente del lector QR GM65 (HID) de la puerta hacia el check-in de Menta Dance",
   "scripts": {
+    "start": "node bin/qr-bridge.js",
     "test": "node --test test/*.test.js test/domain/*.test.js test/infrastructure/*.test.js"
   },
   "engines": {

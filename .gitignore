@@ -20,6 +20,7 @@ release.properties
 .gradle/
 **/build/
 **/bin/
+!infra/qr-reader/bin/
 !gradle/wrapper/gradle-wrapper.jar
 
 # Spring Boot
