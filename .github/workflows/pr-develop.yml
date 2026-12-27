@@ -239,6 +239,8 @@ jobs:
           export BILLING_BANK_TRANSFER_PROOF_TOKEN_SECRET=test
           export SMTP_HOST=test
           export SMTP_PORT=25
+          export OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example.invalid/otlp
+          export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Basic test"
           docker compose -f docker-compose.prod.yml config > /dev/null
           # MySQL y Redis no pueden publicar puertos y cada servicio debe tener mem_limit
           docker compose -f docker-compose.prod.yml config --format json | python3 -c '
