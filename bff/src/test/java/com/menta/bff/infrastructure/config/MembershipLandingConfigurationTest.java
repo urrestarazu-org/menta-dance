@@ -14,6 +14,8 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.assertj.AssertableApplicationContext;
@@ -24,8 +26,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 
 /**
- * The temporary membership landing (#685) is off by default and, when on, refuses to start without a working
- * https pay link for every tier. The tiers are the ones of the membership document, bound from the real
+ * The temporary membership landing (#685, #950) is always on: it has no switch, and it refuses to start without
+ * a working https pay link for every tier in force. The tiers are the ones of the membership document, bound from the real
  * {@code application.yml}; the pay links come from the environment variables the runbook documents.
  */
 @DisplayName("Membership landing configuration")
@@ -72,18 +74,28 @@ class MembershipLandingConfigurationTest {
         IntStream.rangeClosed(1, 13).forEach(n ->
                 values.add("MENTA_LANDING_MEMBERSHIP_PAY_URL_%02d=%s://pay.example.test/plan-%d"
                         .formatted(n, scheme, n)));
-        values.add("MENTA_LANDING_MEMBERSHIP_ENABLED=true");
         return values.toArray(String[]::new);
     }
 
     @Test
-    @DisplayName("is disabled by default and starts without any pay link")
-    void disabledByDefault() {
+    @DisplayName("is always on: with no property set it starts and exposes the use case")
+    void alwaysOn() {
         runner().run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(MembershipLandingProperties.class).isEnabled()).isFalse();
-            assertThat(context).doesNotHaveBean(GetMembershipLandingViewUseCase.class);
+            assertThat(context).hasSingleBean(GetMembershipLandingViewUseCase.class);
         });
+    }
+
+    @ParameterizedTest(name = "a leftover MENTA_LANDING_MEMBERSHIP_ENABLED={0} is ignored")
+    @ValueSource(strings = {"true", "false", ""})
+    @DisplayName("a leftover MENTA_LANDING_MEMBERSHIP_ENABLED value has no effect: the app starts, the use case exists")
+    void leftoverEnabledVariableIsIgnored(String value) {
+        runner().withPropertyValues("MENTA_LANDING_MEMBERSHIP_ENABLED=" + value,
+                "menta.landing.membership.enabled=" + value).run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(GetMembershipLandingViewUseCase.class);
+                    assertThat(context.getBean(MembershipLandingProperties.class).toPriceTiers()).hasSize(13);
+                });
     }
 
     @Test
@@ -144,8 +156,8 @@ class MembershipLandingConfigurationTest {
     }
 
     @Test
-    @DisplayName("enabled with every https link: starts and exposes the use case")
-    void enabledWithAllLinksStarts() {
+    @DisplayName("with every https link: starts and exposes the use case")
+    void startsWithAllLinks() {
         runner().withPropertyValues(payUrls("https")).run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(GetMembershipLandingViewUseCase.class);
@@ -153,8 +165,8 @@ class MembershipLandingConfigurationTest {
     }
 
     @Test
-    @DisplayName("enabled with a blank link on a tier in force today: refuses to start and names tier and variable")
-    void enabledWithBlankCurrentLinkFails() {
+    @DisplayName("with a blank link on a tier in force today: refuses to start and names tier and variable")
+    void blankCurrentLinkFails() {
         String[] values = payUrls("https");
         values[0] = "MENTA_LANDING_MEMBERSHIP_PAY_URL_01=";
 
@@ -163,9 +175,9 @@ class MembershipLandingConfigurationTest {
     }
 
     @Test
-    @DisplayName("enabled with only the links of application.yml: starts and warns about the tiers without one")
-    void enabledWithOnlyTheKnownLinksStartsAndWarns(CapturedOutput output) {
-        runner().withPropertyValues("MENTA_LANDING_MEMBERSHIP_ENABLED=true").run(context -> {
+    @DisplayName("with only the links of application.yml: starts and warns about the tiers without one")
+    void onlyTheKnownLinksStartsAndWarns(CapturedOutput output) {
+        runner().run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(GetMembershipLandingViewUseCase.class);
             assertThat(output.getAll())
@@ -179,7 +191,6 @@ class MembershipLandingConfigurationTest {
     @DisplayName("after the first tiers expire, only the tiers still in force need a link")
     void expiredTiersNeedNoLink() {
         runnerOn(Instant.parse("2026-11-20T15:00:00Z")).withPropertyValues(
-                "MENTA_LANDING_MEMBERSHIP_ENABLED=true",
                 "MENTA_LANDING_MEMBERSHIP_PAY_URL_04=https://pay.example.test/plan-4")
                 .run(context -> {
                     assertThat(context).hasNotFailed();
@@ -198,14 +209,14 @@ class MembershipLandingConfigurationTest {
     }
 
     @Test
-    @DisplayName("enabled with a non-https link: refuses to start")
-    void enabledWithPlainHttpLinkFails() {
+    @DisplayName("a non-https link: refuses to start")
+    void plainHttpLinkFails() {
         runner().withPropertyValues(payUrls("http")).run(context -> assertFailureMentions(context, "https"));
     }
 
     @Test
-    @DisplayName("enabled with a link that is not a URL: refuses to start")
-    void enabledWithGarbageLinkFails() {
+    @DisplayName("a link that is not a URL: refuses to start")
+    void garbageLinkFails() {
         String[] values = payUrls("https");
         values[0] = "MENTA_LANDING_MEMBERSHIP_PAY_URL_01=https://";
 
@@ -213,22 +224,19 @@ class MembershipLandingConfigurationTest {
     }
 
     @Test
-    @DisplayName("enabled without any tier: refuses to start")
-    void enabledWithoutTiersFails() {
+    @DisplayName("without any tier: refuses to start")
+    void withoutTiersFails() {
         new ApplicationContextRunner()
                 .withUserConfiguration(TestConfig.class)
-                .withPropertyValues("menta.landing.membership.enabled=true")
                 .run(context -> assertFailureMentions(context, "at least one tier"));
     }
 
     @Test
-    @DisplayName("enabled with an incomplete tier: refuses to start instead of failing at the first request")
-    void enabledWithIncompleteTierFails() {
+    @DisplayName("an incomplete tier: refuses to start instead of failing at the first request")
+    void incompleteTierFails() {
         new ApplicationContextRunner()
                 .withUserConfiguration(TestConfig.class)
-                .withPropertyValues(
-                        "menta.landing.membership.enabled=true",
-                        "menta.landing.membership.tiers[0].pay-url=https://pay.example.test/x")
+                .withPropertyValues("menta.landing.membership.tiers[0].pay-url=https://pay.example.test/x")
                 .run(context -> assertFailureMentions(context, "tiers[0]"));
     }
 

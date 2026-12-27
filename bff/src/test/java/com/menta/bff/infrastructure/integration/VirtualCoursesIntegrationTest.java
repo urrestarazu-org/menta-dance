@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Full-stack rendering coverage for the public list of virtual courses (#887) against a WireMock-stubbed
- * catalog upstream, with the temporary membership landing off (the default).
+ * catalog upstream.
  */
 @DisplayName("Virtual Courses Integration Tests")
 class VirtualCoursesIntegrationTest extends BaseIntegrationTest {
