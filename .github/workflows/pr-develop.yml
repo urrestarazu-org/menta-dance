@@ -74,6 +74,9 @@ jobs:
         with:
           validate-wrappers: true
 
+      - name: Configure Gradle network retries (#904)
+        uses: ./.github/actions/gradle-network-retry
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 

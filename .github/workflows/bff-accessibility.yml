@@ -43,6 +43,9 @@ jobs:
         with:
           validate-wrappers: true
 
+      - name: Configure Gradle network retries (#904)
+        uses: ./.github/actions/gradle-network-retry
+
       - name: Set up Node.js (accessibility suite)
         # Node for bff/e2e-a11y only; the BFF stylesheet build uses the Gradle-provisioned Node.
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
