@@ -146,7 +146,14 @@ El diseño es:
 9. **Respaldo manual.** Si el lector falla, la recepcionista registra el ingreso en `/gestion/recepcion`
    (check-in manual). La recepcionista no opera el lector en el uso normal.
 10. **Ubicación.** El programa vive en `infra/qr-reader/` (fuera de los módulos Gradle, sin ArchUnit),
-    con su README y la unidad `systemd`.
+    con su README y la unidad `systemd`. El código que lee el GM65 como teclado HID (`/dev/input`) se
+    **copia** dentro de `infra/qr-reader/lib/` desde el repositorio `node-gm65-qr-reader` (MIT, mismo
+    autor; se anota el commit de origen), y no se declara como dependencia externa. Motivo: el puente
+    depende del contrato del check-in (formato del QR, `code`, `Retry-After`) y un cambio en la API y
+    en el puente tiene que revisarse y probarse en el mismo PR y el mismo CI; además el repositorio del
+    lector es personal y no pertenece a la organización. La copia son unos 13 archivos con sus tests
+    (Node estándar, sin dependencias). Si la librería se estabiliza y se publica, se puede reemplazar
+    la copia por una dependencia con versión fija sin cambiar el resto del diseño.
 11. **Molinete.** No hay molinete hoy. Si se agrega, el programa podrá accionar un relé por GPIO con
     el resultado aceptado; la regla será que ante cualquier duda (rechazo, error, sin conexión, Pi
     apagada) el paso queda cerrado, y que la salida de emergencia no depende del lector. Antes de
