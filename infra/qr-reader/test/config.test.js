@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const util = require("node:util");
 const {
-  loadConfig, ConfigError, createRedactor, REDACTED, DEFAULTS,
+  loadConfig, ConfigError, createRedactor, REDACTED, DEFAULTS, BUZZER_DEFAULTS,
 } = require("../src/config");
 
 // Valor obviamente falso: ninguna credencial real.
@@ -304,5 +304,105 @@ describe("createRedactor", () => {
   it("la configuración ofrece su propio redactor", () => {
     const config = loadConfig(writeConfig(valid()));
     assert.equal(config.redact(`token=${FAKE_DEVICE_TOKEN}`), `token=${REDACTED}`);
+  });
+});
+
+describe("loadConfig — zumbador (buzzer)", () => {
+  const buzzerOf = (buzzer) => loadConfig(writeConfig(valid({ buzzer }))).buzzer;
+
+  it("sin el objeto buzzer queda desactivado y con los patrones por defecto", () => {
+    const { buzzer } = loadConfig(writeConfig(valid()));
+    assert.equal(buzzer.enabled, false);
+    assert.equal(buzzer.line, null);
+    assert.equal(buzzer.chip, null);
+    assert.equal(buzzer.activeHigh, true);
+    assert.deepEqual(buzzer.patterns, BUZZER_DEFAULTS.patterns);
+  });
+
+  it("los patrones por defecto distinguen las tres categorías y empiezan y terminan con sonido", () => {
+    const { patterns } = BUZZER_DEFAULTS;
+    assert.deepEqual(Object.keys(patterns).sort(), ["accepted", "offline", "rejected"]);
+    for (const pattern of Object.values(patterns)) assert.equal(pattern.length % 2, 1);
+    assert.equal(patterns.accepted.length, 1);
+    assert.equal(patterns.rejected.length, 5);
+    assert.equal(patterns.offline.length, 1);
+    assert.ok(patterns.offline[0] > patterns.accepted[0] * 3, "el pitido de sin conexión es claramente más largo");
+  });
+
+  it("acepta un zumbador activado con solo la línea", () => {
+    const buzzer = buzzerOf({ enabled: true, line: 17 });
+    assert.equal(buzzer.enabled, true);
+    assert.equal(buzzer.line, 17);
+    assert.equal(buzzer.chip, null);
+  });
+
+  it("acepta chip, activeHigh y patrones parciales (el resto conserva el valor por defecto)", () => {
+    const buzzer = buzzerOf({
+      enabled: true, line: 4, chip: "gpiochip0", activeHigh: false, patterns: { offline: [1500] },
+    });
+    assert.equal(buzzer.chip, "gpiochip0");
+    assert.equal(buzzer.activeHigh, false);
+    assert.deepEqual(buzzer.patterns.offline, [1500]);
+    assert.deepEqual(buzzer.patterns.accepted, BUZZER_DEFAULTS.patterns.accepted);
+  });
+
+  it("normaliza el chip numérico y la ruta del dispositivo a gpiochipN", () => {
+    assert.equal(buzzerOf({ enabled: true, line: 4, chip: "4" }).chip, "gpiochip4");
+    assert.equal(buzzerOf({ enabled: true, line: 4, chip: "/dev/gpiochip3" }).chip, "gpiochip3");
+  });
+
+  it("un zumbador desactivado puede quedar a medio configurar", () => {
+    assert.equal(buzzerOf({ enabled: false }).line, null);
+  });
+
+  it("enabled sin line falla con un mensaje claro", () => {
+    const e = errorOf(() => loadConfig(writeConfig(valid({ buzzer: { enabled: true } }))));
+    assert.ok(e instanceof ConfigError);
+    assert.match(e.message, /buzzer\.line/);
+    assert.match(e.message, /obligatorio/);
+  });
+
+  for (const [name, buzzer, pattern] of [
+    ["buzzer que no es un objeto", "si", /"buzzer" debe ser un objeto/],
+    ["buzzer null", null, /"buzzer" debe ser un objeto/],
+    ["buzzer arreglo", [], /"buzzer" debe ser un objeto/],
+    ["campo desconocido", { enabled: false, volumen: 3 }, /Campos desconocidos en "buzzer": volumen/],
+    ["enabled no booleano", { enabled: "true" }, /buzzer\.enabled.*true o false/],
+    ["activeHigh no booleano", { activeHigh: 1 }, /buzzer\.activeHigh.*true o false/],
+    ["line negativa", { enabled: true, line: -1 }, /buzzer\.line.*entre 0 y 27/],
+    ["line fuera del header", { enabled: true, line: 28 }, /buzzer\.line.*entre 0 y 27/],
+    ["line decimal", { enabled: true, line: 1.5 }, /buzzer\.line.*entero/],
+    ["line como texto", { enabled: true, line: "17" }, /buzzer\.line.*entero/],
+    ["chip con inyección", { enabled: true, line: 4, chip: "gpiochip0; reboot" }, /buzzer\.chip/],
+    ["chip vacío", { enabled: true, line: 4, chip: "" }, /buzzer\.chip/],
+    ["chip que empieza con guion", { enabled: true, line: 4, chip: "-c" }, /buzzer\.chip/],
+    ["patrons no objeto", { patterns: [] }, /buzzer\.patterns.*objeto/],
+    ["patrón desconocido", { patterns: { fuerte: [100] } }, /Categorías desconocidas.*fuerte/],
+    ["patrón vacío", { patterns: { accepted: [] } }, /buzzer\.patterns\.accepted/],
+    ["patrón que termina en silencio", { patterns: { accepted: [100, 100] } }, /cantidad impar/],
+    ["duración no entera", { patterns: { accepted: [100.5] } }, /buzzer\.patterns\.accepted.*enteros/],
+    ["duración muy corta", { patterns: { accepted: [5] } }, /entre 20 y 5000/],
+    ["duración muy larga", { patterns: { accepted: [5001] } }, /entre 20 y 5000/],
+    ["demasiados pasos", { patterns: { rejected: new Array(11).fill(100) } }, /como máximo 9/],
+    ["patrón que dura demasiado", { patterns: { rejected: [5000, 5000, 5000, 5000, 5000] } }, /no puede durar más de 10000/],
+  ]) {
+    it(`rechaza: ${name}`, () => {
+      const e = errorOf(() => loadConfig(writeConfig(valid({ buzzer }))));
+      assert.ok(e instanceof ConfigError);
+      assert.match(e.message, pattern);
+    });
+  }
+
+  it("el zumbador no altera el redactado de la credencial", () => {
+    const config = loadConfig(writeConfig(valid({ buzzer: { enabled: true, line: 17 } })));
+    assert.ok(!JSON.stringify(config).includes(FAKE_DEVICE_TOKEN));
+    assert.equal(JSON.parse(JSON.stringify(config)).buzzer.line, 17);
+  });
+
+  it("config.example.json es una configuración válida con el zumbador activado", () => {
+    const example = fs.readFileSync(path.join(__dirname, "..", "config.example.json"), "utf8");
+    const { buzzer } = loadConfig(writeConfig(example));
+    assert.equal(buzzer.enabled, true);
+    assert.equal(buzzer.line, 17);
   });
 });

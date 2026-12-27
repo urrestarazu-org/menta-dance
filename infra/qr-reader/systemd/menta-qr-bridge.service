@@ -1,0 +1,79 @@
+# Puente del lector QR de la puerta (ADR-0050, issue #357).
+#
+# Instalar en /etc/systemd/system/menta-qr-bridge.service (ver README, seccion
+# "Instalacion en la Raspberry Pi"). Rutas que esta unidad espera:
+#   codigo:         /opt/menta-qr-reader            (copia de infra/qr-reader/)
+#   configuracion:  /etc/menta-qr-reader/config.json (modo 0600, dueno menta-qr)
+#   usuario:        menta-qr (sin shell, sin privilegios)
+#   Node:           /usr/bin/node (si esta en otra ruta, corregir ExecStart)
+#
+# Validar sin arrancar:  systemd-analyze verify /etc/systemd/system/menta-qr-bridge.service
+#
+# NO se usa PrivateDevices=yes: ocultaria /dev/input y /dev/gpiochip*. En su lugar
+# DevicePolicy=closed deja pasar solo los dispositivos listados en DeviceAllow.
+# No se usa MemoryDenyWriteExecute: el compilador JIT de V8 lo necesita.
+# No hay Wants=network-online.target: el puente avisa "sin conexion" por si mismo
+# y debe poder leer el lector aunque la red tarde en subir.
+
+[Unit]
+Description=Menta Dance - puente del lector QR de la puerta (GM65 a check-in)
+Documentation=https://github.com/urrestarazu-org/menta-dance/blob/develop/infra/qr-reader/README.md
+# Si el programa sale con error 5 veces en 5 minutos (p. ej. EACCES permanente
+# sobre /dev/input), systemd deja de reintentar: es una falla de instalacion que
+# hay que corregir. Luego: systemctl reset-failed menta-qr-bridge && systemctl start menta-qr-bridge
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=menta-qr
+Group=menta-qr
+# input: leer /dev/input/event* (el GM65 en modo teclado HID); gpio: /dev/gpiochip* (zumbador).
+SupplementaryGroups=input gpio
+ExecStart=/usr/bin/node /opt/menta-qr-reader/bin/qr-bridge.js --config /etc/menta-qr-reader/config.json
+WorkingDirectory=/opt/menta-qr-reader
+
+# El programa sale con 1 ante un error fatal del lector (por diseno): systemd lo
+# reinicia. 64 (opcion invalida) y 78 (configuracion invalida) no se reintentan:
+# repetirlos no los arregla.
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=64 78
+# SIGTERM apaga el zumbador y espera los check-in en curso (hasta ~11 s).
+TimeoutStopSec=20
+
+# Registro en journald: journalctl -u menta-qr-bridge -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=menta-qr-bridge
+
+# Endurecimiento conservador
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+# Dispositivos: solo los grupos de /proc/devices "input" y "gpiochip" (todos sus
+# nodos, tambien los que aparecen al reconectar el lector) mas los pseudo
+# dispositivos estandar (/dev/null, /dev/urandom...) que DevicePolicy=closed deja pasar.
+DevicePolicy=closed
+DeviceAllow=char-input rw
+DeviceAllow=char-gpiochip rw
+
+[Install]
+WantedBy=multi-user.target
