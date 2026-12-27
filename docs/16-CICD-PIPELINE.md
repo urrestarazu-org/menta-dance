@@ -257,6 +257,18 @@ CVE-2026-109908 (HIGH, validación de archivos de fuentes), y Alpine 3.23 ya pub
 1.1.10-r0. Frenó el PR `release/0.4.0` → `main` (#874) y se agregó al mismo `RUN`. Esa
 parte se quita cuando la imagen base traiga `libfontenc` 1.1.10-r0 o superior.
 
+**Agente OpenTelemetry en las imágenes (#591).** `Dockerfile.api` y `Dockerfile.bff` bajan el
+agente `opentelemetry-javaagent.jar` de la release `v2.34.0` de
+`open-telemetry/opentelemetry-java-instrumentation` en una etapa aparte (`otel-agent`), la
+verifican con `sha256sum -c` contra un SHA-256 fijado en el propio Dockerfile (si no coincide,
+falla el build) y la copian a `/app/otel/` de solo lectura. El jar queda dentro de la imagen y
+por eso entra en el escaneo de Trivy. Subir de versión es manual y en los dos Dockerfiles
+(`OTEL_AGENT_VERSION` y `OTEL_AGENT_SHA256`; el checksum sale del `digest` del asset en la
+release): Dependabot no ve esa descarga. El agente solo corre si el compose de producción define
+`JAVA_TOOL_OPTIONS`; ver el runbook del VPS, sección 2.16. El job `docker-compose-validation`
+exporta valores de mentira de `OTEL_EXPORTER_OTLP_ENDPOINT` y `OTEL_EXPORTER_OTLP_HEADERS`
+porque el compose de producción las exige.
+
 **Excepción:** `menta-api` y `menta-bff` pueden usar `latest` en los compose
 porque son imágenes que **se construyen localmente** y no se descargan de un
 registro. En producción se despliega el **digest inmutable** de la imagen
