@@ -23,9 +23,10 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
- * The temporary membership landing (#685), served at {@code /membresia} (#950), rendered through the real Thymeleaf templates, security chain and
- * layout. The tiers are the real ones from application.yml; the date is fixed by stubbing the use case, so the
- * table of any day can be checked. Pay links are fake {@code pay.example.test} ones.
+ * The temporary membership landing (#685), served at {@code /membresia} (#950), rendered through the real
+ * Thymeleaf templates, security chain and layout. The tiers are the real ones from application.yml; the date is
+ * fixed by stubbing the use case, so the table of any day can be checked. Pay links are fake
+ * {@code pay.example.test} ones.
  */
 @DisplayName("Membership landing Integration Tests")
 @TestPropertySource(properties = {

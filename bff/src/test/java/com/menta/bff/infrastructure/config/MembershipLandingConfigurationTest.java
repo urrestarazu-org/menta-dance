@@ -27,8 +27,8 @@ import org.springframework.context.annotation.Import;
 
 /**
  * The temporary membership landing (#685, #950) is always on: it has no switch, and it refuses to start without
- * a working https pay link for every tier in force. The tiers are the ones of the membership document, bound from the real
- * {@code application.yml}; the pay links come from the environment variables the runbook documents.
+ * a working https pay link for every tier in force. The tiers are the ones of the membership document, bound from
+ * the real {@code application.yml}; the pay links come from the environment variables the runbook documents.
  */
 @DisplayName("Membership landing configuration")
 @ExtendWith(OutputCaptureExtension.class)
