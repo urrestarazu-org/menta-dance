@@ -148,6 +148,7 @@ que ninguna vista usa todavía.
 | `.badge` + `.badge-success` / `-warning` / `-danger` / `-neutral` | Etiqueta de estado; el texto siempre lleva el significado, no solo el color. |
 | `.container-page` | Ancho máximo y gutter horizontal de la página. |
 | `.alert` + `.alert-error` / `-success` / `-info` | Mensaje en bloque; `role="alert"` para errores, `role="status"` para el resto. |
+| `.password-toggle` | Botón de texto «Mostrar contraseña» / «Ocultar contraseña» (#935); se usa a través del fragmento `passwordToggle`. Se dibuja como enlace (`brand-action` sobre blanco), con 44 px de alto para el toque y el foco global `:focus-visible`. `.password-toggle[hidden]` lo oculta: sin esa regla el `display` de la clase le ganaría al atributo `hidden`. |
 | `.error-summary` (+ `-title`, `-list`) | Resumen de errores de un formulario con errores de campo; se usa a través del fragmento `errorSummary`. Tiene `tabindex="-1"` y su propio contorno de foco. |
 | `.btn-sm`, `.btn-ghost`, `.btn-ghost-danger`, `.btn-dashed` | Tamaño chico y variantes de botón (#849), siempre junto a `.btn`: `btn-sm` para acciones de una fila, `btn-ghost` (solo texto, relleno suave al pasar el mouse), `btn-ghost-danger` (texto rojo `feedback-error`, para "Borrar") y `btn-dashed` (caja punteada "Crear ..."). El texto nombra la acción; el color solo la refuerza. |
 | `.badge-dot`, `.badge-icon` | Con `.badge` y un `badge-*`: un punto o un ícono antes del texto. Se usan a través de los fragmentos `dotBadge` e `iconBadge`. |
@@ -199,6 +200,7 @@ Tokens de feedback (contraste AA sobre su superficie): `feedback-error`,
 | `field` | `id, label, type, name, autocomplete, value, hint, autofocus, errors` | `value`, `hint` y `errors` pueden ser `null`; `errors` es una lista (`${#fields.errors('email')}`). Enlaza hint/errores con `aria-describedby`. |
 | `alert` | `kind, message` | `kind`: `error`, `success` o `info`. |
 | `errorSummary` | `fields` | Resumen de errores (WCAG 3.3.1, 3.3.3). Se llama dentro del `<form th:object>`, después del `<h1>`. `fields` es un mapa ordenado `campo con error → id del input`, en el orden de los inputs: `${ {'email':'email', 'passwordConfirmed':'passwordConfirmation'} }`. No muestra nada sin errores. No es una región viva. Carga `/js/error-summary.js` (con hash de contenido), que mueve el foco al resumen. Con errores, el primer campo pasa `${!#fields.hasErrors('*')}` como `autofocus`. |
+| `passwordToggle` | `controls` | Botón «Mostrar contraseña» / «Ocultar contraseña» (#935; WCAG 1.3.1, 2.1.1, 4.1.2, 4.1.3). `controls` es el `id` del `<input>` de contraseña, o varios separados por espacios (van a `aria-controls` y el script los alterna juntos). Se pone justo después del campo o junto a los otros enlaces del formulario; no dibuja ningún `<input>`, así que nunca lleva un valor. Ver "Botón «Mostrar contraseña»" más abajo. |
 | `limitedTextareaField` | `id, label, name, value, rows, maxlength, hint, errors` | Como `textareaField`, con `maxlength` en el navegador para textos que el servidor también acota (#370). |
 | `optionalSelectField` | `id, label, name, options, selected, placeholder, hint, errors` | Como `selectField`, pero el `<select>` no es `required`: la opción vacía (`placeholder`) es una respuesta válida (#367, "Yo (administrador)"). `selectField` y esta comparten `selectFieldBase(..., required)`. |
 | `checkboxField` | `id, label, name, checked, hint, errors` | Una casilla con su `<label for>`; `checked` es un booleano, `hint` y `errors` pueden ser `null` y se enlazan con `aria-describedby` (#367, "Curso premium"). |
@@ -216,6 +218,42 @@ Tokens de feedback (contraste AA sobre su superficie): `feedback-error`,
 ```
 
 Los tests que recorren enlaces ignoran los anchors internos (`#main`) del skip link.
+
+### Botón «Mostrar contraseña» (#935)
+
+Fragmento `components :: passwordToggle(controls)` más `static/js/password-toggle.js`. Hoy solo lo usa `login.html`
+(`passwordToggle('password')`, entre el campo y el enlace «¿Olvidaste tu contraseña?»).
+
+- **Qué dibuja**: un `<button type="button" hidden data-password-toggle aria-controls="…">` con el texto «Mostrar contraseña»,
+  una región `role="status"` vacía y solo para lectores de pantalla (`sr-only`), y `<script src="/js/password-toggle.js" defer>`
+  (misma URL con hash de contenido que el resto de `/js/**`, un archivo del mismo origen: cumple `script-src 'self'`, sin
+  script en línea). Todos los textos (las dos etiquetas y los dos avisos) salen de atributos `data-*` de la plantilla; el
+  script no tiene texto propio.
+- **Mejora progresiva**: el servidor lo entrega con `hidden`; solo el script lo muestra. Sin JavaScript, o si el archivo no
+  carga, no aparece y el campo funciona igual que antes.
+- **Qué hace el script**: al hacer clic cambia el `type` de los `<input>` listados en `aria-controls` entre `password` y `text`,
+  cambia el texto del botón (su nombre accesible) y escribe «Contraseña visible» / «Contraseña oculta» en la región de estado;
+  nunca mueve el foco. Vuelve a ocultar la contraseña al enviar el formulario (`submit`) y en `pagehide` / `pageshow` (así no
+  queda a la vista al volver con el historial ni en la copia del *bfcache*). No lee, copia, guarda ni envía el valor, y no toca
+  `autocomplete`. Con la contraseña visible agrega `autocapitalize="none"`, `autocorrect="off"` y `spellcheck="false"` para que
+  el teclado no la «corrija».
+- **Sin `aria-pressed`**: el nombre del botón cambia con el estado, y un botón que cambia de nombre **y** de estado presionado se
+  anuncia mal («Ocultar contraseña, presionado»). Es la alternativa «equivalente» que pide el issue.
+- **El servidor nunca escribe la contraseña**: el campo se renderiza con `value=""`, también al volver con error (Spring
+  Security redirige a `/login?error`).
+- **Decisión sobre las otras pantallas** (registro, activación, restablecimiento): en esta tarea **solo el login**. Los tres
+  formularios tienen un par de campos de contraseña nueva (`password` y `passwordConfirmation`) y un solo botón que muestre
+  uno y no el otro dejaría la confirmación a ciegas, así que ahí debe aplicarse con **los dos `id` juntos**:
+  `passwordToggle('password passwordConfirmation')`. Eso, y el texto en plural, se decidirán en el issue de seguimiento junto con
+  la prueba en navegador de cada formulario; hasta entonces no se aplicó a ninguno (en `activate.html` el campo solo existe si
+  `passwordRequired`).
+- **Una vez por página**: el script ignora los botones que ya inicializó, pero lo normal es un solo `passwordToggle` por
+  formulario.
+- **Gestores de contraseñas**: el `type` vuelve a `password` en `submit`, y el campo conserva `id`, `name` y
+  `autocomplete="current-password"`. No se probó con ningún gestor de contraseñas real.
+- **Pruebas**: `PasswordToggleIntegrationTest` (HTML renderizado, atributos accesibles, `hidden` por defecto, script externo con
+  hash y sin cadenas de red ni almacenamiento), `StylesheetContrastTest` (contraste y regla `[hidden]`) y, escritos pero **no
+  ejecutados** localmente, tres recorridos de Playwright en `bff/e2e-a11y/tests/journeys.spec.js`.
 
 ## Área de gestión (`/gestion`)
 

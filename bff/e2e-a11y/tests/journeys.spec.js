@@ -64,9 +64,48 @@ test.describe('authentication pages', () => {
     // Unknown account on purpose: never lock or rate-limit a real demo user.
     await page.getByLabel('Email', { exact: true }).fill('no-such-user@example.invalid');
     await page.getByLabel('Contraseña', { exact: true }).fill('Wrong-password-1');
+    // Reveal the password before submitting: the re-rendered page must show it hidden again (#935).
+    await page.getByRole('button', { name: 'Mostrar contraseña' }).click();
+    await expect(page.getByLabel('Contraseña', { exact: true })).toHaveAttribute('type', 'text');
     await page.getByRole('button', { name: 'Iniciar Sesión' }).click();
     await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByLabel('Contraseña', { exact: true })).toHaveAttribute('type', 'password');
+    await expect(page.getByLabel('Contraseña', { exact: true })).toHaveValue('');
     await expectNoBlockingViolations(page, 'login error');
+  });
+
+  test('login password toggle works with the keyboard and keeps focus on the button', async ({ page }) => {
+    await page.goto('/login');
+    const password = page.getByLabel('Contraseña', { exact: true });
+    const toggle = page.getByRole('button', { name: 'Mostrar contraseña' });
+    // Fake value: nothing is submitted in this test.
+    await password.fill('Fake-password-1');
+    await expect(password).toHaveAttribute('type', 'password');
+    await expect(password).toHaveAttribute('autocomplete', 'current-password');
+
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(password).toHaveAttribute('type', 'text');
+    await expect(password).toHaveValue('Fake-password-1');
+    // The name flips with the state, focus stays on the button and the state goes to the status region.
+    const hide = page.getByRole('button', { name: 'Ocultar contraseña' });
+    await expect(hide).toBeFocused();
+    await expect(page.getByRole('status').filter({ hasText: 'Contraseña visible' })).toHaveCount(1);
+    await expectNoBlockingViolations(page, 'login password visible');
+
+    await page.keyboard.press('Space');
+    await expect(password).toHaveAttribute('type', 'password');
+    await expect(page.getByRole('button', { name: 'Mostrar contraseña' })).toBeFocused();
+    await expect(page.getByRole('status').filter({ hasText: 'Contraseña oculta' })).toHaveCount(1);
+  });
+
+  test('login password toggle is not offered without JavaScript', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto('/login');
+    await expect(page.getByLabel('Contraseña', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /contraseña/i })).toHaveCount(0);
+    await context.close();
   });
 
   test('register', async ({ page }) => {

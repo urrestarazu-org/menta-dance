@@ -176,6 +176,20 @@
   }
 
   /*
+   * «Mostrar contraseña» toggle (#935), used through the passwordToggle fragment. A text button drawn like a
+   * link: brand-action on white (same pair as the links), 44 px tall for touch (WCAG 2.5.5 level AAA, well
+   * above the 24 px of 2.5.8), focus ring from the global :focus-visible rule. It ships with the `hidden`
+   * attribute and the script reveals it; `display` from the class would otherwise win over [hidden].
+   */
+  .password-toggle {
+    @apply inline-flex min-h-11 items-center px-1 text-sm font-medium text-brand-action underline underline-offset-2 hover:text-brand-deep;
+  }
+
+  .password-toggle[hidden] {
+    @apply hidden;
+  }
+
+  /*
    * Error summary of a form with field errors (WCAG 3.3.1, 3.3.3): error text and links on the error
    * surface (7.45:1), border against the white card well over 3:1. It is focused by script (or by a
    * link back to it), where :focus-visible does not reliably match, so its focus ring is explicit.
