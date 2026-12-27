@@ -235,6 +235,19 @@ class StylesheetContrastTest {
     }
 
     @Test
+    @DisplayName("el botón «Mostrar contraseña» (#935) llega a 4,5:1 sobre la tarjeta blanca y [hidden] lo oculta")
+    void passwordToggleReachesAaAndHonoursHidden() {
+        int[] card = token("white");
+
+        assertThat(contrast(colorOf(".password-toggle", "color", card), card)).as("rest")
+                .isGreaterThanOrEqualTo(TEXT_MINIMUM);
+        assertThat(contrast(colorOf(".password-toggle:hover", "color", card), card)).as("hover")
+                .isGreaterThanOrEqualTo(TEXT_MINIMUM);
+        // The class sets display:inline-flex: without this rule the hidden attribute would not hide the button.
+        assertThat(declarations(".password-toggle[hidden]").orElse("")).contains("display:none");
+    }
+
+    @Test
     @DisplayName("el módulo seleccionado se distingue con un borde oscuro de 3:1 sobre la tarjeta blanca")
     void selectedCardBorderIsVisible() {
         int[] border = colorOf(".card-item-selected", "border-color", token("white"));
