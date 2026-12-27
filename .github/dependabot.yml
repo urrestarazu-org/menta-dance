@@ -66,7 +66,8 @@ updates:
         update-types:
           - minor
           - patch
-    # These are tied to a Spring Boot generation, not to a Dependabot cadence (#426).
+    # Held back on purpose; each entry says why. Most are tied to a Spring Boot generation, not to a
+    # Dependabot cadence (#426).
     ignore:
       # Pinned in build.gradle.kts to the Jupiter version managed by Spring Boot's BOM;
       # moving only the platform breaks that alignment. Revisit with the Boot migration.
@@ -84,6 +85,15 @@ updates:
       - dependency-name: "org.springframework.boot"
         update-types:
           - "version-update:semver-major"
+      # Kotlin 2.5 breaks the Android build: Hilt 2.61 reads Kotlin metadata only up to 2.4
+      # ("Provided Metadata instance has version 2.5.0, while maximum supported version is 2.4.0",
+      # failed PR #940; see #945 and #425). The trailing dot is intentional: "org.jetbrains.kotlin*"
+      # would also match org.jetbrains.kotlinx:* (coroutines, serialization), which are fine.
+      # Kotlin 2.4.x patches, Hilt and KSP keep flowing. Remove this entry once a Hilt release
+      # supports Kotlin 2.5 metadata.
+      - dependency-name: "org.jetbrains.kotlin.*"
+        update-types:
+          - "version-update:semver-minor"
 
   # buildSrc is an included build with its own build.gradle.kts, so Dependabot
   # does not see it from the root directory.
