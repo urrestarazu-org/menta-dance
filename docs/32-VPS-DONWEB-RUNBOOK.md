@@ -974,6 +974,73 @@ No se usa `/gestion/usuarios/nuevo` (#378): crea solo cuentas de personal (no al
 - **Cursos virtuales y suscripción:** `Unpublish Course` (o `Delete Course`) y `Cancel Subscription (Admin)` de Bruno.
 - **Volver al estado anterior completo:** restaurar el backup anotado en los requisitos ("Restaurar un backup", 2.10). Se pierde todo lo que se escribió en la base después de ese backup, también lo real. Para volver a la versión anterior de la aplicación, el rollback de 2.10.
 
+### 2.16 Telemetría de producción en Grafana Cloud (#591)
+
+Con 4 GB de RAM no caben `otel-collector`, Loki ni Grafana en el VPS (el compose de producción no los define, y `docker-compose-validation` del CI falla si aparecen). Las trazas y los logs de la API y el BFF van por OTLP directo a Grafana Cloud (plan gratuito, stack `urrestarazualejandro`, región `sa-east-1`). Decisión de arquitectura en ADR-0013, nota «Producción».
+
+**Cómo está armado.**
+
+- **Agente en la imagen.** `Dockerfile.api` y `Dockerfile.bff` descargan el agente OpenTelemetry Java `v2.34.0` (release estable de `open-telemetry/opentelemetry-java-instrumentation`) en una etapa aparte, verifican su SHA-256 (`da44154c…555d`; el build falla si no coincide) y lo copian a `/app/otel/opentelemetry-javaagent.jar`, de solo lectura y con dueño `root`. No cambia ninguna dependencia de Gradle ni código de la aplicación. Para subir de versión: cambiar `OTEL_AGENT_VERSION` y `OTEL_AGENT_SHA256` en **los dos** Dockerfiles (el checksum sale del `digest` del asset `opentelemetry-javaagent.jar` en la página del release o de `gh api repos/open-telemetry/opentelemetry-java-instrumentation/releases/latest`).
+- **Solo se activa en producción.** El agente corre únicamente si `JAVA_TOOL_OPTIONS=-javaagent:/app/otel/opentelemetry-javaagent.jar`, y esa variable la pone `docker-compose.prod.yml`. El compose local, `bootRun` y `docker run` de la imagen no cambian.
+- **Configuración.** Solo variables `OTEL_*` estándar, en el compose: `OTEL_SERVICE_NAME` (`menta-dance-api` y `menta-dance-bff`), `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=none` y `deployment.environment=production`. Las dos que dependen del stack, `OTEL_EXPORTER_OTLP_ENDPOINT` y `OTEL_EXPORTER_OTLP_HEADERS`, salen de `/opt/menta/.env` y son obligatorias: sin ellas `docker compose` se niega a arrancar (también `deploy.sh`, en el `compose pull`, antes de tocar los contenedores).
+
+**Límites del plan gratuito** (de https://grafana.com/pricing/, leída el 2026-12-27; el plan puede cambiar, revisar la página antes de confiar en estos números): logs 50 GB al mes con retención de **14 días**; trazas 50 GB al mes con retención de **14 días**; métricas 10 000 series activas con 14 días (no se envían: `OTEL_METRICS_EXPORTER=none`); 3 usuarios activos de visualización por mes. La retención de 14 días es menor que los 90 días de ADR-0013: queda anotada como excepción en el ADR.
+
+**Crear el token y cargarlo en el VPS.**
+
+1. En Grafana Cloud, crear una *access policy* nueva (Cloud Portal → Access Policies, o Administration → Cloud access policies del stack) con **solo** los scopes `logs:write` y `traces:write` (no `metrics:write`, no lectura) y generar un token con vencimiento. El nombre de los scopes figura en https://grafana.com/docs/grafana-cloud/security-and-account-management/authentication-and-permissions/access-policies/.
+2. El valor del header es `Authorization=Basic <base64 de "<instanceID>:<token>">`; el `instanceID` y el endpoint exacto salen del mosaico «OpenTelemetry» del stack (para `sa-east-1`: `https://otlp-gateway-prod-sa-east-1.grafana.net/otlp`). Armar el base64 en una terminal local sin dejar el token en el historial (por ejemplo con `read -rs` y `printf`), nunca en un chat, ticket, commit ni captura de pantalla.
+3. En el VPS, con la copia previa que pide «Aplicar un cambio de `.env`» (2.9), agregar a `/opt/menta/.env` (permisos `600`) las dos variables de `production.env.example` (`OTEL_EXPORTER_OTLP_ENDPOINT` y `OTEL_EXPORTER_OTLP_HEADERS`); el header va **entre comillas dobles** porque lleva un espacio. Aplicar con el re-despliegue de esa misma sección, que además descarga las imágenes con el agente.
+4. Comprobar sin imprimir el secreto: `docker exec menta-api printenv OTEL_EXPORTER_OTLP_ENDPOINT` y, del header, solo que no esté vacío (`docker exec menta-api sh -c 'test -n "$OTEL_EXPORTER_OTLP_HEADERS" && echo ok'`). En `docker logs menta-api` debe aparecer `opentelemetry-javaagent - version: 2.34.0`.
+5. Si el token se filtra: revocarlo en Grafana Cloud, crear otro y repetir el paso 3.
+
+**Muestreo.** `OTEL_TRACES_SAMPLER=parentbased_traceidratio` con `OTEL_TRACES_SAMPLER_ARG` (por defecto `0.1`: el 10 % de las trazas). Para cambiarlo, agregar `OTEL_TRACES_SAMPLER_ARG=<0 a 1>` al `.env` y re-desplegar (el valor se lee al arrancar la JVM). `1` envía todas (útil para la defensa o una prueba); `0` no envía trazas. El muestreo de «parent based» respeta la decisión del servicio que originó la petición: el BFF decide y la API sigue su decisión, así que una traza sale completa o no sale. Los logs no se muestrean y cuentan contra los 50 GB: si la cuota se acerca, bajar el nivel de log con `LOGGING_LEVEL_COM_MENTA=INFO` y `LOGGING_LEVEL_ORG_HIBERNATE_SQL=INFO` (hoy `application.yml` los deja en `DEBUG` y el agente exporta todo lo que Logback emite).
+
+**Cómo verificar** (una petición en producción aparece como traza y sus logs se encuentran):
+
+1. Para la prueba, dejar `OTEL_TRACES_SAMPLER_ARG=1`; hacer una petición real, por ejemplo `curl -fsS https://mentadance.com/classes -o /dev/null`.
+2. En Grafana → Explore → fuente de trazas del stack (Tempo): buscar `service.name = menta-dance-bff`; la traza debe mostrar el span del BFF y, debajo, el de la API cuando la página la consulta (las dos con el mismo `trace_id`; el agente propaga `traceparent` solo).
+3. En Explore → fuente de logs (Loki): `{service_name="menta-dance-api"} | trace_id="<id de la traza>"`. Los logs de una petición llevan el `trace_id` y el `span_id` de su traza (el agente los agrega a cada registro) y la vista de la traza enlaza a ellos. Los nombres de las fuentes de datos y de las etiquetas (`service_name`) son los habituales de Grafana Cloud y **no se probaron contra el stack real**: ajustar al verlo.
+4. **No hay `correlationId` en el código.** ADR-0013 lo menciona, pero ningún filtro lo genera ni lo pone en el MDC (se comprobó con una búsqueda en `api/` y `bff/`; el único `correlationId` es una columna de pagos). Hasta que exista, el hilo que une un log con su petición es el `trace_id`. Si se implementa el `correlationId`, el agente solo lo exporta si se lo pide: `OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_MDC_ATTRIBUTES_INCLUDED=correlationId`.
+5. Al terminar, volver `OTEL_TRACES_SAMPLER_ARG` a su valor normal.
+
+**Qué llega a Grafana Cloud y qué se redacta** (ADR-0013, #501). Comprobado el 2026-12-27 con el agente `2.34.0` real contra un servidor y un cliente HTTP de prueba:
+
+| Dato | ¿Sale? | Detalle |
+|---|---|---|
+| Encabezados HTTP (`Authorization`, `Cookie`, `X-Refresh-Token`) | No | El agente solo captura los que se listan en `OTEL_INSTRUMENTATION_HTTP_{CLIENT,SERVER}_CAPTURE_{REQUEST,RESPONSE}_HEADERS`; no están definidas. En la prueba no apareció ningún encabezado en los spans. |
+| Cuerpos de petición y respuesta (contraseñas, tokens de `POST`) | No | El agente no captura cuerpos. |
+| Parámetros de la URL (`url.query`, `url.full`) | Sí, con valores | Por defecto el agente solo reemplaza por `REDACTED` los de `AWSAccessKeyId`, `Signature`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `sig` y `X-Goog-Signature`. El compose agrega `token` con `OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS` (la lista reemplaza a la de fábrica, por eso repite las de fábrica). Cubre `GET /api/v1/billing/payments/{id}/proof?token=…` (en el span del servidor de la API y en el de cliente del BFF). |
+| **Ruta de la URL con un token** | **Sí, sin redactar** | Ver «Brecha conocida» abajo. |
+| Logs | Sí | Cuerpo del mensaje de Logback tal como lo emite la aplicación. La API ya redacta la ruta de activación en su log (`ActivationRequestLoggingFilter`, `/api/v1/auth/activate/[REDACTED]`). No se exportan atributos del MDC ni del contexto de Logback salvo que se pidan. |
+
+**Brecha conocida (sin cerrar): tokens en la ruta.** Los atributos de URL de los spans llevan la ruta completa y el agente **no documenta ninguna opción de variables de entorno para redactar rutas** (la redacción de «sensitive query parameters» alcanza solo a la consulta; `url_template_rules` de los clientes HTTP existe solo en la configuración declarativa y no quita `url.full`). Salen entonces, en claro: `GET /activar/{token}` (BFF, `url.path` del span del servidor), `GET /restablecer-contrasena/{token}` (BFF), `GET /api/v1/auth/activate/{token}` (API, `url.path`; y el span de cliente del BFF hacia la API, `url.full`). El nombre del span sí usa la ruta con plantilla (`GET /activar/{token}`). Mitigaciones que quedan fuera de este cambio, a decidir por el dueño del proyecto: (a) aceptar el riesgo: los tokens de activación duran 24 h y los de restablecimiento 1 h (`application.yml`), se consumen al usarse, los datos se borran a los 14 días y el acceso al stack está restringido (siguiente tabla); (b) una extensión del agente (`OTEL_JAVAAGENT_EXTENSIONS`, un jar con un procesador de spans que reescriba `url.path` y `url.full`), que es código nuevo y exige su propio issue; (c) un colector (Grafana Alloy) en el VPS con un procesador de atributos, que consume memoria que hoy no sobra. Fuentes: `docs/declarative-configuration-example.yaml` y `metadata.yaml` del agente `v2.34.0` en https://github.com/open-telemetry/opentelemetry-java-instrumentation, y https://opentelemetry.io/docs/zero-code/java/agent/instrumentation/http/ (solo documenta la captura de encabezados).
+
+**Control de acceso al stack de Grafana Cloud** (plantilla para que el dueño la complete; #591). Principios: sin acceso anónimo (el stack no tiene `GF_AUTH_ANONYMOUS_ENABLED`; no se activa ningún *public dashboard* ni *snapshot* público), mínimo privilegio y autenticación de dos factores para toda cuenta con rol de administrador.
+
+| Persona | Cuenta | Rol en el stack | Por qué lo necesita | 2FA | Fecha de alta |
+|---|---|---|---|---|---|
+| _(dueño)_ | _(a completar)_ | Admin | Administra el stack y los tokens | Sí, obligatoria | |
+| _(quien opera)_ | _(a completar)_ | Editor | Arma dashboards y consulta | Sí | |
+| _(tribunal/demo)_ | _(a completar)_ | Viewer | Solo ve el dashboard de la defensa | Recomendada | |
+
+Revisión: al terminar la defensa y cada trimestre, quitar las cuentas que ya no hacen falta. Los datos de producción (que pueden incluir rutas con tokens aún vigentes, ver «Brecha conocida») no se comparten con nadie fuera de esta lista.
+
+**Reglas de logs de producción que conviene saber.** `com.menta` y `org.hibernate.SQL` están en `DEBUG` en `application.yml`: con el agente todo eso viaja a Grafana (volumen y cuota). Se cambia con las variables `LOGGING_LEVEL_*` de arriba, sin tocar código.
+
+**Memoria y arranque** (medidos el 2026-12-27 con las imágenes reales, MySQL 8.4.11 y Redis de prueba en Docker de un equipo de desarrollo, con `--memory` igual al `mem_limit` del compose, la aplicación inactiva más 20 consultas a `/actuator/health`, **una sola corrida por caso** y el endpoint OTLP inalcanzable; no son los números del VPS ni de una carga real):
+
+| Servicio | Sin agente | Con agente | Diferencia |
+|---|---|---|---|
+| API (`mem_limit` 1 GB) | 408 MiB, arranque 10,2 s | 520 MiB, arranque 15,2 s | +112 MiB, +5 s |
+| BFF (`mem_limit` 768 MB) | 257 MiB, arranque 5,4 s | 363 MiB, arranque 8,5 s | +106 MiB, +3 s |
+
+El agente suma unos 110 MiB por JVM en reposo y 8 hilos más. Con `MaxRAMPercentage=75` el heap puede llegar a 768 MiB en la API (1 GB) y 576 MiB en el BFF, así que bajo carga la API queda con unos 250 MiB para todo lo demás (metaspace, código, hilos, agente): es ajustado. **No se subieron los límites** (la suma de `mem_limit` ya es 3,05 GB de 4 GB y el servidor usa swap). Antes de activarlo en el VPS: medir con `docker stats` durante el primer día y, si `docker inspect --format '{{.State.OOMKilled}}' menta-api` da `true`, bajar el heap con `API_JAVA_OPTS`/`BFF_JAVA_OPTS` (por ejemplo `-XX:MaxRAMPercentage=65.0`) antes que subir el límite. Además de la memoria, el exportador de trazas y de logs consume algo de CPU y red; con el muestreo en 0,1 es poco, pero **no se midió** bajo carga.
+
+**Rollback.** Con el compose nuevo, volver a una imagen anterior a este cambio (sin `/app/otel/`) hace que la JVM no arranque (`Error opening zip file or JAR manifest missing`), porque `JAVA_TOOL_OPTIONS` apunta a un jar que no existe. Para ese rollback, quitar temporalmente las líneas `JAVA_TOOL_OPTIONS` de `api` y `bff` en `/opt/menta/stack/prod/docker-compose.prod.yml` (o restaurar el compose anterior) antes de correr `deploy.sh`. Una vez que el digest anterior ya incluye el agente, el rollback es normal.
+
+**Qué no levanta producción.** `infra/docker/nginx/docker-compose.yml` (con `otel-collector`, Loki y un Grafana de acceso anónimo como `Viewer`, sin `profiles`) es el compose de desarrollo y CI: `release.yml` solo envía al VPS `infra/docker/prod` y `infra/docker/nginx/conf/conf.d` (el `tar` de «Contrato con `deploy.sh`»), `deploy.sh` usa `--file` con el compose de producción y `--remove-orphans`, y ese compose no usa `include` ni `extends`. El CI además falla si `otel-collector`, `loki`, `grafana` o `mailpit` aparecen como servicios del compose de producción.
+
 ### Decisiones diferidas
 
 - **SSH con `root` y contraseña** (descartado por ahora, decisión del operador del 2026-10-16): sigue permitido. Endurecerlo (solo clave, sin `root`, puerto 22 cerrado en `sshd`) se descarta porque un error de configuración puede dejar al operador sin acceso al servidor, y el beneficio para esta demo no lo justifica. La defensa es fail2ban y el firewall del panel, que bloquea el 22. Si se retoma: en `/etc/ssh/sshd_config.d/` hay `custom.conf` (`PermitRootLogin yes`) y `80-step.conf` (origen desconocido, parece Smallstep); SSH arranca por socket de systemd (`ssh.socket`), así que cerrar el 22 se hace ahí y no en `sshd_config`. Antes de cambiar nada, confirmar el acceso con clave de `mentaadmin` desde otra terminal y mantener abierta la sesión actual.
