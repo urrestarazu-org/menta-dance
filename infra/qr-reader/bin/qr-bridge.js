@@ -4,14 +4,17 @@ const { loadConfig, ConfigError } = require("../src/config");
 const { createLogger } = require("../src/logger");
 const { createCheckInClient } = require("../src/client");
 const { createBridge } = require("../src/bridge");
-const { createLogNotifier } = require("../src/notifier");
+const { createLogNotifier, createCompositeNotifier } = require("../src/notifier");
+const { createBuzzer, createProcessRunner } = require("../src/buzzer");
 const { GM65Reader } = require("../lib/reader");
 
 /**
  * Entry point of the door bridge (ADR-0050): GM65 reader -> check-in API.
  *
  * Thin wiring only; everything with logic lives in `src/` and is unit-tested
- * without hardware. The buzzer and the systemd unit arrive in the next PR.
+ * without hardware. With `buzzer.enabled` the door also gets a sound per
+ * outcome (GPIO buzzer through libgpiod's CLI); a buzzer problem is logged and
+ * never affects the check-in. The systemd unit is in `systemd/`.
  *
  * Exit codes: 0 clean shutdown, 1 fatal reader/runtime error,
  * 64 invalid command line, 78 invalid configuration.
@@ -73,9 +76,13 @@ function main(argv = process.argv.slice(2), env = process.env) {
   // The token never reaches stdout/stderr: the logger scrubs it from every line.
   const logger = createLogger({ redact: config.redact });
   const client = createCheckInClient({ config });
+  const buzzer = config.buzzer.enabled
+    ? createBuzzer({ config: config.buzzer, runner: createProcessRunner(), logger })
+    : null;
+  const logNotifier = createLogNotifier(logger);
   const bridge = createBridge({
     client,
-    notifier: createLogNotifier(logger),
+    notifier: buzzer ? createCompositeNotifier([logNotifier, buzzer], logger) : logNotifier,
     logger,
     duplicateWindowMs: config.duplicateWindowMs,
   });
@@ -116,6 +123,8 @@ function main(argv = process.argv.slice(2), env = process.env) {
     const grace = new Promise((resolve) => { graceTimer = setTimeout(resolve, graceMs); });
     await Promise.race([Promise.allSettled([...pending]), grace]);
     clearTimeout(graceTimer);
+    // Leave the pin released (buzzer silent) before exiting.
+    if (buzzer) await buzzer.close();
     process.exit(code);
   }
 
@@ -135,8 +144,11 @@ function main(argv = process.argv.slice(2), env = process.env) {
     deviceId: config.deviceId,
     api: config.apiBaseUrl,
     devicePath: config.devicePath || "auto",
+    buzzer: config.buzzer.enabled ? `gpio${config.buzzer.line}` : "off",
     node: process.version,
   });
+  // Check the GPIO tools now so a missing package or permission shows up at boot, not at the first scan.
+  if (buzzer) buzzer.init();
   reader.start();
   return undefined;
 }

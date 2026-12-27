@@ -1,7 +1,7 @@
 # ADR-0050: Lector QR de la puerta con una Raspberry Pi y un módulo GM65
 
-**Estado:** Propuesto
-**Fecha:** 2026-12-04
+**Estado:** Aceptado (propuesto el 2026-12-04; ver «Aceptación e implementación (#357)»)
+**Fecha:** 2026-12-27
 **Decisores:** Arquitectura y equipo de Physical
 
 ## Contexto y Problema
@@ -111,8 +111,10 @@ en el celular del alumno con los endpoints que ya hay.
 El diseño es:
 
 1. **Lectura.** El programa lee cada escaneo del GM65 (que entrega el texto leído terminado en Enter,
-   como un teclado USB, o por puerto serie virtual) y toma la cadena tal cual.
-2. **Sesión.** Si la cadena empieza con `qr:`, el `sessionId` es su segundo segmento. El programa no
+   como un teclado USB, o por puerto serie virtual) y toma la cadena tal cual. Se implementó el modo
+   teclado HID (`/dev/input/event*`); el puerto serie no se usa.
+2. **Sesión.** El QR es `qr:` más cuatro segmentos (`<studentId>:<sessionId>:<jti>:<exp>`, con
+   `studentId` y `sessionId` UUID). Si la cadena empieza con `qr:`, el `sessionId` es su segundo segmento. El programa no
    verifica ni interpreta nada más del QR: lo reenvía completo en `qrCredentials`. El servidor ya exige
    que el `sessionId` de la ruta coincida con el del QR, y sigue validando la ventana horaria, el
    cupo y la firma.
@@ -122,20 +124,26 @@ El diseño es:
 4. **Respuestas.** `201` (ingreso registrado) y `200` (ya registrado, replay idempotente) se avisan
    como **aceptados**. Cualquier otro resultado es un **rechazo**, y se traduce por su `code`
    (`CAPACITY_ASSIGNMENT_REQUIRED`, `INVALID_QR_CREDENTIAL`, `EXPIRED_QR_CREDENTIAL`,
-   `OUTSIDE_CHECK_IN_WINDOW`, `SESSION_CANCELLED`, `INVALID_DEVICE_TOKEN`, `DEVICE_REVOKED`,
-   `DEVICE_EXPIRED`) a un mensaje en español en el registro del sistema. `409 ALREADY_PROCESSING` se
-   reintenta una vez tras una espera corta; `429` y `503` respetan `Retry-After`. Los topes de
-   ADR-0044 (60 pedidos por minuto por `deviceId`) son suficientes para un lector de puerta.
+   `OUTSIDE_CHECK_IN_WINDOW`, `SESSION_CANCELLED`, `SESSION_NOT_FOUND`, `INVALID_REQUEST`,
+   `INVALID_DEVICE_TOKEN`, `DEVICE_REVOKED`, `DEVICE_EXPIRED`) a un mensaje en español en el registro
+   del sistema. `409 ALREADY_PROCESSING` se reintenta una vez tras una espera corta; `429`
+   (`CHECK_IN_RATE_LIMITED`) y `503` (`CHECK_IN_DEGRADED`) no se reintentan y respetan `Retry-After`
+   (mientras dura, los escaneos se responden en local sin llamar a la API). Los topes de ADR-0044 son
+   **60 pedidos por minuto por `deviceId` y, aparte, 120 por minuto por IP** (compartido por todos los
+   lectores detrás del mismo NAT); son suficientes para un lector de puerta.
 5. **Sin conexión o sin respuesta.** Si la API no responde, el lector lo avisa y **no se encolan**
    check-ins: un check-in tardío cae fuera de la ventana. El alumno le pide el ingreso a la
    recepcionista (check-in manual).
 6. **Secreto.** Se registra el lector con `POST /api/v1/admin/physical/devices` (el secreto se muestra
-   una sola vez) y se guarda en la Pi en un archivo de configuración con permisos `0600`. No se escribe
-   en logs, en la salida estándar ni en el repositorio. Si se pierde o se sospecha, se rota con
-   `rotate-secret`; si el dispositivo vence (`DEVICE_EXPIRED`) o se revoca, hay que registrarlo de nuevo.
+   una sola vez) y se guarda en la Pi en un archivo de configuración con permisos `0600`: el programa se
+   niega a arrancar (código 78) si el archivo es legible por grupo u otros. No se escribe en logs, en la
+   salida estándar ni en el repositorio. Si se pierde o se sospecha, se rota con `rotate-secret` (el
+   secreto anterior deja de valer de inmediato: la API no prevé un período de gracia); si el dispositivo
+   vence (`DEVICE_EXPIRED`) o se revoca, hay que registrarlo de nuevo.
 7. **Aviso en la puerta.** El GM65 pita al leer, pero eso no dice si el ingreso se registró. La Pi
-   maneja un **zumbador por GPIO** con tres patrones: un pitido corto si el ingreso fue aceptado, uno
-   largo (o dos cortos seguidos) si fue rechazado, y uno distinto si no hay conexión. El motivo exacto
+   maneja un **zumbador por GPIO** con tres patrones: un pitido corto si el ingreso fue aceptado, tres
+   cortos seguidos si fue rechazado y uno largo si no hay conexión (en la versión propuesta eran «uno
+   largo o dos cortos» para el rechazo; se cambió, ver la nota de implementación). El motivo exacto
    queda en el registro del sistema (`journalctl`), sin el secreto.
 8. **Confirmación en el celular.** Mientras la pantalla de acceso (`AccessQrScreen`) muestra el QR de
    una sesión, la app consulta cada pocos segundos `GET /api/v1/physical/attendance/me` con el rango UTC
@@ -146,7 +154,7 @@ El diseño es:
 9. **Respaldo manual.** Si el lector falla, la recepcionista registra el ingreso en `/gestion/recepcion`
    (check-in manual). La recepcionista no opera el lector en el uso normal.
 10. **Ubicación.** El programa vive en `infra/qr-reader/` (fuera de los módulos Gradle, sin ArchUnit),
-    con su README y la unidad `systemd`. El código que lee el GM65 como teclado HID (`/dev/input`) se
+    con su README y la unidad `systemd` (`infra/qr-reader/systemd/menta-qr-bridge.service`). El código que lee el GM65 como teclado HID (`/dev/input`) se
     **copia** dentro de `infra/qr-reader/lib/` desde el repositorio `node-gm65-qr-reader` (MIT, mismo
     autor; se anota el commit de origen), y no se declara como dependencia externa. Motivo: el puente
     depende del contrato del check-in (formato del QR, `code`, `Retry-After`) y un cambio en la API y
@@ -207,11 +215,58 @@ de unos segundos entre el pitido y la pantalla de confirmación.
 ### Riesgos y Reversibilidad
 
 * **Riesgo principal:** que el presupuesto de pedidos por `deviceId` (ADR-0044) se agote si alguien
-  conoce el `deviceId` y lo satura, con lo que el lector legítimo recibe `429`.
+  conoce el `deviceId` y lo satura, con lo que el lector legítimo recibe `429`. El presupuesto por IP
+  (120 por minuto) lo comparten todos los lectores que salgan por el mismo NAT.
 * **Mitigación:** el programa respeta `Retry-After`, y el `deviceId` no es público; si pasa, se rota o se
   revoca y se registra otro.
 * **Reversibilidad:** alta. El programa es independiente: se apaga el servicio y se revoca el
   dispositivo sin tocar la API. La pantalla de confirmación es aditiva en la app.
+
+## Aceptación e implementación (#357)
+
+Se acepta la decisión tal como está arriba. Al implementarla (PR 1 a 3 de #357) se fijó lo siguiente, que
+no cambia la decisión pero la concreta:
+
+* **Hardware.** Raspberry Pi **5** (8 GB) con gabinete oficial y Raspberry Pi OS de 64 bits, y un módulo
+  GM65 en **modo teclado USB HID**. El GM65 trae un zumbador y un LED propios, pero en modo HID el
+  programa no puede manejarlos: su pitido solo significa «código decodificado», no «la API lo aceptó», y
+  se configura (se silencia) escaneando códigos de su manual. Por eso el aviso en la puerta usa un
+  **zumbador externo activo conectado a un GPIO** (decisión 7), no el del módulo.
+* **Zumbador.** Sin dependencias npm: cada sonido es un proceso corto `timeout … gpioset …` de libgpiod
+  (argumentos numéricos validados, sin shell, ejecutor inyectable en los tests). El chip del header de la
+  Pi 5 (RP1, etiqueta `pinctrl-rp1`) **no se fija por número**, porque cambió de `gpiochip4` a `gpiochip0`
+  entre kernels: se busca por etiqueta con `gpiodetect` (o se fija con `buzzer.chip`). Soporta libgpiod
+  v1 (Bookworm, 1.6.3) y v2. Patrones: aceptado, un pitido de 150 ms; rechazado, tres de 120 ms; sin
+  conexión, uno de 900 ms. Se distinguen por cantidad y por duración, no por tono (un zumbador activo no
+  varía el tono). Los patrones se pueden cambiar en la configuración.
+* **Política de fallos del zumbador.** Es un complemento: un error (falta `gpiod`, permiso denegado,
+  chip inexistente) se avisa una vez en español y el programa sigue; nunca rompe ni demora el check-in.
+  Los sonidos se encolan de a uno (sin superponerse), con una cola acotada, y sin bloquear el event loop.
+  Al apagar, el pitido en curso se corta y el pin queda libre.
+* **Proceso y despliegue.** El archivo de configuración es `0600` (decisión 6). Ante un error fatal del
+  lector (`EACCES`) el programa **sale con código 1** y `systemd` lo reinicia (`Restart=on-failure`, con
+  `StartLimit*` para no reintentar a toda velocidad); una configuración inválida (78) u opción inválida
+  (64) no se reintentan. La unidad corre con un usuario sin privilegios y endurecimiento conservador
+  (sin `PrivateDevices=`: se limita `DeviceAllow` a `input` y `gpiochip`).
+* **Reintentos y duplicados.** `Retry-After` de `429`/`503` se respeta (acotado de 1 s a 5 min, 30 s por
+  defecto) y mientras dura se responde en local. Una lectura idéntica repetida dentro de 2 s (o con el
+  pedido en curso) se ignora, porque el GM65 puede entregar el mismo código dos veces.
+
+Correcciones respecto al texto original, comprobadas contra la API:
+
+* Además del presupuesto de **60 pedidos por minuto por `deviceId`** hay uno **por IP (120 por 60 s)**,
+  compartido por los lectores detrás de un mismo NAT (decisión 4 y «Riesgos»).
+* Existen también los códigos `SESSION_NOT_FOUND` (404) e `INVALID_REQUEST` (400), que se traducen a
+  mensaje (decisión 4).
+* Los códigos de `429` y `503` son `CHECK_IN_RATE_LIMITED` y `CHECK_IN_DEGRADED`.
+* El QR es `qr:` más cuatro segmentos: `studentId` y `sessionId` son UUID, `jti` es un texto y `exp` son
+  segundos de época (decisión 2).
+
+**Sin probar con hardware.** Este cierre se apoya en tests y herramientas falsas (`gpiodetect`,
+`gpioset`, `timeout`, un archivo de eventos en lugar de `/dev/input`, un servidor HTTP local): no se
+probó con una Raspberry Pi 5, un GM65, un zumbador ni `systemd` reales, y la unidad no se verificó con
+`systemd-analyze`. La puesta en marcha en la Pi (cableado, instalación, `systemd-analyze verify`, prueba
+de los tres sonidos) queda a cargo del propietario y está en el README de `infra/qr-reader/`.
 
 ## Referencias y Decisiones Relacionadas
 
@@ -220,5 +275,7 @@ de unos segundos entre el pitido y la pantalla de confirmación.
 * #892: firma HMAC del QR de acceso (condición previa para un molinete).
 * `docs/05-PHYSICAL-API.md` (check-in QR, dispositivos e historial de asistencia) y
   `docs/user-stories/US-PHYSICAL-007.md`.
+* `infra/qr-reader/README.md` (guía del operador: cableado, instalación, `systemd`, problemas
+  frecuentes, rotación del secreto).
 * Complementa a: ADR-0044 (rate limiting y topes del check-in QR) y ADR-0035 (origen de las requests).
 * Relacionado con: ADR-0048 (fechas en UTC: el rango del día lo calcula el cliente).
