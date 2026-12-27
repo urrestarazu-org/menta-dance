@@ -165,6 +165,18 @@ patrón original solo cubría el primero y los reportes de Android se perdían.
   y pruebe siempre desde las fuentes. `pr-develop.yml` sí usa la caché de build.
   Ninguno de los dos usa `clean`: el runner es efímero y `clean` anulaba el
   trabajo incremental.
+- **Reintentos ante `429` de Maven Central (#904).** Maven Central responde a veces
+  `429 Too Many Requests` al bajar una dependencia, también con la caché restaurada: un
+  PR que sube una versión pide un artefacto que la caché de `develop` todavía no tiene.
+  Gradle ya trata 408, 429 y 5xx como errores transitorios y los reintenta, pero por
+  defecto hace 3 intentos con 1 s de espera inicial (unos 3 s), menos que la ventana del
+  límite. La acción local `.github/actions/gradle-network-retry`, que va después de cada
+  `Set up Gradle`, escribe en el `gradle.properties` del home de Gradle del runner
+  `org.gradle.internal.network.retry.max.attempts=6` y `...initial.backOff=5000`
+  (retroceso exponencial: hasta unos 2,5 minutos de espera antes de fallar). Solo afecta al
+  CI, no a la configuración local. No oculta fallos: una dependencia inexistente (404)
+  sigue fallando de inmediato, y un `429` que persiste más allá de ese tiempo también.
+  Si un job falla por esto igual, relanzar el job es seguro.
 - **Checksum y validación del wrapper.** `gradle-wrapper.properties` fija
   `distributionSha256Sum`: el wrapper rechaza una distribución cuyo hash no
   coincida. Además, `setup-gradle` valida los JAR del wrapper contra los

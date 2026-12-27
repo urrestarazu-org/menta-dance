@@ -107,6 +107,9 @@ jobs:
         with:
           validate-wrappers: true
 
+      - name: Configure Gradle network retries (#904)
+        uses: ./.github/actions/gradle-network-retry
+
       - name: Build and test
         # Módulos JVM: son los que se despliegan. Android no entra en el release del VPS y ya se
         # compila en pr-develop.yml. -Pversion fija la versión del JAR y de buildInfo (#588).
