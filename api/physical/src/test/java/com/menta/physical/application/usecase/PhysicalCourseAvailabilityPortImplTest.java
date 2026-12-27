@@ -11,6 +11,8 @@ import static org.mockito.Mockito.when;
 import com.menta.physical.application.dto.AssignedSessionRow;
 import com.menta.physical.application.dto.PhysicalCourseSummary;
 import com.menta.physical.application.dto.PhysicalSessionAvailability;
+import com.menta.physical.application.dto.PhysicalSessionSummary;
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.application.port.out.PhysicalCapacityAssignmentRepository;
 import com.menta.physical.application.port.out.PhysicalCourseRepository;
 import com.menta.physical.application.port.out.PhysicalSessionRepository;
@@ -250,6 +252,39 @@ class PhysicalCourseAvailabilityPortImplTest {
 
         assertThat(port.findSessionIdsAssignedTo(course.toString(), UUID.randomUUID(), Instant.EPOCH, Instant.MAX))
             .isEmpty();
+    }
+
+    @Test
+    void finds_sessions_by_ids_keyed_by_the_input_string_in_one_query() {
+        UUID known = UUID.randomUUID();
+        UUID course = UUID.randomUUID();
+        UUID unknown = UUID.randomUUID();
+        when(sessionRepository.findSummariesByIds(any())).thenReturn(List.of(
+            new SessionSummaryRow(known, course, "Salsa inicial", Instant.parse("2026-11-20T22:00:00Z"))));
+        String upper = known.toString().toUpperCase();
+
+        Map<String, PhysicalSessionSummary> result = port.findSessionsByIds(
+            Arrays.asList(upper, known.toString(), unknown.toString(), null, " ", "not-a-uuid"));
+
+        assertThat(result).containsOnlyKeys(upper, known.toString());
+        assertThat(result.get(upper)).isEqualTo(new PhysicalSessionSummary(
+            known.toString(), course.toString(), "Salsa inicial", "2026-11-20T22:00:00Z"));
+        ArgumentCaptor<Collection<SessionId>> captor = ArgumentCaptor.forClass(Collection.class);
+        verify(sessionRepository).findSummariesByIds(captor.capture());
+        assertThat(captor.getValue()).extracting(SessionId::getValue).containsExactlyInAnyOrder(known, unknown);
+    }
+
+    @Test
+    void finding_sessions_with_nothing_resolvable_reads_nothing() {
+        assertThat(port.findSessionsByIds(Arrays.asList(null, "", "not-a-uuid"))).isEmpty();
+        assertThat(port.findSessionsByIds(List.of())).isEmpty();
+
+        verifyNoInteractions(sessionRepository);
+    }
+
+    @Test
+    void finding_sessions_rejects_a_null_collection() {
+        assertThatThrownBy(() -> port.findSessionsByIds(null)).isInstanceOf(NullPointerException.class);
     }
 
     private static AssignedSessionRow assigned(UUID sessionId, UUID courseId) {

@@ -2,8 +2,10 @@ package com.menta.physical.infrastructure.persistence.adapter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.application.dto.SessionWithCourse;
 import com.menta.physical.domain.model.CourseStatus;
+import com.menta.physical.domain.model.SessionId;
 import com.menta.physical.domain.model.SessionStatus;
 import com.menta.physical.infrastructure.persistence.entity.PhysicalCapacityAssignmentJpaEntity;
 import com.menta.physical.infrastructure.persistence.entity.PhysicalCapacityHoldJpaEntity;
@@ -240,5 +242,21 @@ class PhysicalSessionRepositoryAdapterAcrossCoursesTest {
     private static int compareAsBytes(UUID left, UUID right) {
         int high = Long.compareUnsigned(left.getMostSignificantBits(), right.getMostSignificantBits());
         return high != 0 ? high : Long.compareUnsigned(left.getLeastSignificantBits(), right.getLeastSignificantBits());
+    }
+
+    @Test
+    void summaries_by_ids_give_the_course_and_start_of_each_session_in_one_read() {
+        UUID salsa = seedCourse("Salsa");
+        UUID closed = seedCourse("Bachata", 60, CourseStatus.INACTIVE);
+        UUID first = seedSession(salsa, "2026-10-10T22:00:00Z");
+        UUID cancelled = seedSession(closed, "2026-10-12T13:00:00Z", 20, "CANCELLED");
+        seedSession(salsa, "2026-10-13T22:00:00Z");
+
+        List<SessionSummaryRow> rows = adapter().findSummariesByIds(
+            List.of(SessionId.of(first), SessionId.of(cancelled), SessionId.of(UUID.randomUUID())));
+
+        assertThat(rows).containsExactlyInAnyOrder(
+            new SessionSummaryRow(first, salsa, "Salsa", Instant.parse("2026-10-10T22:00:00Z")),
+            new SessionSummaryRow(cancelled, closed, "Bachata", Instant.parse("2026-10-12T13:00:00Z")));
     }
 }

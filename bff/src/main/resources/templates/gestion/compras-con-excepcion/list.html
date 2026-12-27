@@ -35,10 +35,13 @@
         </tr>
         </thead>
         <tbody class="divide-y divide-brand-deep/15">
-        <tr th:each="row, iter : ${purchases.rows()}"
-            th:with="active=${resolvingPurchaseId != null and resolvingPurchaseId == row.purchaseId()},
-                     resolutionId='resolve-resolution-' + ${iter.index}, noteId='resolve-note-' + ${iter.index}">
-            <td class="p-3" th:text="${row.studentLabel()}">5b6f7c8e</td>
+        <tr th:each="row : ${purchases.rows()}">
+            <td class="p-3">
+                <a th:if="${row.studentLinkable()}" th:href="@{/gestion/usuarios/{id}(id=${row.studentUserId()})}"
+                   th:text="${row.studentLabel()}">Ana Pérez</a>
+                <span th:unless="${row.studentLinkable()}" th:text="${row.studentLabel()}">5b6f7c8e</span>
+                <span th:if="${row.studentEmail()}" class="block text-sm" th:text="${row.studentEmail()}">ana@example.com</span>
+            </td>
             <td class="p-3" th:text="${row.modalityLabel()}">Presencial</td>
             <td class="p-3 whitespace-nowrap" th:text="${row.amountLabel()}">25.000,00 ARS</td>
             <td class="p-3 whitespace-nowrap">
@@ -47,18 +50,7 @@
             <td class="p-3" th:text="${row.sessionCount()}">2</td>
             <td class="p-3"><span class="badge badge-neutral" th:text="${row.statusLabel()}">En excepción</span></td>
             <td class="p-3">
-                <details th:open="${active}">
-                    <summary>Resolver<span class="sr-only" th:text="| la compra de ${row.studentLabel()}|"> la compra de 5b6f7c8e</span></summary>
-                    <form th:action="@{/gestion/compras-con-excepcion/{id}/resolver(id=${row.purchaseId()},page=${purchases.page()},size=${purchases.size()})}"
-                          th:object="${resolveForm}" method="post" novalidate class="mt-3 space-y-4">
-                        <th:block th:if="${active}">
-                            <div th:replace="~{fragments/components :: errorSummary(${ {'resolution':resolutionId,'note':noteId} })}"></div>
-                        </th:block>
-                        <div th:replace="~{fragments/components :: selectField(${resolutionId}, 'Resolución', 'resolution', ${ {'REFUNDED':'Reembolsada','COMPENSATED':'Compensada'} }, ${active ? resolveForm.resolution : null}, 'Elegí una resolución', null, ${active ? #fields.errors('resolution') : null})}"></div>
-                        <div th:replace="~{fragments/components :: limitedTextareaField(${noteId}, 'Nota de la resolución', 'note', ${active ? resolveForm.note : null}, 3, 500, 'Queda en el registro de auditoría. Hasta 500 caracteres.', ${active ? #fields.errors('note') : null})}"></div>
-                        <button type="submit" class="btn btn-primary">Resolver compra</button>
-                    </form>
-                </details>
+                <a class="btn btn-secondary" th:href="@{/gestion/compras-con-excepcion/{id}(id=${row.purchaseId()})}">Resolver<span class="sr-only" th:text="| la compra de ${row.studentLabel()}|"> la compra de Ana Pérez</span></a>
             </td>
         </tr>
         </tbody>
