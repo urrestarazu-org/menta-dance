@@ -1,10 +1,20 @@
 "use strict";
-const { describe, it } = require("node:test");
+const { describe, it, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
 const { ScanBuffer } = require("../../lib/domain/ScanBuffer");
 
+// Cada buffer creado se limpia al terminar el test: clear() cancela el timer de
+// `bufferTimeout` (60 s por defecto), que si no mantiene vivo el proceso y
+// alarga `npm test` a ~60 s.
+const createdBuffers = [];
+afterEach(() => {
+  while (createdBuffers.length > 0) createdBuffers.pop().clear();
+});
+
 function makeBuffer({ bufferTimeout = 60000, onScan = () => {}, onTimeout = () => {} } = {}) {
-  return new ScanBuffer({ bufferTimeout, onScan, onTimeout });
+  const buffer = new ScanBuffer({ bufferTimeout, onScan, onTimeout });
+  createdBuffers.push(buffer);
+  return buffer;
 }
 
 // ── append ─────────────────────────────────────────────────────────────────
