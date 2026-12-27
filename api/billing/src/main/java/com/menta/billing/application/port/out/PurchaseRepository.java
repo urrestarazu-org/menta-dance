@@ -68,4 +68,12 @@ public interface PurchaseRepository {
      * this port does not clamp.
      */
     ExceptionPurchasePage findInException(int page, int size);
+
+    /**
+     * Reads a purchase by id, but only while it is in {@link
+     * com.menta.billing.domain.model.FulfillmentStatus#EXCEPTION} (#924): a purchase that does not exist and one
+     * that was assigned or resolved read the same, as absent. A plain, non-locking read that runs read-only on
+     * its own, like {@link #findInException(int, int)}.
+     */
+    Optional<Purchase> findExceptionById(UUID purchaseId);
 }
