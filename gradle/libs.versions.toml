@@ -34,7 +34,7 @@ kotlinx-serialization-json = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 navigation-compose = "2.10.2"
 hilt-lifecycle-viewmodel-compose = "1.4.0"
-zxing = "3.5.4"
+zxing = "3.6.0"
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "android-gradle-plugin" }
