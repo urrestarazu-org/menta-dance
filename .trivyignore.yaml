@@ -13,7 +13,8 @@
 #       expired_at: 2027-01-31
 #
 # Spring Framework 6.2.19 es la última 6.2.x que publica el BOM de Spring Boot 3.5.16 y los fixes
-# de estos CVE solo existen en 7.0.9 (Spring Boot 4), una migración mayor que evalúa #426.
+# de estos CVE solo existen en 7.0.9 (Spring Boot 4), una migración mayor que evalúa #426. La 6.2.20
+# existe, pero solo para clientes con soporte comercial (spring.io), no se publica en Maven Central.
 vulnerabilities:
   - id: CVE-2026-47884
     statement: >-
@@ -32,4 +33,41 @@ vulnerabilities:
       Afecta a endpoints funcionales de WebFlux (RouterFunction) desplegados con DispatcherServlet.
       El BFF incluye spring-webflux solo por WebClient para llamar a la API y no define
       RouterFunction ni endpoints funcionales. Se corrige al migrar a Spring Boot 4 (#426).
+    expired_at: 2027-01-31
+  - id: CVE-2026-59313
+    statement: >-
+      Afecta a spring-webmvc al escribir un stream de Server-Sent Events. Ni la API ni el BFF
+      escriben SSE: no hay SseEmitter, ResponseBodyEmitter, StreamingResponseBody ni
+      text/event-stream, y ningún endpoint declara produces de tipo event-stream (el endpoint
+      /stream de la API devuelve JSON con la URL firmada del video). Se corrige al migrar a
+      Spring Boot 4 (#426).
+    expired_at: 2027-01-31
+  - id: CVE-2026-59282
+    statement: >-
+      Afecta al data binding de Spring (spring-beans) cuando rutas de propiedad del usuario se
+      aplican sobre un objeto con una List que se autocompleta y cuyos elementos tienen
+      subpropiedades. El único data binding del código son los 21 formularios del BFF
+      (@ModelAttribute, paquete infrastructure.web.dto) y todos declaran solo campos String y
+      boolean, sin List, Set, Map, arrays ni objetos anidados, y no extienden otra clase. Los
+      cuatro @InitBinder solo registran un StringTrimmerEditor. La API recibe JSON con
+      @RequestBody (Jackson, no data binding) y no usa @ModelAttribute, @InitBinder ni DataBinder.
+      Sin una lista que se autocomplete no hay ruta de ataque. Revisar al agregar un formulario con
+      colecciones. Se corrige al migrar a Spring Boot 4 (#426).
+    expired_at: 2027-01-31
+  - id: CVE-2026-47889
+    statement: >-
+      Afecta a las cookies de respuesta de WebFlux sin el atributo SameSite cuando el servidor es
+      Jetty. La API y el BFF corren sobre Tomcat (spring-boot-starter-web) y no hay Jetty en el
+      classpath de runtime de ninguno. spring-webflux entra en el BFF solo por WebClient (cliente
+      HTTP hacia la API) y ningún código crea ResponseCookie. La cookie de sesión del BFF la
+      emite Spring Session sobre el servlet con SameSite=Lax (RedisSessionConfig). Se corrige al migrar a
+      Spring Boot 4 (#426).
+    expired_at: 2027-01-31
+  - id: CVE-2026-47893
+    statement: >-
+      Afecta a HandshakeWebSocketService de WebFlux, que puede incluir cabeceras de la petición en
+      el motivo de una excepción. Ni la API ni el BFF definen endpoints WebSocket (no hay
+      @EnableWebSocket, WebSocketHandler ni HandshakeWebSocketService) y spring-webflux se usa solo
+      por WebClient en el BFF. Severidad LOW según spring.io. Se corrige al migrar a
+      Spring Boot 4 (#426).
     expired_at: 2027-01-31

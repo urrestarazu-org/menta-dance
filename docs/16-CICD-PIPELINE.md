@@ -257,6 +257,36 @@ CVE-2026-109908 (HIGH, validación de archivos de fuentes), y Alpine 3.23 ya pub
 1.1.10-r0. Frenó el PR `release/0.4.0` → `main` (#874) y se agregó al mismo `RUN`. Esa
 parte se quita cuando la imagen base traiga `libfontenc` 1.1.10-r0 o superior.
 
+El escaneo del PR `release/0.5.0` → `main` (#952) frenó otra vez el release (#953) con 19
+HIGH de Alpine 3.23.7 en cada imagen, todos con fix en el repositorio de Alpine, y se
+agregaron al mismo `RUN`: `busybox`, `busybox-binsh` y `ssl_client` (1.37.0-r30, CVE-2026-124747,
+CVE-2026-140044 y CVE-2026-38754, corregidos en 1.37.0-r34), `libcrypto3`, `libssl3` y `openssl`
+(3.5.9-r0, CVE-2026-107494 y CVE-2026-124709, corregidos en 3.5.10-r0) y `sqlite-libs`
+(3.53.4-r0, CVE-2026-119373, CVE-2026-119374, CVE-2026-119379 y CVE-2026-119586, corregidos en
+3.54.1-r1). Cada grupo se quita cuando la imagen base traiga la versión corregida o una superior.
+En ese mismo escaneo `tomcat` subió de 10.1.61 a 10.1.62 en `gradle/libs.versions.toml`
+(CVE-2026-118028, CRITICAL, `RewriteValve`).
+
+**Excepciones de Spring Framework 6.2.19 (#953).** Cuatro CVE de Spring no tienen fix abierto en
+6.2.x: la 6.2.20 es solo para clientes con soporte comercial y el único fix abierto es 7.0.9
+(Spring Boot 4, #426). Se agregaron a `.trivyignore.yaml` (vencen el 2027-01-31) porque se
+verificó en el código que la ruta de ataque no existe:
+
+* **CVE-2026-59313** (`spring-webmvc`, CRITICAL, corrupción de un stream SSE): ni la API ni el BFF
+  usan `SseEmitter`, `ResponseBodyEmitter`, `StreamingResponseBody` ni `text/event-stream`.
+* **CVE-2026-59282** (`spring-beans`, HIGH; spring.io la califica MEDIUM, DoS por *data binding*
+  sobre una lista que se autocompleta): el único data binding son los 21 formularios `@ModelAttribute`
+  del BFF y solo tienen campos `String` y `boolean`, sin colecciones ni objetos anidados. La API usa
+  `@RequestBody` (Jackson) y no tiene `@ModelAttribute`, `@InitBinder` ni `DataBinder`. Al agregar un
+  formulario con colecciones hay que revisar esta excepción.
+* **CVE-2026-47889** (`spring-web`, HIGH, cookies de WebFlux sin `SameSite` sobre Jetty): los dos
+  servicios corren en Tomcat, no hay Jetty en el classpath de runtime y `spring-webflux` entra solo
+  por `WebClient` en el BFF.
+* **CVE-2026-47893** (`spring-webflux`, solo BFF, LOW): no hay endpoints WebSocket.
+
+Las excepciones se quitan al migrar a Spring Boot 4 (#426). Si alguna verificación deja de ser
+cierta (por ejemplo, un endpoint SSE nuevo), la excepción correspondiente se elimina.
+
 **Agente OpenTelemetry en las imágenes (#591).** `Dockerfile.api` y `Dockerfile.bff` bajan el
 agente `opentelemetry-javaagent.jar` de la release `v2.34.0` de
 `open-telemetry/opentelemetry-java-instrumentation` en una etapa aparte (`otel-agent`), la
