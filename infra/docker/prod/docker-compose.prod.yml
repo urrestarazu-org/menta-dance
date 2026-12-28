@@ -5,7 +5,9 @@
 #   - Cada servicio tiene mem_limit: sin él, MaxRAMPercentage=75 calcula el heap sobre los
 #     4 GB del servidor entero y las JVM se disputan la memoria.
 #   - MySQL 8.4 LTS; MySQL y Redis no publican puertos (solo la red interna de Compose).
-#   - Sin Mailpit, otel-collector, Loki ni Grafana: la observabilidad se resuelve fuera del VPS.
+#   - Sin Mailpit, otel-collector, Loki ni Grafana: la observabilidad se resuelve fuera del VPS
+#     (#591): el agente OpenTelemetry de las imágenes de API y BFF envía trazas y logs por OTLP
+#     directo a Grafana Cloud (plan gratuito); ver docs/32-VPS-DONWEB-RUNBOOK.md, sección 2.16.
 #
 # Uso (el deploy automático lo hace infra/docker/prod/deploy.sh, #593):
 #   docker compose --env-file /opt/menta/.env -f docker-compose.prod.yml up -d
@@ -114,6 +116,27 @@ services:
 
       # El heap se calcula sobre el mem_limit del contenedor (1 GB), no sobre la RAM del servidor.
       JAVA_OPTS: ${API_JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC}
+
+      # Telemetry to Grafana Cloud (#591, ADR-0013): OpenTelemetry Java agent baked into the image, no
+      # application dependencies. It is only activated by JAVA_TOOL_OPTIONS (set here); without it the image
+      # runs exactly as before. Configured with standard OTEL_* variables only.
+      JAVA_TOOL_OPTIONS: -javaagent:/app/otel/opentelemetry-javaagent.jar
+      OTEL_SERVICE_NAME: menta-dance-api
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=production
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env}
+      # Secret ("Authorization=Basic ..."): lives only in the server .env, never in the repository
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:?Set OTEL_EXPORTER_OTLP_HEADERS in .env}
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: none
+      # Sampling to stay inside the free quota: 0.1 = 10 % of the traces; 1 = all; 0 = none
+      OTEL_TRACES_SAMPLER: parentbased_traceidratio
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
+      # Query parameters whose values the agent replaces with REDACTED in the URL attributes of the spans
+      # (ADR-0013, #501). It REPLACES the agent default list, hence the defaults are repeated and "token" is
+      # added (bank transfer proofs: GET .../proof?token=...). Tokens in the URL PATH are not covered.
+      OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS: AWSAccessKeyId,Signature,X-Amz-Signature,X-Amz-Credential,X-Amz-Security-Token,sig,X-Goog-Signature,token
     volumes:
       # Comprobantes de transferencia: fuera de cualquier raíz de recursos estáticos
       - payment_proofs_data:/var/menta-dance/payment-proofs
@@ -153,9 +176,9 @@ services:
 
       MENTA_TRUSTED_PROXY_CIDRS: ${MENTA_NETWORK_SUBNET:-172.29.250.0/24}
 
-      # Landing temporal de la membresía en "/" (#685); apagada si no se define. No se declaran las
-      # MENTA_LANDING_MEMBERSHIP_PAY_URL_NN: un valor vacío pisaría el link que trae application.yml
-      MENTA_LANDING_MEMBERSHIP_ENABLED: ${MENTA_LANDING_MEMBERSHIP_ENABLED:-false}
+      # Landing temporal de la membresía en "/membresia" (#685, #950); siempre disponible, sin interruptor.
+      # No se declaran las MENTA_LANDING_MEMBERSHIP_PAY_URL_NN: un valor vacío pisaría el link que trae
+      # application.yml
 
       # Datos de la página /contacto (#650); vacío = no se muestra
       MENTA_CONTACT_NAME: ${MENTA_CONTACT_NAME:-}
@@ -164,6 +187,22 @@ services:
       MENTA_CONTACT_ADDRESS: ${MENTA_CONTACT_ADDRESS:-}
 
       JAVA_OPTS: ${BFF_JAVA_OPTS:--XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+UseG1GC}
+
+      # Telemetry to Grafana Cloud (#591, ADR-0013): same agent and variables as the API.
+      JAVA_TOOL_OPTIONS: -javaagent:/app/otel/opentelemetry-javaagent.jar
+      OTEL_SERVICE_NAME: menta-dance-bff
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=production
+      OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:?Set OTEL_EXPORTER_OTLP_ENDPOINT in .env}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:?Set OTEL_EXPORTER_OTLP_HEADERS in .env}
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_LOGS_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: none
+      OTEL_TRACES_SAMPLER: parentbased_traceidratio
+      OTEL_TRACES_SAMPLER_ARG: ${OTEL_TRACES_SAMPLER_ARG:-0.1}
+      # See the API comment: the list replaces the agent default. The BFF calls the API with
+      # GET .../proof?token=... and that call becomes a client span carrying the full URL.
+      OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS: AWSAccessKeyId,Signature,X-Amz-Signature,X-Amz-Credential,X-Amz-Security-Token,sig,X-Goog-Signature,token
     networks:
       - menta-network
     depends_on:

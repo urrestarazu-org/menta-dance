@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon monochrome layer. Simplified vector approximation of the brand "m" with leaves:
+     replace with the official asset when the design team provides it. The whole mark stays
+     inside the 66dp adaptive-icon safe zone (centered in the 108dp canvas). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="1.1"
+        android:scaleY="1.1">
+        <!-- Letter "m": three stems joined by two arches. -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M39.5,76 V60 C39.5,55 43,53 46.5,53 C51,53 54,56 54,60 V76 M54,60 C54,56 57,53 61.5,53 C66,53 68.5,56 68.5,60 V76"
+            android:strokeColor="#FF000000"
+            android:strokeWidth="6.5" />
+        <!-- Two leaves sprouting from the "m", as in the web brand mark. -->
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M53,44 C50,37 54,32 61,31 C63,38 60,44 53,44 Z" />
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M63,40 C62,35 65,32 70,32 C71,37 68,40 63,40 Z" />
+    </group>
+</vector>

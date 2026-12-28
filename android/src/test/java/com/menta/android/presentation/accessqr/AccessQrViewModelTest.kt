@@ -3,10 +3,15 @@ package com.menta.android.presentation.accessqr
 import com.menta.android.domain.model.AccessCredential
 import com.menta.android.domain.model.AccessDenial
 import com.menta.android.domain.model.AccessQrResult
+import com.menta.android.domain.time.DeviceZone
+import com.menta.android.domain.usecase.FindSessionCheckInUseCase
 import com.menta.android.domain.usecase.IssueAccessQrUseCase
+import com.menta.android.testing.FakeAttendanceHistoryRepository
 import com.menta.android.testing.FakePhysicalSessionsRepository
 import com.menta.android.testing.MainDispatcherRule
 import com.menta.android.testing.TestClock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -18,13 +23,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 
+private val SCHEDULED_AT: Instant = Instant.parse("2026-10-05T18:00:00Z")
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccessQrViewModelTest {
     @get:Rule val mainRule = MainDispatcherRule()
 
     private val repository = FakePhysicalSessionsRepository()
     private val clock = TestClock(mainRule.dispatcher.scheduler)
-    private val viewModel = AccessQrViewModel("s-1", IssueAccessQrUseCase(repository), clock, mainRule.dispatcher)
+    private val viewModel = AccessQrViewModel(
+        "s-1",
+        SCHEDULED_AT,
+        IssueAccessQrUseCase(repository),
+        FindSessionCheckInUseCase(FakeAttendanceHistoryRepository(), DeviceZone { ZoneOffset.UTC }),
+        clock,
+        mainRule.dispatcher,
+    )
 
     /** A credential that expires [expiresInSeconds] after the test origin (not after "now"). */
     private fun credential(value: String, expiresInSeconds: Long = 300, refreshAfterSeconds: Long = 30) =
@@ -128,7 +142,14 @@ class AccessQrViewModelTest {
         AccessDenial.entries.forEach { reason ->
             repository.accessQrRequests.clear()
             repository.accessQrResult = AccessQrResult.Denied(reason)
-            val vm = AccessQrViewModel("s-1", IssueAccessQrUseCase(repository), clock, mainRule.dispatcher)
+            val vm = AccessQrViewModel(
+        "s-1",
+        SCHEDULED_AT,
+        IssueAccessQrUseCase(repository),
+        FindSessionCheckInUseCase(FakeAttendanceHistoryRepository(), DeviceZone { ZoneOffset.UTC }),
+        clock,
+        mainRule.dispatcher,
+    )
 
             vm.onVisible()
             advanceTimeBy(600_000)

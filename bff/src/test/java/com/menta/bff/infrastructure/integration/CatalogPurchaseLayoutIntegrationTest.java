@@ -147,6 +147,7 @@ class CatalogPurchaseLayoutIntegrationTest extends BaseIntegrationTest {
         "/?modality=virtual",
         "/classes",
         "/classes/" + PHYSICAL_ID,
+        "/courses",
         "/courses/" + VIRTUAL_ID,
         "/courses/" + VIRTUAL_ID + "/lessons/lesson-2",
         "/plans"})

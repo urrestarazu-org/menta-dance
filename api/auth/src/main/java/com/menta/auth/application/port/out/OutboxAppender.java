@@ -47,7 +47,10 @@ public interface OutboxAppender {
      * the COMMIT is shared with the originating domain mutation.
      *
      * @param eventType  e.g. "auth.RefreshRevoked"; never null.
-     * @param aggregateId e.g. familyId or userId; never null.
+     * @param aggregateId e.g. familyId or {@code userId:tokenVersion}; never null. Together with
+     *                    {@code eventType} it must name exactly one occurrence: the outbox keeps the
+     *                    pair unique, so an event that can repeat for the same entity needs a key per
+     *                    occurrence, not the bare entity id (#915).
      * @param payload    JSON-serialized body; never null.
      */
     void append(String eventType, String aggregateId, String payload);

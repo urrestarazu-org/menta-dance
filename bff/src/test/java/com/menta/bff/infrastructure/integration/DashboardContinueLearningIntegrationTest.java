@@ -120,7 +120,7 @@ class DashboardContinueLearningIntegrationTest extends BaseIntegrationTest {
         String main = studentDashboard();
 
         assertThat(main).contains(HEADING).contains("Todavía no empezaste ningún curso.")
-                .contains("href=\"/?modality=virtual\"").doesNotContain("<progress");
+                .contains("href=\"/courses\"").doesNotContain("href=\"/?modality=virtual\"", "<progress");
     }
 
     @Test

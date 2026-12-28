@@ -1,5 +1,6 @@
 package com.menta.physical.application.port.out;
 
+import com.menta.physical.application.dto.SessionSummaryRow;
 import com.menta.physical.application.dto.SessionWithCourse;
 import com.menta.physical.domain.model.CourseId;
 import com.menta.physical.domain.model.PhysicalSession;
@@ -71,4 +72,12 @@ public interface PhysicalSessionRepository {
      * deactivating would silently strand those students.
      */
     boolean hasFutureAssignedSessions(CourseId courseId);
+
+    /**
+     * Reads the course and the start of each given session, with the course title, in one query (#924).
+     *
+     * <p>Whatever the status of the session or of its course. An unknown id is simply absent; an empty
+     * collection yields an empty list without a query.
+     */
+    List<SessionSummaryRow> findSummariesByIds(Collection<SessionId> sessionIds);
 }

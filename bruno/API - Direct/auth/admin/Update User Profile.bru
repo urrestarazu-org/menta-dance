@@ -1,0 +1,63 @@
+meta {
+  name: Update User Profile (Admin)
+  type: http
+  seq: 7
+}
+
+patch {
+  url: {{baseUrl}}/api/v1/admin/users/{{targetUserId}}/profile
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{authToken}}
+}
+
+body:json {
+  {
+    "firstName": "Grace",
+    "lastName": "Hopper"
+  }
+}
+
+docs {
+  #917. Requiere un access token de ADMIN. Cambia el nombre y apellido del usuario
+  {{targetUserId}} (definilo en el entorno con un id de "List Users").
+
+  Mismas reglas que el alta de cuenta: ambos obligatorios, sin espacios en los
+  extremos (se recortan) y de hasta 100 caracteres. No cierra sesiones ni toca
+  la contraseña, el rol, el estado, el teléfono ni la fecha de nacimiento.
+
+  Cada cambio queda auditado en la misma transacción (acción PROFILE_CHANGED, con el
+  nombre anterior y el nuevo como "<nombre> <apellido>") y aparece en el historial de
+  "Get User Detail". Enviar el nombre que la cuenta ya tiene es un no-op: 200 sin
+  auditar.
+
+  Contrato de éxito (200): { id, email, firstName, lastName, role, status, demo, createdAt }
+  createdAt es un instante en UTC, ISO-8601 con Z (ADR-0048).
+
+  Contrato de error:
+    400 INVALID_REQUEST → nombre o apellido ausente, en blanco o de más de 100 caracteres, o userId que no es UUID
+    401                 → sin access token
+    403                 → el usuario autenticado no es ADMIN
+    404 USER_NOT_FOUND  → el usuario no existe
+    409 USER_IS_DEMO    → es una cuenta de demostración
+}
+
+tests {
+  test("Devuelve el usuario con el nombre pedido", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().firstName).to.equal("Grace");
+    expect(res.getBody().lastName).to.equal("Hopper");
+  });
+
+  test("Nunca expone credenciales", function() {
+    expect(res.getBody()).to.not.have.property("passwordHash");
+    expect(res.getBody()).to.not.have.property("tokenVersion");
+  });
+}
+
+assert {
+  res.status: eq 200
+}

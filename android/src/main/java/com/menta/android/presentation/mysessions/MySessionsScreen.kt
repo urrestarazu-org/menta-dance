@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.menta.android.R
 import com.menta.android.domain.model.MySession
+import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
@@ -38,7 +39,7 @@ private val SESSION_LOCALE: Locale = Locale.forLanguageTag("es-AR")
  */
 @Composable
 fun MySessionsScreen(
-    onShowQr: ((String) -> Unit)?,
+    onShowQr: ((sessionId: String, scheduledAt: Instant) -> Unit)?,
     modifier: Modifier = Modifier,
     viewModel: MySessionsViewModel = hiltViewModel(),
 ) {
@@ -56,7 +57,7 @@ fun MySessionsScreen(
 fun MySessionsContent(
     state: MySessionsUiState,
     onRetry: () -> Unit,
-    onShowQr: ((String) -> Unit)?,
+    onShowQr: ((sessionId: String, scheduledAt: Instant) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -81,7 +82,7 @@ fun MySessionsContent(
 }
 
 @Composable
-private fun SessionList(sessions: List<MySession>, onShowQr: ((String) -> Unit)?) {
+private fun SessionList(sessions: List<MySession>, onShowQr: ((String, Instant) -> Unit)?) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -95,7 +96,7 @@ private fun SessionList(sessions: List<MySession>, onShowQr: ((String) -> Unit)?
 }
 
 @Composable
-private fun SessionItem(session: MySession, onShowQr: ((String) -> Unit)?) {
+private fun SessionItem(session: MySession, onShowQr: ((String, Instant) -> Unit)?) {
     val startLabel = remember(session.scheduledAt) {
         formatSessionTime(session.scheduledAt, ZoneId.systemDefault(), SESSION_LOCALE)
     }
@@ -112,7 +113,7 @@ private fun SessionItem(session: MySession, onShowQr: ((String) -> Unit)?) {
                     text = stringResource(R.string.my_sessions_check_in_closed),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                onShowQr != null -> Button(onClick = { onShowQr(session.sessionId) }) {
+                onShowQr != null -> Button(onClick = { onShowQr(session.sessionId, session.scheduledAt) }) {
                     Text(stringResource(R.string.my_sessions_show_qr))
                 }
             }

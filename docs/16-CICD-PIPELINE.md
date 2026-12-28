@@ -134,7 +134,7 @@ Evidencia: logs de `quick-build-and-test` (run 37829415387).
 |---|---|---|
 | Tests unitarios (`android/src/test`, 5 tests) | Sí | `:android:testDebugUnitTest`, dentro de `build` (`FROM-CACHE` si las entradas no cambian; una tarea fallida nunca se cachea) |
 | Lint | Sí | `:android:lint` |
-| Compilación debug y release | Sí | `:android:assembleDebug`, `:android:assembleRelease` |
+| Compilación debug y release | Sí | `:android:assembleDebug`, `:android:assembleRelease`. La variante release corre R8 (minificación y reducción de recursos, #895) y sale **sin firmar**: el CI no tiene las variables `MENTA_UPLOAD_*` (ver `android/README.md`). R8 falla el build si falta una clase, pero el comportamiento en ejecución del build minificado no se prueba en CI |
 | Compilación de los tests instrumentados | Sí | `:android:assembleDebugAndroidTest`, agregado explícito a `build` |
 | **Ejecución** de los tests instrumentados (`androidTest`) | **No** | No hay emulador en CI |
 
@@ -146,6 +146,24 @@ solo aparezca al ejecutar en un dispositivo.
 Reportes: `pr-main.yml` sube los XML de `**/build/test-results/test/` (módulos
 JVM) y de `android/build/test-results/testDebugUnitTest/` (convención de AGP). El
 patrón original solo cubría el primero y los reportes de Android se perdían.
+
+### Tests del puente del lector QR (`qr-reader.yml`)
+
+- **Qué corre.** El workflow `.github/workflows/qr-reader.yml` ejecuta `npm test`
+  (`node --test`, sin dependencias npm) en `infra/qr-reader/`, el programa de la Raspberry Pi
+  que lee el GM65 y llama al check-in ([ADR-0050](adr/0050-lector-qr-raspberry-pi.md), #357).
+  Usa Node 20.11.1 (el mismo que `bff-accessibility.yml`), `contents: read` y las actions
+  fijadas por SHA.
+- **Solo cuando cambia ese directorio.** Se dispara en `pull_request` a `develop` y `main`, y
+  en `push` a `develop`, con el filtro `paths:` `infra/qr-reader/**` y el propio workflow.
+  Un PR que no los toca no lo ejecuta.
+- **No es un check requerido.** Un check con filtro de rutas que es requerido queda en
+  «Expected» para siempre en los demás PR y bloquea el merge. Por eso no se agrega a los
+  contextos requeridos de la protección de `develop` ni de `main`; el job se ve en el PR
+  cuando corre y su fallo se revisa a mano. Si se quisiera hacerlo obligatorio hay que
+  quitar el filtro `paths:` (el job corre siempre) o agregar un job agregador.
+- **Fuera de Gradle.** `infra/` no pertenece a ningún módulo de `settings.gradle.kts`, así
+  que `./gradlew build` no ve este código y el job es independiente de `quick-build-and-test`.
 
 ### Caché de Gradle en CI
 
@@ -165,6 +183,18 @@ patrón original solo cubría el primero y los reportes de Android se perdían.
   y pruebe siempre desde las fuentes. `pr-develop.yml` sí usa la caché de build.
   Ninguno de los dos usa `clean`: el runner es efímero y `clean` anulaba el
   trabajo incremental.
+- **Reintentos ante `429` de Maven Central (#904).** Maven Central responde a veces
+  `429 Too Many Requests` al bajar una dependencia, también con la caché restaurada: un
+  PR que sube una versión pide un artefacto que la caché de `develop` todavía no tiene.
+  Gradle ya trata 408, 429 y 5xx como errores transitorios y los reintenta, pero por
+  defecto hace 3 intentos con 1 s de espera inicial (unos 3 s), menos que la ventana del
+  límite. La acción local `.github/actions/gradle-network-retry`, que va después de cada
+  `Set up Gradle`, escribe en el `gradle.properties` del home de Gradle del runner
+  `org.gradle.internal.network.retry.max.attempts=6` y `...initial.backOff=5000`
+  (retroceso exponencial: hasta unos 2,5 minutos de espera antes de fallar). Solo afecta al
+  CI, no a la configuración local. No oculta fallos: una dependencia inexistente (404)
+  sigue fallando de inmediato, y un `429` que persiste más allá de ese tiempo también.
+  Si un job falla por esto igual, relanzar el job es seguro.
 - **Checksum y validación del wrapper.** `gradle-wrapper.properties` fija
   `distributionSha256Sum`: el wrapper rechaza una distribución cuyo hash no
   coincida. Además, `setup-gradle` valida los JAR del wrapper contra los
@@ -226,6 +256,48 @@ Lo mismo pasó con `libfontenc` (#875): la imagen de Temurin trae 1.1.8-r0, con
 CVE-2026-109908 (HIGH, validación de archivos de fuentes), y Alpine 3.23 ya publica
 1.1.10-r0. Frenó el PR `release/0.4.0` → `main` (#874) y se agregó al mismo `RUN`. Esa
 parte se quita cuando la imagen base traiga `libfontenc` 1.1.10-r0 o superior.
+
+El escaneo del PR `release/0.5.0` → `main` (#952) frenó otra vez el release (#953) con 19
+HIGH de Alpine 3.23.7 en cada imagen, todos con fix en el repositorio de Alpine, y se
+agregaron al mismo `RUN`: `busybox`, `busybox-binsh` y `ssl_client` (1.37.0-r30, CVE-2026-124747,
+CVE-2026-140044 y CVE-2026-38754, corregidos en 1.37.0-r34), `libcrypto3`, `libssl3` y `openssl`
+(3.5.9-r0, CVE-2026-107494 y CVE-2026-124709, corregidos en 3.5.10-r0) y `sqlite-libs`
+(3.53.4-r0, CVE-2026-119373, CVE-2026-119374, CVE-2026-119379 y CVE-2026-119586, corregidos en
+3.54.1-r1). Cada grupo se quita cuando la imagen base traiga la versión corregida o una superior.
+En ese mismo escaneo `tomcat` subió de 10.1.61 a 10.1.62 en `gradle/libs.versions.toml`
+(CVE-2026-118028, CRITICAL, `RewriteValve`).
+
+**Excepciones de Spring Framework 6.2.19 (#953).** Cuatro CVE de Spring no tienen fix abierto en
+6.2.x: la 6.2.20 es solo para clientes con soporte comercial y el único fix abierto es 7.0.9
+(Spring Boot 4, #426). Se agregaron a `.trivyignore.yaml` (vencen el 2027-01-31) porque se
+verificó en el código que la ruta de ataque no existe:
+
+* **CVE-2026-59313** (`spring-webmvc`, CRITICAL, corrupción de un stream SSE): ni la API ni el BFF
+  usan `SseEmitter`, `ResponseBodyEmitter`, `StreamingResponseBody` ni `text/event-stream`.
+* **CVE-2026-59282** (`spring-beans`, HIGH; spring.io la califica MEDIUM, DoS por *data binding*
+  sobre una lista que se autocompleta): el único data binding son los 21 formularios `@ModelAttribute`
+  del BFF y solo tienen campos `String` y `boolean`, sin colecciones ni objetos anidados. La API usa
+  `@RequestBody` (Jackson) y no tiene `@ModelAttribute`, `@InitBinder` ni `DataBinder`. Al agregar un
+  formulario con colecciones hay que revisar esta excepción.
+* **CVE-2026-47889** (`spring-web`, HIGH, cookies de WebFlux sin `SameSite` sobre Jetty): los dos
+  servicios corren en Tomcat, no hay Jetty en el classpath de runtime y `spring-webflux` entra solo
+  por `WebClient` en el BFF.
+* **CVE-2026-47893** (`spring-webflux`, solo BFF, LOW): no hay endpoints WebSocket.
+
+Las excepciones se quitan al migrar a Spring Boot 4 (#426). Si alguna verificación deja de ser
+cierta (por ejemplo, un endpoint SSE nuevo), la excepción correspondiente se elimina.
+
+**Agente OpenTelemetry en las imágenes (#591).** `Dockerfile.api` y `Dockerfile.bff` bajan el
+agente `opentelemetry-javaagent.jar` de la release `v2.34.0` de
+`open-telemetry/opentelemetry-java-instrumentation` en una etapa aparte (`otel-agent`), la
+verifican con `sha256sum -c` contra un SHA-256 fijado en el propio Dockerfile (si no coincide,
+falla el build) y la copian a `/app/otel/` de solo lectura. El jar queda dentro de la imagen y
+por eso entra en el escaneo de Trivy. Subir de versión es manual y en los dos Dockerfiles
+(`OTEL_AGENT_VERSION` y `OTEL_AGENT_SHA256`; el checksum sale del `digest` del asset en la
+release): Dependabot no ve esa descarga. El agente solo corre si el compose de producción define
+`JAVA_TOOL_OPTIONS`; ver el runbook del VPS, sección 2.16. El job `docker-compose-validation`
+exporta valores de mentira de `OTEL_EXPORTER_OTLP_ENDPOINT` y `OTEL_EXPORTER_OTLP_HEADERS`
+porque el compose de producción las exige.
 
 **Excepción:** `menta-api` y `menta-bff` pueden usar `latest` en los compose
 porque son imágenes que **se construyen localmente** y no se descargan de un
@@ -429,8 +501,9 @@ El análisis de composición de software es responsabilidad de **Dependabot**
 | `gradle` | `/buildSrc` | El build incluido `buildSrc`, que Dependabot no ve desde la raíz |
 | `github-actions` | `/` | Las actions de `.github/workflows/`; actualiza el SHA completo y su comentario `# vX.Y.Z`, por lo que se conserva el pinning de ADR-0024 |
 
-`npm` no está configurado porque no hay un `package.json` versionado en el
-repositorio.
+`npm` no está configurado a propósito: `infra/qr-reader/package.json` no declara ninguna
+dependencia (usa solo el runner de tests de Node), así que no hay nada que escanear. Si se
+agrega una dependencia npm, hay que sumar el ecosistema `npm` para `/infra/qr-reader`.
 
 Dependabot corre los lunes y abre PRs contra `develop`. Los bumps *minor* y
 *patch* llegan agrupados para no inundar la cola de revisión; los *major* llegan

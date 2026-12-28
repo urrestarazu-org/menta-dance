@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Enlace para elegir contraseña', 'users', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Enlace para elegir contraseña</h1>
+
+    <div class="card space-y-4">
+        <p th:if="${email != null}">
+            <span th:text="${activation} ? 'Con este enlace la persona activa su cuenta (si la creó un administrador, también elige su contraseña):' : 'Con este enlace la persona elige una contraseña nueva:'">Con este enlace la persona elige una contraseña nueva:</span>
+            <strong class="break-all" th:text="${email}">ada@example.com</strong>
+        </p>
+        <p th:if="${email == null}"
+           th:text="${activation} ? 'Con este enlace la persona activa su cuenta (si la creó un administrador, también elige su contraseña).' : 'Con este enlace la persona elige una contraseña nueva.'">Con este enlace la persona elige una contraseña nueva.</p>
+
+        <div class="field">
+            <label class="field-label" for="password-link">Enlace de un solo uso</label>
+            <input class="field-input" id="password-link" type="text" readonly autocomplete="off"
+                   spellcheck="false" aria-describedby="password-link-help" th:value="${link}"/>
+            <p class="text-sm" id="password-link-help">
+                Sirve una sola vez y vence el <span th:text="${expiresLabel}">lunes 14 de diciembre a las 13:00</span>.
+                Lo mostramos solo ahora: si lo perdés, generá otro (el anterior deja de funcionar).
+            </p>
+        </div>
+
+        <div th:replace="~{fragments/components :: alert('warning', 'Entregalo solo a la persona dueña de la cuenta, por un canal que ella controle.')}"></div>
+
+        <p><a th:href="${backUrl}">Volver a la cuenta</a></p>
+    </div>
+</div>
+</th:block>
+</body>
+</html>

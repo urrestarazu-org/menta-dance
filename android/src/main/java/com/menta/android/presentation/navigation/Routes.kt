@@ -21,6 +21,9 @@ data object MySessions
 @Serializable
 data object MyAttendance
 
-/** Only the non-secret session id travels as an argument; the credential never does. */
+/**
+ * Only non-secret values travel as arguments; the credential never does. [scheduledAtEpochMillis]
+ * (the session start) tells the screen which local day to read the check-in from.
+ */
 @Serializable
-data class AccessQr(val sessionId: String)
+data class AccessQr(val sessionId: String, val scheduledAtEpochMillis: Long)

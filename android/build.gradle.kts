@@ -7,6 +7,41 @@ plugins {
     alias(libs.plugins.hilt.android)
 }
 
+// Upload-key signing of the release variant. The credentials come only from the
+// environment (never from the repository or a versioned gradle.properties):
+//   - none set  -> release stays UNSIGNED. This is what CI does: it compiles the release
+//                  variant to catch broken code and has no signing secrets.
+//   - all set   -> release is signed with the upload key.
+//   - some set  -> configuration fails naming the missing variables (never their values),
+//                  so a typo cannot silently produce an unsigned artifact meant for Play.
+// providers.environmentVariable keeps the variables tracked as configuration inputs.
+val uploadSigningVariables = listOf(
+    "MENTA_UPLOAD_STORE_FILE",
+    "MENTA_UPLOAD_STORE_PASSWORD",
+    "MENTA_UPLOAD_KEY_ALIAS",
+    "MENTA_UPLOAD_KEY_PASSWORD",
+)
+val uploadSigning: Map<String, String> = uploadSigningVariables
+    .mapNotNull { name ->
+        providers.environmentVariable(name).orNull?.takeIf { it.isNotBlank() }?.let { name to it }
+    }
+    .toMap()
+val uploadSigningMissing = uploadSigningVariables - uploadSigning.keys
+val uploadSigningEnabled = uploadSigningMissing.isEmpty()
+if (uploadSigning.isNotEmpty() && !uploadSigningEnabled) {
+    throw GradleException(
+        "Incomplete release signing environment. Missing or blank: " +
+            uploadSigningMissing.joinToString() +
+            ". Set all of ${uploadSigningVariables.joinToString()} to sign the release build, " +
+            "or none of them to build it unsigned (see android/README.md).",
+    )
+}
+if (uploadSigningEnabled && !file(uploadSigning.getValue("MENTA_UPLOAD_STORE_FILE")).isFile) {
+    throw GradleException(
+        "MENTA_UPLOAD_STORE_FILE does not point to an existing file (see android/README.md).",
+    )
+}
+
 android {
     namespace = "com.menta.android"
     // Compose 1.13 libraries require compiling against Android API 37.1 or later,
@@ -19,9 +54,20 @@ android {
         applicationId = "com.menta.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (uploadSigningEnabled) {
+            create("release") {
+                storeFile = file(uploadSigning.getValue("MENTA_UPLOAD_STORE_FILE"))
+                storePassword = uploadSigning.getValue("MENTA_UPLOAD_STORE_PASSWORD")
+                keyAlias = uploadSigning.getValue("MENTA_UPLOAD_KEY_ALIAS")
+                keyPassword = uploadSigning.getValue("MENTA_UPLOAD_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -33,12 +79,21 @@ android {
             // El cleartext que esto implica queda habilitado únicamente para
             // debug, vía src/debug/res/xml/network_security_config.xml.
             buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8081\"")
+            // The local BFF (8080) serves the public privacy policy page; 10.0.2.2 as above.
+            buildConfigField("String", "PRIVACY_POLICY_URL", "\"http://10.0.2.2:8080/politica-privacidad\"")
         }
 
         release {
             // HTTPS obligatorio: release no habilita cleartext en ninguna forma.
             buildConfigField("String", "API_BASE_URL", "\"https://api.mentadance.com\"")
-            isMinifyEnabled = false
+            buildConfigField("String", "PRIVACY_POLICY_URL", "\"https://mentadance.com/politica-privacidad\"")
+            // R8: shrinks code and, with isShrinkResources, resources. The rules the app
+            // adds on top of the library-bundled ones live in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (uploadSigningEnabled) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

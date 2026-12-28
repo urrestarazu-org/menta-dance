@@ -1,0 +1,20 @@
+name: Gradle network retries
+description: >
+  Amplía los reintentos de Gradle ante errores transitorios de red al bajar dependencias (#904).
+  Maven Central responde 429 Too Many Requests de forma intermitente. Gradle ya reintenta 408, 429 y 5xx,
+  pero por defecto hace 3 intentos con 1 s de espera inicial (unos 3 s en total), menos que la ventana del
+  límite. Con 6 intentos y 5 s iniciales (con retroceso exponencial) espera hasta unos 2,5 minutos antes de
+  fallar. No oculta errores: una dependencia que no existe sigue fallando de inmediato (404).
+
+runs:
+  using: composite
+  steps:
+    - name: Configure Gradle network retries
+      shell: bash
+      run: |
+        gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$gradle_home"
+        {
+          echo "systemProp.org.gradle.internal.network.retry.max.attempts=6"
+          echo "systemProp.org.gradle.internal.network.retry.initial.backOff=5000"
+        } >> "$gradle_home/gradle.properties"

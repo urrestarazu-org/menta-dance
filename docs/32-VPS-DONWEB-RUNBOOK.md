@@ -406,7 +406,7 @@ Puntos a tener en cuenta:
 - **Despliegue:** `deploy.sh` con los digests que ya corrían, como en la sección anterior. Backup previo `menta-20261109T231457Z`, los cinco contenedores `Healthy` y "Deploy completado".
 - **Comprobación en el contenedor** (`docker exec menta-api …`, sin mostrar valores): las ocho variables llegaron con valor. Las de SMTP se miran con el nombre que les da el compose, `SPRING_MAIL_USERNAME` y `SPRING_MAIL_PASSWORD`; mirar `SMTP_USERNAME` daría "VACÍA" aunque esté bien cargada.
 - **Salud:** `https://mentadance.com/` y `https://api.mentadance.com/actuator/health` devolvieron 200.
-- **Qué no se comprobó:** que la variable llegue con valor prueba que está cargada, no que sea correcta. No se verificó el CBU ni el alias contra el banco, el pull zone y la librería de video contra Bunny.net, ni que las credenciales de SMTP autentiquen: no se envió ningún correo real. Esa prueba queda pendiente.
+- **Qué no se comprobó:** que la variable llegue con valor prueba que está cargada, no que sea correcta. No se verificó el CBU ni el alias contra el banco, el pull zone y la librería de video contra Bunny.net (el 2026-11-29 resultó que el hostname del pull zone estaba mal cargado: ver «Incidente del 2026-11-29» más abajo), ni que las credenciales de SMTP autentiquen: no se envió ningún correo real. Esa prueba queda pendiente.
 - **Mercado Pago** no cambió en este paso: sigue con las credenciales de pruebas del 2026-10-20. Pasar a cobros reales y el webhook de producción se siguen en #641 y #647.
 
 **Antes del próximo despliegue (#840): clave de API de la biblioteca.** La API lista los videos de la biblioteca con la API de
@@ -425,7 +425,8 @@ variables de arriba, valor sin comillas) **antes** de desplegar una imagen con e
 contenedor. La biblioteca debe tener *CDN token authentication* activada (en esa misma página) y *MP4 Fallback*. Si la biblioteca
 restringe *Allowed domains* o activa *Block Direct URL File Access*, en producción tienen que estar los dominios reales
 del sitio (se comparan con el *hostname* del `Referer`); son ajustes de Bunny.net que decide quien administra la
-biblioteca. Este paso no se ejecutó ni se comprobó contra Bunny.net.
+biblioteca. Las claves de la API y de firma se cargaron el 2026-11-29, antes del deploy de `v0.4.0`; la comprobación contra
+Bunny.net se hizo ese mismo día (ver «Incidente del 2026-11-29»).
 
 **Diagnóstico de video en producción (#751).** Si una lección no reproduce el video, la batería de Bruno
 `bruno/Diagnostics/Video` pregunta, desde un equipo de desarrollo (no hace falta entrar al VPS), qué firma la API y qué
@@ -436,6 +437,62 @@ Usar una cuenta de alumno dedicada al diagnóstico; las credenciales y la URL fi
 pegar capturas de la timeline de Bruno, que muestra la URL con el token). Detalle, tabla de decisión y precauciones en la
 sección "Diagnóstico de video" de [`bruno/README.md`](../bruno/README.md). Este procedimiento no se ejecutó contra
 producción.
+
+**Incidente del 2026-11-29 (#878): el video no se reproducía en producción tras el deploy de `v0.4.0`.** Eran dos errores
+de configuración de `/opt/menta/.env`, cargada el 2026-11-09 (#633) y no comprobada contra Bunny.net hasta el primer uso.
+
+- **Síntoma 1.** `/gestion/videos/{id}/ver` mostraba "la biblioteca de videos no está disponible" (503 del BFF). El log del
+  BFF decía `Virtual API unavailable: preview answered without a usable URL`, y el de la API no tenía ningún WARN de
+  `Bunny Stream library`: la llamada a la biblioteca funcionaba y lo que fallaba era la URL.
+- **Causa 1.** `APP_CDN_BUNNYNET_PULLZONEHOSTNAME` tenía el nombre de la propiedad pegado delante del valor
+  (`bunny.pull-zone-hostname=<host>`). La API firmó `https://bunny.pull-zone-hostname=<host>/…`; en esa URL Java no
+  reconoce un host (`URI.getHost()` da `null`) y el BFF, que exige una URL `https` con host, la descartó. Hasta #883 la validación de
+  arranque de la API no lo detectaba (rechazaba placeholders, barras y espacios, pero no un `=`); ahora exige que el
+  hostname sea un nombre DNS (letras, dígitos, guiones y puntos) y la API no arranca con un valor como ese.
+- **Síntoma 2.** Corregido el prefijo, la página mostraba el reproductor, pero el CDN respondía `403` al pedido del `.mp4`
+  firmado. La clave de firma ya se había descartado como causa (ver abajo).
+- **Causa 2.** El hostname cargado no era el del pull zone de la biblioteca. Su nombre (`menta-virtual-academy`) coincide
+  con el del proyecto anterior del VPS, así que probablemente venía de esa configuración (inferencia, no verificada).
+  Cada pull zone tiene su propia clave de token: firmar con la clave de la biblioteca contra otro pull zone da `403`.
+- **Cómo se diagnosticó**, sin exponer ninguna clave:
+  1. El log de la API, `docker logs menta-api --since 60m 2>&1 | grep "signed URL"`: la línea
+     `Bunny.net signed URL: videoId=… host=… file=…` no lleva el token y muestra el host con el que se firma. Ahí se vio el
+     prefijo sobrante.
+  2. La clave de firma se descartó comparando una huella corta entre el `.env` local, donde funcionaba, y el del VPS:
+     `grep '^APP_CDN_BUNNYNET_SECURITYKEY=' .env | cut -d= -f2- | tr -d '\n' | sha256sum | cut -c1-8` (en macOS,
+     `shasum -a 256`). Las huellas coincidieron, así que la clave era la correcta.
+  3. `curl -sI https://<host>/` devuelve la cabecera `cdn-pullzone`, que identifica el pull zone de un host y no es un
+     secreto. Sirve para comparar el host del VPS con el de un entorno que funciona.
+  4. La pestaña Red del navegador distingue un `403` de Bunny (hay código HTTP) de un error de red (`net::ERR_…`, sin
+     código). La URL firmada del pedido lleva el token: no pegarla en un chat ni en un issue.
+- **Arreglo.** Corregir el valor en `/opt/menta/.env` (con una copia previa, que se borra al terminar) y re-desplegar con los
+  digests que ya corren, como se explica abajo en «Aplicar un cambio de `.env`». El valor correcto es el hostname del pull
+  zone de la biblioteca de Bunny: conviene copiarlo del `.env` de un entorno donde la reproducción ya funcionó y comprobar
+  que su `cdn-pullzone` coincida.
+- **Qué se comprobó.** La vista previa de `/gestion/videos/{id}/ver` reproduce un video en producción, con el valor
+  corregido y la biblioteca con *Allowed domains* `mentadance.com`, *Block Direct URL File Access* activo y *Enable direct
+  play* apagado.
+- **Qué no se comprobó.** Si hacía falta agregar `mentadance.com` a *Allowed domains*: se agregó durante el diagnóstico,
+  antes de dar con la causa, y no se probó sin él. Tampoco la reproducción de una lección por un alumno con suscripción,
+  el rol de instructor, otros navegadores ni dispositivos, ni la carga de las miniaturas del listado en producción.
+
+**Aplicar un cambio de `.env`.** Un cambio en `/opt/menta/.env` no llega al contenedor hasta recrearlo. Se aplica
+re-desplegando con los digests que ya corren, que se leen del propio archivo; como `previous-digests` solo se reescribe
+cuando los digests cambian (`infra/docker/prod/deploy.sh`), el punto de rollback a la versión anterior no se pisa:
+
+```bash
+cp -p /opt/menta/.env /opt/menta/.env.bak        # antes de editar; tiene los mismos secretos
+# ... editar el valor ...
+API_D=$(grep '^API_DIGEST=' /opt/menta/.env | cut -d= -f2-)
+BFF_D=$(grep '^BFF_DIGEST=' /opt/menta/.env | cut -d= -f2-)
+echo "API=${API_D:0:19}…  BFF=${BFF_D:0:19}…"      # si alguno sale vacío, no seguir
+/opt/menta/deploy.sh "$API_D" "$BFF_D"           # backup previo, recreación y health check
+docker exec menta-api printenv APP_CDN_BUNNYNET_PULLZONEHOSTNAME   # el hostname no es secreto
+rm /opt/menta/.env.bak
+```
+
+Para una clave, no imprimir el valor: comparar la huella de 8 caracteres de arriba. Comprobar siempre en el contenedor
+(`docker exec menta-api printenv …`) y no solo en el archivo, porque el archivo cambia sin que la API lo note.
 
 ### 2.10 Despliegue con deploy.sh (#593)
 
@@ -768,9 +825,9 @@ stat -c '%a %U:%G' /opt/menta/backup.env                                     # s
 
 Un backup a mano (`systemctl start menta-backup.service`) terminó con `Backup completado` y el check pasó a verde con el último aviso de hace un minuto. **No se probó** el camino de fallo (`BACKUP_PING_URL/fail`) ni la alerta por falta de aviso a tiempo. Para probar la alerta de fallo se puede ejecutar `curl -fsS "$URL/fail"` desde una terminal que ya tenga la URL en una variable (sin escribirla en el historial).
 
-### 2.12 Landing temporal de la membresía Full Pass (#685)
+### 2.12 Landing temporal de la membresía Full Pass (#685, #950)
 
-Para usar `https://mentadance.com/` en la propaganda de la membresía durante un evento, el BFF puede servir en `/` una landing de la **Membresía Full Pass Menta 2027** en lugar de la home del catálogo. Es **temporal** y viene **apagada**: con la propiedad apagada, `/` es la home de siempre. El resto del sitio (login, registro, clases, planes) no cambia en ningún caso; no se anula ninguna otra ruta.
+Para usar `https://mentadance.com/membresia` en la propaganda de la membresía durante un evento, el BFF sirve en `/membresia` una landing de la **Membresía Full Pass Menta 2027**. Es **temporal** pero está **siempre disponible**: no hay interruptor. `/` es siempre la home del catálogo, y el pie de página del sitio tiene un link «Membresía» que lleva a la landing, con y sin sesión. El resto del sitio (login, registro, clases, planes) no cambia.
 
 **Qué muestra.** Qué incluye la membresía, la tabla de precios y las condiciones, tal como figuran en el documento de la membresía (el PDF es la fuente de verdad). La tabla tiene 13 tramos (cuota, cantidad de cuotas y total) y se recalcula en cada request con la fecha de Argentina: el tramo vigente tiene botón de pago y cuenta regresiva, los futuros se ven bloqueados y los vencidos tachados con "Finalizado". El día límite ("Alta hasta") es inclusivo: el precio rige hasta las 23:59 de ese día y a las 00:00 pasa al siguiente. Los dos primeros tramos (asistencia perfecta 2026 y sábado 7 de noviembre) vencen el mismo día y están vigentes a la vez. Pasado el último plazo la página dice que la inscripción finalizó.
 
@@ -778,21 +835,22 @@ Para usar `https://mentadance.com/` en la propaganda de la membresía durante un
 
 | Variable | Qué hace |
 |---|---|
-| `MENTA_LANDING_MEMBERSHIP_ENABLED` | `true` enciende la landing en `/`. Por defecto `false` |
 | `MENTA_LANDING_MEMBERSHIP_PAY_URL_01` a `_13` | Opcional: pisa o agrega el link de suscripción de Mercado Pago de un tramo, en el orden de la tabla (01 = asistencia perfecta 2026, 13 = 11 de octubre de 2027). Si no se define, rige el valor por defecto de `application.yml` |
 
-Los links de suscripción son públicos (se ven en el HTML de la página), así que los conocidos están en `application.yml` como valor por defecto de `pay-url` de cada tramo (`${MENTA_LANDING_MEMBERSHIP_PAY_URL_01:https://mpago.la/...}`): hoy los tramos 01 a 05 (hasta el 11 de enero de 2027). Para los demás hay dos caminos: pegar el link en `application.yml` y hacer un nuevo release, o definir la variable de entorno del tramo sin tocar el código. La variable, si existe, pisa al valor por defecto. Cada link debe ser `https`. Con la landing encendida, el BFF aplica estas reglas al arrancar (el mensaje del error nombra el tramo y la variable):
+Los links de suscripción son públicos (se ven en el HTML de la página), así que los conocidos están en `application.yml` como valor por defecto de `pay-url` de cada tramo (`${MENTA_LANDING_MEMBERSHIP_PAY_URL_01:https://mpago.la/...}`): hoy los tramos 01 a 05 (hasta el 11 de enero de 2027). Para los demás hay dos caminos: pegar el link en `application.yml` y hacer un nuevo release, o definir la variable de entorno del tramo sin tocar el código. La variable, si existe, pisa al valor por defecto. Cada link debe ser `https`. El BFF aplica estas reglas al arrancar (el mensaje del error nombra el tramo y la variable):
 
 - Un link presente que no sea `https` válido **impide arrancar**, sea de un tramo vigente o futuro.
 - Un tramo **vigente hoy** sin link **impide arrancar**: la página no tendría cómo suscribirse.
 - Un tramo **futuro** sin link **no impide arrancar**: se registra un `WARN` que lo nombra y, cuando le llega el turno, su fila muestra "Link de pago próximamente" en lugar del botón. Los links de los tramos siguientes se pueden cargar a medida que se acercan sus fechas, pero hay que **reiniciar el BFF** después de cargarlos.
 - Un tramo vencido no necesita link.
 
-Con la landing apagada no se valida nada. Los precios, cuotas y fechas se cambian en `application.yml`; solo los links van por entorno.
+Los precios, cuotas y fechas se cambian en `application.yml`; solo los links van por entorno.
 
-**Para activarla en el VPS.** El `docker-compose.prod.yml` ya pasa al BFF `MENTA_LANDING_MEMBERSHIP_ENABLED` (con `${VAR:-false}`, #687) y los datos de contacto (`MENTA_CONTACT_*`). Con el tag desplegado, en `/opt/menta/.env` (nunca en el repositorio ni en el historial del shell) hay que cargar `MENTA_LANDING_MEMBERSHIP_ENABLED=true`, `MENTA_CONTACT_NAME` y `MENTA_CONTACT_PHONE`, y reiniciar el BFF (sección 2.10). Se verifica con `curl -s https://mentadance.com/ | grep -c data-price-row`, que debe dar 13. Las `MENTA_LANDING_MEMBERSHIP_PAY_URL_NN` **no** están declaradas en el compose a propósito: un valor vacío en el entorno pisaría el link que trae `application.yml`. Los links de los tramos 06 a 13 se agregan en `application.yml` (y un nuevo release) o, si se prefiere el entorno, declarando esa variable en el compose.
+**Despliegue en el VPS.** No hay nada que activar: con el tag desplegado la landing ya está en `/membresia`. Conviene cargar en `/opt/menta/.env` (nunca en el repositorio ni en el historial del shell) `MENTA_CONTACT_NAME` y `MENTA_CONTACT_PHONE` (el `docker-compose.prod.yml` los pasa al BFF) y reiniciar el BFF (sección 2.10). Se verifica con `curl -s https://mentadance.com/membresia | grep -c data-price-row`, que debe dar 13, y con `curl -s https://mentadance.com/ | grep -c data-price-row`, que debe dar 0 (la home es el catálogo). Un `MENTA_LANDING_MEMBERSHIP_ENABLED` que haya quedado en `/opt/menta/.env` se ignora: el compose ya no lo pasa al BFF y la aplicación no lo lee, así que no hace falta tocar el VPS. Las `MENTA_LANDING_MEMBERSHIP_PAY_URL_NN` **no** están declaradas en el compose a propósito: un valor vacío en el entorno pisaría el link que trae `application.yml`. Los links de los tramos 06 a 13 se agregan en `application.yml` (y un nuevo release) o, si se prefiere el entorno, declarando esa variable en el compose.
 
-**Cómo volver atrás.** Poner `MENTA_LANDING_MEMBERSHIP_ENABLED=false` (o quitar la variable) y reiniciar el BFF: `/` vuelve a la home del catálogo. Cuando termine la campaña se puede borrar la funcionalidad revirtiendo el PR de #685. No hay migraciones ni cambios en la API.
+**Link difundido.** Quien haya guardado o compartido `https://mentadance.com/` con la landing deja de verla en la home: la URL de la membresía es ahora `https://mentadance.com/membresia`. Si ya se difundió para el evento, conviene avisar la nueva URL antes de desplegar.
+
+**Cómo retirarla.** Sin interruptor, bajarla de urgencia implica revertir el cambio y desplegar. Cuando termine la campaña se retira borrando la ruta (`MembershipLandingController`), el link «Membresía» del pie de página (`fragments/site.html`) y la configuración de la landing (`MembershipLandingConfig`, `MembershipLandingProperties`, el bloque `menta.landing.membership` de `application.yml` y la plantilla `membership-landing.html`). No hay migraciones ni cambios en la API.
 
 ### 2.13 Marcar o desmarcar un usuario de prueba (#698)
 
@@ -904,7 +962,7 @@ No se usa `/gestion/usuarios/nuevo` (#378): crea solo cuentas de personal (no al
 
 **Limitaciones conocidas.**
 
-- **Videos de las lecciones:** dependen de la clave real y de la configuración de la biblioteca de Bunny.net (2.9), y la firma de #751 no se contrastó contra la biblioteca real. #493 (los videos de las lecciones no se reproducen) sigue abierto.
+- **Videos de las lecciones:** dependen de la clave real y de la configuración de la biblioteca de Bunny.net (2.9). La vista previa del personal (`/gestion/videos/{id}/ver`) se comprobó en producción el 2026-11-29, tras corregir el hostname del pull zone (2.9, «Incidente del 2026-11-29»). La reproducción de una lección por un alumno con suscripción sigue sin probarse en producción. #493 (los videos de las lecciones no se reproducen) probablemente tenía la misma causa (hipótesis, sin verificar); se cierra cuando se pruebe esa lección.
 - **Webhook de Mercado Pago:** con la clave de "Modo de prueba" en el `.env`, la API rechaza los webhooks del vendedor de prueba por firma inválida (2.9, #515); el cambio a "Modo productivo" es #647.
 - **Transferencia:** la pantalla muestra los datos bancarios reales cargados en 2.9. Una compra de demo no mueve dinero, pero la aprueba un admin a mano.
 - **Planes:** se crean por API (`Create Plan` de Bruno, #762) y no tienen pantalla; no hay alta masiva ni edición ni baja, y la creación no queda auditada (solo una línea de log con el id del plan y del admin). Ver "Contenido de demo".
@@ -916,6 +974,73 @@ No se usa `/gestion/usuarios/nuevo` (#378): crea solo cuentas de personal (no al
 - **Cursos presenciales:** pasarlos a "Inactivo" al editarlos en `/gestion/cursos-presenciales`.
 - **Cursos virtuales y suscripción:** `Unpublish Course` (o `Delete Course`) y `Cancel Subscription (Admin)` de Bruno.
 - **Volver al estado anterior completo:** restaurar el backup anotado en los requisitos ("Restaurar un backup", 2.10). Se pierde todo lo que se escribió en la base después de ese backup, también lo real. Para volver a la versión anterior de la aplicación, el rollback de 2.10.
+
+### 2.16 Telemetría de producción en Grafana Cloud (#591)
+
+Con 4 GB de RAM no caben `otel-collector`, Loki ni Grafana en el VPS (el compose de producción no los define, y `docker-compose-validation` del CI falla si aparecen). Las trazas y los logs de la API y el BFF van por OTLP directo a Grafana Cloud (plan gratuito, stack `urrestarazualejandro`, región `sa-east-1`). Decisión de arquitectura en ADR-0013, nota «Producción».
+
+**Cómo está armado.**
+
+- **Agente en la imagen.** `Dockerfile.api` y `Dockerfile.bff` descargan el agente OpenTelemetry Java `v2.34.0` (release estable de `open-telemetry/opentelemetry-java-instrumentation`) en una etapa aparte, verifican su SHA-256 (`da44154c…555d`; el build falla si no coincide) y lo copian a `/app/otel/opentelemetry-javaagent.jar`, de solo lectura y con dueño `root`. No cambia ninguna dependencia de Gradle ni código de la aplicación. Para subir de versión: cambiar `OTEL_AGENT_VERSION` y `OTEL_AGENT_SHA256` en **los dos** Dockerfiles (el checksum sale del `digest` del asset `opentelemetry-javaagent.jar` en la página del release o de `gh api repos/open-telemetry/opentelemetry-java-instrumentation/releases/latest`).
+- **Solo se activa en producción.** El agente corre únicamente si `JAVA_TOOL_OPTIONS=-javaagent:/app/otel/opentelemetry-javaagent.jar`, y esa variable la pone `docker-compose.prod.yml`. El compose local, `bootRun` y `docker run` de la imagen no cambian.
+- **Configuración.** Solo variables `OTEL_*` estándar, en el compose: `OTEL_SERVICE_NAME` (`menta-dance-api` y `menta-dance-bff`), `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, `OTEL_TRACES_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_METRICS_EXPORTER=none` y `deployment.environment=production`. Las dos que dependen del stack, `OTEL_EXPORTER_OTLP_ENDPOINT` y `OTEL_EXPORTER_OTLP_HEADERS`, salen de `/opt/menta/.env` y son obligatorias: sin ellas `docker compose` se niega a arrancar (también `deploy.sh`, en el `compose pull`, antes de tocar los contenedores).
+
+**Límites del plan gratuito** (de https://grafana.com/pricing/, leída el 2026-12-27; el plan puede cambiar, revisar la página antes de confiar en estos números): logs 50 GB al mes con retención de **14 días**; trazas 50 GB al mes con retención de **14 días**; métricas 10 000 series activas con 14 días (no se envían: `OTEL_METRICS_EXPORTER=none`); 3 usuarios activos de visualización por mes. La retención de 14 días es menor que los 90 días de ADR-0013: queda anotada como excepción en el ADR.
+
+**Crear el token y cargarlo en el VPS.**
+
+1. En Grafana Cloud, crear una *access policy* nueva (Cloud Portal → Access Policies, o Administration → Cloud access policies del stack) con **solo** los scopes `logs:write` y `traces:write` (no `metrics:write`, no lectura) y generar un token con vencimiento. El nombre de los scopes figura en https://grafana.com/docs/grafana-cloud/security-and-account-management/authentication-and-permissions/access-policies/.
+2. El valor del header es `Authorization=Basic <base64 de "<instanceID>:<token>">`; el `instanceID` y el endpoint exacto salen del mosaico «OpenTelemetry» del stack (para `sa-east-1`: `https://otlp-gateway-prod-sa-east-1.grafana.net/otlp`). Armar el base64 en una terminal local sin dejar el token en el historial (por ejemplo con `read -rs` y `printf`), nunca en un chat, ticket, commit ni captura de pantalla.
+3. En el VPS, con la copia previa que pide «Aplicar un cambio de `.env`» (2.9), agregar a `/opt/menta/.env` (permisos `600`) las dos variables de `production.env.example` (`OTEL_EXPORTER_OTLP_ENDPOINT` y `OTEL_EXPORTER_OTLP_HEADERS`); el header va **entre comillas dobles** porque lleva un espacio. Aplicar con el re-despliegue de esa misma sección, que además descarga las imágenes con el agente.
+4. Comprobar sin imprimir el secreto: `docker exec menta-api printenv OTEL_EXPORTER_OTLP_ENDPOINT` y, del header, solo que no esté vacío (`docker exec menta-api sh -c 'test -n "$OTEL_EXPORTER_OTLP_HEADERS" && echo ok'`). En `docker logs menta-api` debe aparecer `opentelemetry-javaagent - version: 2.34.0`.
+5. Si el token se filtra: revocarlo en Grafana Cloud, crear otro y repetir el paso 3.
+
+**Muestreo.** `OTEL_TRACES_SAMPLER=parentbased_traceidratio` con `OTEL_TRACES_SAMPLER_ARG` (por defecto `0.1`: el 10 % de las trazas). Para cambiarlo, agregar `OTEL_TRACES_SAMPLER_ARG=<0 a 1>` al `.env` y re-desplegar (el valor se lee al arrancar la JVM). `1` envía todas (útil para la defensa o una prueba); `0` no envía trazas. El muestreo de «parent based» respeta la decisión del servicio que originó la petición: el BFF decide y la API sigue su decisión, así que una traza sale completa o no sale. Los logs no se muestrean y cuentan contra los 50 GB: si la cuota se acerca, bajar el nivel de log con `LOGGING_LEVEL_COM_MENTA=INFO` y `LOGGING_LEVEL_ORG_HIBERNATE_SQL=INFO` (hoy `application.yml` los deja en `DEBUG` y el agente exporta todo lo que Logback emite).
+
+**Cómo verificar** (una petición en producción aparece como traza y sus logs se encuentran):
+
+1. Para la prueba, dejar `OTEL_TRACES_SAMPLER_ARG=1`; hacer una petición real, por ejemplo `curl -fsS https://mentadance.com/classes -o /dev/null`.
+2. En Grafana → Explore → fuente de trazas del stack (Tempo): buscar `service.name = menta-dance-bff`; la traza debe mostrar el span del BFF y, debajo, el de la API cuando la página la consulta (las dos con el mismo `trace_id`; el agente propaga `traceparent` solo).
+3. En Explore → fuente de logs (Loki): `{service_name="menta-dance-api"} | trace_id="<id de la traza>"`. Los logs de una petición llevan el `trace_id` y el `span_id` de su traza (el agente los agrega a cada registro) y la vista de la traza enlaza a ellos. Los nombres de las fuentes de datos y de las etiquetas (`service_name`) son los habituales de Grafana Cloud y **no se probaron contra el stack real**: ajustar al verlo.
+4. **No hay `correlationId` en el código.** ADR-0013 lo menciona, pero ningún filtro lo genera ni lo pone en el MDC (se comprobó con una búsqueda en `api/` y `bff/`; el único `correlationId` es una columna de pagos). Hasta que exista, el hilo que une un log con su petición es el `trace_id`. Si se implementa el `correlationId`, el agente solo lo exporta si se lo pide: `OTEL_INSTRUMENTATION_LOGBACK_APPENDER_EXPERIMENTAL_MDC_ATTRIBUTES_INCLUDED=correlationId`.
+5. Al terminar, volver `OTEL_TRACES_SAMPLER_ARG` a su valor normal.
+
+**Qué llega a Grafana Cloud y qué se redacta** (ADR-0013, #501). Comprobado el 2026-12-27 con el agente `2.34.0` real contra un servidor y un cliente HTTP de prueba:
+
+| Dato | ¿Sale? | Detalle |
+|---|---|---|
+| Encabezados HTTP (`Authorization`, `Cookie`, `X-Refresh-Token`) | No | El agente solo captura los que se listan en `OTEL_INSTRUMENTATION_HTTP_{CLIENT,SERVER}_CAPTURE_{REQUEST,RESPONSE}_HEADERS`; no están definidas. En la prueba no apareció ningún encabezado en los spans. |
+| Cuerpos de petición y respuesta (contraseñas, tokens de `POST`) | No | El agente no captura cuerpos. |
+| Parámetros de la URL (`url.query`, `url.full`) | Sí, con valores | Por defecto el agente solo reemplaza por `REDACTED` los de `AWSAccessKeyId`, `Signature`, `X-Amz-Signature`, `X-Amz-Credential`, `X-Amz-Security-Token`, `sig` y `X-Goog-Signature`. El compose agrega `token` con `OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS` (la lista reemplaza a la de fábrica, por eso repite las de fábrica). Cubre `GET /api/v1/billing/payments/{id}/proof?token=…` (en el span del servidor de la API y en el de cliente del BFF). |
+| **Ruta de la URL con un token** | **Sí, sin redactar** | Ver «Brecha conocida» abajo. |
+| Logs | Sí | Cuerpo del mensaje de Logback tal como lo emite la aplicación. La API ya redacta la ruta de activación en su log (`ActivationRequestLoggingFilter`, `/api/v1/auth/activate/[REDACTED]`). No se exportan atributos del MDC ni del contexto de Logback salvo que se pidan. |
+
+**Brecha conocida (sin cerrar): tokens en la ruta.** Los atributos de URL de los spans llevan la ruta completa y el agente **no documenta ninguna opción de variables de entorno para redactar rutas** (la redacción de «sensitive query parameters» alcanza solo a la consulta; `url_template_rules` de los clientes HTTP existe solo en la configuración declarativa y no quita `url.full`). Salen entonces, en claro: `GET /activar/{token}` (BFF, `url.path` del span del servidor), `GET /restablecer-contrasena/{token}` (BFF), `GET /api/v1/auth/activate/{token}` (API, `url.path`; y el span de cliente del BFF hacia la API, `url.full`). El nombre del span sí usa la ruta con plantilla (`GET /activar/{token}`). Mitigaciones que quedan fuera de este cambio, a decidir por el dueño del proyecto: (a) aceptar el riesgo: los tokens de activación duran 24 h y los de restablecimiento 1 h (`application.yml`), se consumen al usarse, los datos se borran a los 14 días y el acceso al stack está restringido (siguiente tabla); (b) una extensión del agente (`OTEL_JAVAAGENT_EXTENSIONS`, un jar con un procesador de spans que reescriba `url.path` y `url.full`), que es código nuevo y exige su propio issue; (c) un colector (Grafana Alloy) en el VPS con un procesador de atributos, que consume memoria que hoy no sobra. Fuentes: `docs/declarative-configuration-example.yaml` y `metadata.yaml` del agente `v2.34.0` en https://github.com/open-telemetry/opentelemetry-java-instrumentation, y https://opentelemetry.io/docs/zero-code/java/agent/instrumentation/http/ (solo documenta la captura de encabezados).
+
+**Control de acceso al stack de Grafana Cloud** (plantilla para que el dueño la complete; #591). Principios: sin acceso anónimo (el stack no tiene `GF_AUTH_ANONYMOUS_ENABLED`; no se activa ningún *public dashboard* ni *snapshot* público), mínimo privilegio y autenticación de dos factores para toda cuenta con rol de administrador.
+
+| Persona | Cuenta | Rol en el stack | Por qué lo necesita | 2FA | Fecha de alta |
+|---|---|---|---|---|---|
+| _(dueño)_ | _(a completar)_ | Admin | Administra el stack y los tokens | Sí, obligatoria | |
+| _(quien opera)_ | _(a completar)_ | Editor | Arma dashboards y consulta | Sí | |
+| _(tribunal/demo)_ | _(a completar)_ | Viewer | Solo ve el dashboard de la defensa | Recomendada | |
+
+Revisión: al terminar la defensa y cada trimestre, quitar las cuentas que ya no hacen falta. Los datos de producción (que pueden incluir rutas con tokens aún vigentes, ver «Brecha conocida») no se comparten con nadie fuera de esta lista.
+
+**Reglas de logs de producción que conviene saber.** `com.menta` y `org.hibernate.SQL` están en `DEBUG` en `application.yml`: con el agente todo eso viaja a Grafana (volumen y cuota). Se cambia con las variables `LOGGING_LEVEL_*` de arriba, sin tocar código.
+
+**Memoria y arranque** (medidos el 2026-12-27 con las imágenes reales, MySQL 8.4.11 y Redis de prueba en Docker de un equipo de desarrollo, con `--memory` igual al `mem_limit` del compose, la aplicación inactiva más 20 consultas a `/actuator/health`, **una sola corrida por caso** y el endpoint OTLP inalcanzable; no son los números del VPS ni de una carga real):
+
+| Servicio | Sin agente | Con agente | Diferencia |
+|---|---|---|---|
+| API (`mem_limit` 1 GB) | 408 MiB, arranque 10,2 s | 520 MiB, arranque 15,2 s | +112 MiB, +5 s |
+| BFF (`mem_limit` 768 MB) | 257 MiB, arranque 5,4 s | 363 MiB, arranque 8,5 s | +106 MiB, +3 s |
+
+El agente suma unos 110 MiB por JVM en reposo y 8 hilos más. Con `MaxRAMPercentage=75` el heap puede llegar a 768 MiB en la API (1 GB) y 576 MiB en el BFF, así que bajo carga la API queda con unos 250 MiB para todo lo demás (metaspace, código, hilos, agente): es ajustado. **No se subieron los límites** (la suma de `mem_limit` ya es 3,05 GB de 4 GB y el servidor usa swap). Antes de activarlo en el VPS: medir con `docker stats` durante el primer día y, si `docker inspect --format '{{.State.OOMKilled}}' menta-api` da `true`, bajar el heap con `API_JAVA_OPTS`/`BFF_JAVA_OPTS` (por ejemplo `-XX:MaxRAMPercentage=65.0`) antes que subir el límite. Además de la memoria, el exportador de trazas y de logs consume algo de CPU y red; con el muestreo en 0,1 es poco, pero **no se midió** bajo carga.
+
+**Rollback.** Con el compose nuevo, volver a una imagen anterior a este cambio (sin `/app/otel/`) hace que la JVM no arranque (`Error opening zip file or JAR manifest missing`), porque `JAVA_TOOL_OPTIONS` apunta a un jar que no existe. Para ese rollback, quitar temporalmente las líneas `JAVA_TOOL_OPTIONS` de `api` y `bff` en `/opt/menta/stack/prod/docker-compose.prod.yml` (o restaurar el compose anterior) antes de correr `deploy.sh`. Una vez que el digest anterior ya incluye el agente, el rollback es normal.
+
+**Qué no levanta producción.** `infra/docker/nginx/docker-compose.yml` (con `otel-collector`, Loki y un Grafana de acceso anónimo como `Viewer`, sin `profiles`) es el compose de desarrollo y CI: `release.yml` solo envía al VPS `infra/docker/prod` y `infra/docker/nginx/conf/conf.d` (el `tar` de «Contrato con `deploy.sh`»), `deploy.sh` usa `--file` con el compose de producción y `--remove-orphans`, y ese compose no usa `include` ni `extends`. El CI además falla si `otel-collector`, `loki`, `grafana` o `mailpit` aparecen como servicios del compose de producción.
 
 ### Decisiones diferidas
 

@@ -151,12 +151,35 @@ class ChangeUserRoleUseCaseImplTest {
         ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
         verify(outboxAppender).append(
             org.mockito.ArgumentMatchers.eq(AuthOutboxEventTypes.USER_ROLE_CHANGED),
-            org.mockito.ArgumentMatchers.eq(target.getId().getValue().toString()),
+            org.mockito.ArgumentMatchers.anyString(),
             payload.capture()
         );
         JsonNode json = new ObjectMapper().readTree(payload.getValue());
         assertThat(json.get("userId").asText()).isEqualTo(target.getId().getValue().toString());
         assertThat(json.get("newTokenVersion").asLong()).isEqualTo(5L);
+    }
+
+    @Test
+    void keys_each_role_change_event_on_the_user_and_the_new_token_version() {
+        // #915: keyed on the bare user id, the second change of the same user collided with the first on the
+        // outbox unique key (aggregate_id, event_type). Each change bumps the version, so each gets its own key.
+        User target = user(Role.STUDENT, UserStatus.ACTIVE, 4L);
+        withActiveAdmins();
+        found(target);
+        persistsWhatItIsGiven();
+        when(clock.now()).thenReturn(FIXED_NOW);
+
+        useCase.changeRole(command(target, Role.INSTRUCTOR));
+        useCase.changeRole(command(target, Role.STUDENT));
+
+        ArgumentCaptor<String> aggregateIds = ArgumentCaptor.forClass(String.class);
+        verify(outboxAppender, org.mockito.Mockito.times(2)).append(
+            org.mockito.ArgumentMatchers.eq(AuthOutboxEventTypes.USER_ROLE_CHANGED),
+            aggregateIds.capture(),
+            org.mockito.ArgumentMatchers.anyString()
+        );
+        String userId = target.getId().getValue().toString();
+        assertThat(aggregateIds.getAllValues()).containsExactly(userId + ":5", userId + ":6");
     }
 
     @Test

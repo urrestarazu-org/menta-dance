@@ -2,6 +2,7 @@ package com.menta.auth.domain.model;
 
 import com.menta.shared.domain.vo.Email;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -332,6 +333,30 @@ public class User {
         this.role = newRole;
         this.tokenVersion += 1;
         this.updatedAt = now;
+    }
+
+    /**
+     * Gives the holder a new first and last name, keeping the phone and the birth date (an account without profile
+     * gets one without them). The names follow the {@link UserProfile} rules, the same as at registration and at
+     * account creation. The name is not part of the access token, so this neither bumps the token version nor
+     * closes any session.
+     *
+     * @param now the instant of the change, taken from the application clock
+     * @return {@code true} when the stored names changed; {@code false} when they already were these (after
+     *     trimming) and nothing was touched
+     * @throws IllegalArgumentException when a name is blank or longer than {@value UserProfile#NAME_MAX_LENGTH}
+     */
+    public boolean rename(String firstName, String lastName, Instant now) {
+        Objects.requireNonNull(now, "now cannot be null");
+        String phone = profile == null ? null : profile.phone();
+        LocalDate birthDate = profile == null ? null : profile.birthDate();
+        UserProfile renamed = new UserProfile(firstName, lastName, phone, birthDate);
+        if (renamed.equals(profile)) {
+            return false;
+        }
+        this.profile = renamed;
+        this.updatedAt = now;
+        return true;
     }
 
     /**

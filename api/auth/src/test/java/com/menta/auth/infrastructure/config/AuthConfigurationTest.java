@@ -7,8 +7,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.menta.auth.application.port.in.ActivateAccountUseCase;
+import com.menta.auth.application.port.in.AdminPasswordResetUseCase;
 import com.menta.auth.application.port.in.ChangeUserRoleUseCase;
 import com.menta.auth.application.port.in.CreateUserUseCase;
+import com.menta.auth.application.port.in.GetAdminUserDetailUseCase;
 import com.menta.auth.application.port.in.GetCurrentUserUseCase;
 import com.menta.auth.application.port.in.ListUsersUseCase;
 import com.menta.auth.application.port.in.LoginUseCase;
@@ -19,8 +21,10 @@ import com.menta.auth.application.port.in.RequestPasswordResetUseCase;
 import com.menta.auth.application.port.in.ResendActivationUseCase;
 import com.menta.auth.application.port.in.ResetPasswordUseCase;
 import com.menta.auth.application.port.in.ResolveUserDisplayNamesUseCase;
+import com.menta.auth.application.port.in.UpdateUserProfileUseCase;
 import com.menta.auth.application.port.in.ValidateActivationTokenUseCase;
 import com.menta.auth.application.port.out.AccessTokenIssuer;
+import com.menta.auth.application.port.out.AccountTokenLinkBuilder;
 import com.menta.auth.application.port.out.ActivationDeliveryCipher;
 import com.menta.auth.application.port.out.ActivationRateLimitPort;
 import com.menta.auth.application.port.out.ActivationTokenGenerator;
@@ -45,6 +49,7 @@ import com.menta.auth.application.port.out.UserAuditRepository;
 import com.menta.auth.application.usecase.ActivationTokenIssuer;
 import com.menta.auth.application.usecase.GetCurrentUserUseCaseImpl;
 import com.menta.auth.application.usecase.ListUsersUseCaseImpl;
+import com.menta.auth.application.usecase.PasswordResetTokenIssuer;
 import com.menta.auth.application.usecase.ResolveUserDisplayNamesUseCaseImpl;
 import com.menta.auth.domain.repository.UserRepository;
 import com.menta.auth.infrastructure.activation.AesGcmActivationDeliveryCipher;
@@ -61,8 +66,10 @@ import com.menta.auth.infrastructure.security.LoggingLoginAttemptAuditPort;
 import com.menta.auth.infrastructure.security.RedisLoginRateLimitPort;
 import com.menta.auth.infrastructure.security.Sha256TokenHasher;
 import com.menta.auth.infrastructure.transaction.TransactionalActivateAccountUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalAdminPasswordResetUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalChangeUserRoleUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalCreateUserUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalGetAdminUserDetailUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLoginUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalLogoutUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalRefreshTokenUseCase;
@@ -70,6 +77,7 @@ import com.menta.auth.infrastructure.transaction.TransactionalRegisterUserUseCas
 import com.menta.auth.infrastructure.transaction.TransactionalRequestPasswordResetUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalResendActivationUseCase;
 import com.menta.auth.infrastructure.transaction.TransactionalResetPasswordUseCase;
+import com.menta.auth.infrastructure.transaction.TransactionalUpdateUserProfileUseCase;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.Environment;
@@ -266,6 +274,16 @@ class AuthConfigurationTest {
     }
 
     @Test
+    void wires_the_update_user_profile_use_case_bean() {
+        UpdateUserProfileUseCase useCase = configuration.updateUserProfileUseCase(
+            mock(UserAdminRepository.class), mock(UserRepository.class), mock(UserAuditRepository.class),
+            mock(Clock.class)
+        );
+
+        assertThat(useCase).isInstanceOf(TransactionalUpdateUserProfileUseCase.class);
+    }
+
+    @Test
     void wires_the_activation_token_issuer_bean() {
         ActivationTokenIssuer issuer = configuration.activationTokenIssuer(
             mock(ActivationTokenRepository.class), mock(ActivationTokenGenerator.class),
@@ -273,6 +291,37 @@ class AuthConfigurationTest {
         );
 
         assertThat(issuer).isNotNull();
+    }
+
+    @Test
+    void wires_the_password_reset_token_issuer_bean() {
+        PasswordResetTokenIssuer issuer = configuration.passwordResetTokenIssuer(
+            mock(PasswordResetTokenRepository.class), mock(PasswordResetTokenGenerator.class),
+            mock(PasswordResetTokenHasher.class), mock(PasswordResetDeliveryCipher.class), mock(OutboxAppender.class)
+        );
+
+        assertThat(issuer).isNotNull();
+    }
+
+    @Test
+    void wires_the_admin_password_reset_use_case_bean() {
+        AdminPasswordResetUseCase useCase = configuration.adminPasswordResetUseCase(
+            mock(UserAdminRepository.class), mock(PasswordResetTokenRepository.class),
+            mock(ActivationTokenRepository.class), mock(PasswordResetTokenIssuer.class),
+            mock(ActivationTokenIssuer.class), mock(AccountTokenLinkBuilder.class), mock(UserAuditRepository.class),
+            mock(Clock.class)
+        );
+
+        assertThat(useCase).isInstanceOf(TransactionalAdminPasswordResetUseCase.class);
+    }
+
+    @Test
+    void wires_the_admin_user_detail_use_case_bean() {
+        GetAdminUserDetailUseCase useCase = configuration.getAdminUserDetailUseCase(
+            mock(UserRepository.class), mock(UserAuditRepository.class), mock(UserAdminRepository.class)
+        );
+
+        assertThat(useCase).isInstanceOf(TransactionalGetAdminUserDetailUseCase.class);
     }
 
     @Test

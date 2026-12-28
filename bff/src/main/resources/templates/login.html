@@ -29,7 +29,10 @@
         <div th:replace="~{fragments/components :: field('email', 'Email', 'email', 'email', 'username', null, null, true, null)}"></div>
         <div th:replace="~{fragments/components :: field('password', 'Contraseña', 'password', 'password', 'current-password', null, null, false, null)}"></div>
 
-        <p class="text-right text-sm"><a th:href="@{/recuperar-contrasena}">¿Olvidaste tu contraseña?</a></p>
+        <div class="flex flex-wrap items-center justify-between gap-x-4 text-sm">
+            <th:block th:replace="~{fragments/components :: passwordToggle('password')}"></th:block>
+            <a class="ml-auto" th:href="@{/recuperar-contrasena}">¿Olvidaste tu contraseña?</a>
+        </div>
 
         <button type="submit" class="btn btn-primary w-full">Iniciar Sesión</button>
     </form>

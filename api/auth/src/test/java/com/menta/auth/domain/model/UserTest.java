@@ -361,4 +361,60 @@ class UserTest {
             assertThat(user.getCreatedAt()).isEqualTo(NOW);
         }
     }
+
+    private static User userWithProfile(UserProfile profile) {
+        return User.register(Email.of("student@example.com"), "hash", Role.STUDENT, profile, NOW);
+    }
+
+    @Test
+    void rename_replaces_the_names_keeps_phone_and_birth_date_and_stamps_updated_at() {
+        LocalDate birthDate = LocalDate.of(1990, 5, 17);
+        User user = userWithProfile(new UserProfile("Ada", "Lovelace", "+5491112345678", birthDate));
+        long tokenVersion = user.getTokenVersion();
+
+        boolean changed = user.rename("  Grace ", "Hopper", LATER);
+
+        assertThat(changed).isTrue();
+        assertThat(user.getProfile()).contains(new UserProfile("Grace", "Hopper", "+5491112345678", birthDate));
+        assertThat(user.getUpdatedAt()).isEqualTo(LATER);
+        assertThat(user.getTokenVersion()).isEqualTo(tokenVersion);
+    }
+
+    @Test
+    void rename_gives_a_nameless_account_a_profile_without_phone_nor_birth_date() {
+        User user = activeUser();
+
+        boolean changed = user.rename("Grace", "Hopper", LATER);
+
+        assertThat(changed).isTrue();
+        assertThat(user.getProfile()).contains(new UserProfile("Grace", "Hopper", null, null));
+        assertThat(user.getUpdatedAt()).isEqualTo(LATER);
+    }
+
+    @Test
+    void rename_to_the_same_names_changes_nothing() {
+        User user = userWithProfile(new UserProfile("Ada", "Lovelace", null, null));
+
+        boolean changed = user.rename(" Ada", "Lovelace ", LATER);
+
+        assertThat(changed).isFalse();
+        assertThat(user.getUpdatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void rename_rejects_invalid_names_with_the_profile_rules_and_changes_nothing() {
+        User user = userWithProfile(new UserProfile("Ada", "Lovelace", null, null));
+
+        assertThatThrownBy(() -> user.rename("   ", "Hopper", LATER)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> user.rename("Grace", "x".repeat(UserProfile.NAME_MAX_LENGTH + 1), LATER))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(user.getProfile()).contains(new UserProfile("Ada", "Lovelace", null, null));
+        assertThat(user.getUpdatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void rename_requires_the_instant() {
+        assertThatThrownBy(() -> activeUser().rename("Grace", "Hopper", null))
+            .isInstanceOf(NullPointerException.class);
+    }
 }

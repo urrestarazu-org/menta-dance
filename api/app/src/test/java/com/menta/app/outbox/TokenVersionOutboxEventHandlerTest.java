@@ -85,7 +85,7 @@ class TokenVersionOutboxEventHandlerTest {
         @Test
         void projects_the_new_version_from_a_password_reset_completed_payload() {
             OutboxRowJpaEntity row = row(
-                AuthOutboxEventTypes.PASSWORD_RESET_COMPLETED, USER_ID.toString(),
+                AuthOutboxEventTypes.PASSWORD_RESET_COMPLETED, USER_ID + ":5",
                 "{\"userId\":\"" + USER_ID + "\",\"newTokenVersion\":5}"
             );
 
@@ -97,13 +97,31 @@ class TokenVersionOutboxEventHandlerTest {
         @Test
         void projects_the_new_version_from_a_user_role_changed_payload() {
             OutboxRowJpaEntity row = row(
-                AuthOutboxEventTypes.USER_ROLE_CHANGED, USER_ID.toString(),
+                AuthOutboxEventTypes.USER_ROLE_CHANGED, USER_ID + ":6",
                 "{\"userId\":\"" + USER_ID + "\",\"newTokenVersion\":6}"
             );
 
             handler().handle(row);
 
             verify(tokenBlacklistPort).projectTokenVersion(USER_ID.toString(), 6L);
+        }
+
+        @Test
+        void projects_every_repeated_event_of_the_same_user_from_its_payload_not_its_aggregate_id() {
+            // #915: repeated role changes / completed resets of one user are
+            // keyed userId:tokenVersion; the user id comes from the payload, so
+            // each occurrence projects its own version for the same user.
+            TokenVersionOutboxEventHandler handler = handler();
+
+            handler.handle(row(AuthOutboxEventTypes.USER_ROLE_CHANGED, USER_ID + ":6",
+                "{\"userId\":\"" + USER_ID + "\",\"newTokenVersion\":6}"));
+            handler.handle(row(AuthOutboxEventTypes.USER_ROLE_CHANGED, USER_ID + ":7",
+                "{\"userId\":\"" + USER_ID + "\",\"newTokenVersion\":7}"));
+
+            verify(tokenBlacklistPort).projectTokenVersion(USER_ID.toString(), 6L);
+            verify(tokenBlacklistPort).projectTokenVersion(USER_ID.toString(), 7L);
+            verify(tokenBlacklistPort, never())
+                .projectTokenVersion(org.mockito.ArgumentMatchers.startsWith(USER_ID + ":"), anyLong());
         }
 
         @Test

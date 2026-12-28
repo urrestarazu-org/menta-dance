@@ -19,11 +19,21 @@ public interface PasswordResetTokenRepository {
     /**
      * Persists the token together with its encrypted delivery envelope in the
      * same row, keeping the request a single atomic write. There is no
-     * overload that omits the envelope: silently discarding it would compile
-     * but never deliver the reset email, a data-loss failure mode this port
-     * makes impossible to ship by accident.
+     * {@code save} overload that omits the envelope: silently discarding it
+     * would compile but never deliver the reset email, a data-loss failure
+     * mode this port makes impossible to ship by accident. A token that is
+     * deliberately never emailed goes through {@link #saveWithoutDelivery}.
      */
     PasswordResetToken save(PasswordResetToken token, DeliveryEnvelope deliveryEnvelope);
+
+    /**
+     * Persists a token that is handed over to its holder instead of emailed (#911): only its hash is stored and
+     * the delivery columns stay empty, so no recoverable copy of the raw token exists anywhere. The distinct name
+     * keeps a caller of the email flow from dropping the envelope by accident.
+     *
+     * @return the stored token
+     */
+    PasswordResetToken saveWithoutDelivery(PasswordResetToken token);
 
     /**
      * Looks a token up by the hash of its raw value.

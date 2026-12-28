@@ -82,6 +82,8 @@ class AuthRequestErrorsWebTest {
     private static final String RESET = "/api/v1/auth/reset-password";
     private static final String ADMIN_CREATE = "/api/v1/admin/users";
     private static final String ADMIN_ROLE = "/api/v1/admin/users/" + ID + "/role";
+    private static final String ADMIN_PROFILE = "/api/v1/admin/users/" + ID + "/profile";
+    private static final String ADMIN_PASSWORD_RESET = "/api/v1/admin/users/" + ID + "/password-reset";
 
     private static GenericWebApplicationContext context;
     private static MockMvc mockMvc;
@@ -174,7 +176,9 @@ class AuthRequestErrorsWebTest {
             Arguments.of(HttpMethod.POST, FORGOT, INVALID_REQUEST),
             Arguments.of(HttpMethod.POST, RESET, INVALID_REQUEST),
             Arguments.of(HttpMethod.POST, ADMIN_CREATE, INVALID_REQUEST),
-            Arguments.of(HttpMethod.PATCH, ADMIN_ROLE, INVALID_REQUEST)
+            Arguments.of(HttpMethod.PATCH, ADMIN_ROLE, INVALID_REQUEST),
+            Arguments.of(HttpMethod.POST, ADMIN_PASSWORD_RESET, INVALID_REQUEST),
+            Arguments.of(HttpMethod.PATCH, ADMIN_PROFILE, INVALID_REQUEST)
         );
     }
 
@@ -204,7 +208,7 @@ class AuthRequestErrorsWebTest {
 
     @Test
     void every_route_with_a_request_body_is_listed_here() {
-        // 8 handler methods; register is mapped twice (canonical and legacy alias), so 9 routes.
+        // 10 handler methods; register is mapped twice (canonical and legacy alias), so 11 routes.
         long methods = scan(RestController.class).stream()
             .flatMap(controller -> Arrays.stream(controller.getDeclaredMethods()))
             .filter(AuthRequestErrorsWebTest::readsBody)

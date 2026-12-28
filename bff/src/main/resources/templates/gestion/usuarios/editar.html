@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Editar nombre y apellido', 'users', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Editar nombre y apellido</h1>
+
+    <p class="mb-6">Cambiá cómo se muestra el nombre de la cuenta. No cambia su email, su rol, su contraseña ni sus
+        sesiones: la persona no tiene que volver a iniciar sesión.</p>
+
+    <div th:if="${formError}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', ${formError})}"></div>
+    </div>
+
+    <form th:action="@{/gestion/usuarios/{id}/editar(id=${accountId})}" th:object="${form}" method="post" novalidate
+          class="card space-y-4">
+        <div th:replace="~{fragments/components :: errorSummary(${ {'firstName':'firstName', 'lastName':'lastName'} })}"></div>
+
+        <div th:replace="~{fragments/components :: field('firstName', 'Nombre', 'text', 'firstName', 'off', *{firstName}, null, ${!#fields.hasErrors('*')}, ${#fields.errors('firstName')})}"></div>
+        <div th:replace="~{fragments/components :: field('lastName', 'Apellido', 'text', 'lastName', 'off', *{lastName}, null, false, ${#fields.errors('lastName')})}"></div>
+
+        <input type="hidden" name="filterRole" th:value="${listState.filterRoleValue()}"/>
+        <input type="hidden" name="q" th:value="${listState.text()}"/>
+        <input type="hidden" name="page" th:value="${listState.page()}"/>
+
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-primary">Guardar cambios</button>
+            <a th:href="${listState.detailUrl(accountId)}">Volver al detalle</a>
+        </div>
+    </form>
+</div>
+</th:block>
+</body>
+</html>

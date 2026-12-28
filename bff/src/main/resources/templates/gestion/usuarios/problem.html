@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page(${problemTitle}, 'users', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <div th:replace="~{fragments/components :: notice(${problemTitle}, ${problemMessage})}"></div>
+    <p class="mt-6 flex flex-wrap items-center gap-6">
+        <a th:if="${retryUrl != null}" th:href="${retryUrl}">Reintentar</a>
+        <a th:href="${listState.listUrl()}">Volver a usuarios</a>
+    </p>
+</div>
+</th:block>
+</body>
+</html>

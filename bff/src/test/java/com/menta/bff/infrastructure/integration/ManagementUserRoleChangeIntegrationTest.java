@@ -46,7 +46,9 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
     private static final String USERS_API = "/api/v1/admin/users";
     private static final String ADA_ID = "5b6f7c8e-1d2a-4e3b-9c4d-0a1b2c3d4e5f";
     private static final String OWN_ID = "0a1b2c3d-1d2a-4e3b-9c4d-5b6f7c8e9f00";
-    private static final String ROLE_URL = LIST + "/" + ADA_ID + "/rol";
+    private static final String ADA_DETAIL = LIST + "/" + ADA_ID;
+    private static final String OWN_DETAIL = LIST + "/" + OWN_ID;
+    private static final String ROLE_URL = ADA_DETAIL + "/rol";
     private static final String ROLE_API = USERS_API + "/" + ADA_ID + "/role";
     private static final String SESSIONS_CLOSED = " Se cerraron sus sesiones: tendrá que iniciar sesión de nuevo.";
     private static final String ADA_CHANGED = "Cambiamos el rol de Ada Lovelace a Recepcionista." + SESSIONS_CLOSED;
@@ -66,6 +68,11 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
                 .withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"items\":[%s],\"page\":0,\"size\":20,\"totalElements\":%d,\"totalPages\":1}"
                         .formatted(String.join(",", items), items.length))));
+        // Every outcome now comes back to the account's detail page (#911).
+        ManagementUsersStubs.stubDetail(WIRE_MOCK_SERVER, ADA_ID,
+                ManagementUsersStubs.detail(ADA_ID, "ada@example.com", "ACTIVE", false, false, ""));
+        ManagementUsersStubs.stubDetail(WIRE_MOCK_SERVER, OWN_ID,
+                ManagementUsersStubs.detail(OWN_ID, "root@example.com", "ACTIVE", false, false, ""));
     }
 
     private static void stubChange(int status, String contentType, String body) {
@@ -112,6 +119,14 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         return mainOf(mockMvc.perform(get(LIST).cookie(session)).andReturn().getResponse().getContentAsString());
     }
 
+    private String detailOf(Cookie session) throws Exception {
+        return detailOf(session, ADA_DETAIL);
+    }
+
+    private String detailOf(Cookie session, String url) throws Exception {
+        return mainOf(mockMvc.perform(get(url).cookie(session)).andReturn().getResponse().getContentAsString());
+    }
+
     private static void verifyNoChangeRequested() {
         WIRE_MOCK_SERVER.verify(0, patchRequestedFor(urlPathMatching(USERS_API + "/.*")));
     }
@@ -149,69 +164,6 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         verifyNoChangeRequested();
     }
 
-    // ---- the list's form ----
-
-    @Test
-    @DisplayName("every row has its own form: a labelled role select with the current role chosen, and a button")
-    void rowsHaveAnAccessibleForm() throws Exception {
-        stubList(account(ADA_ID, "ada@example.com", "Ada", "Lovelace", "RECEPTIONIST"),
-                account(OWN_ID, "root@example.com", "Root", "Admin", "ADMIN"));
-
-        MvcResult result = mockMvc.perform(get(LIST).cookie(logIn("ADMIN"))).andReturn();
-        String main = mainOf(result.getResponse().getContentAsString());
-
-        assertThat(main).containsPattern("<th[^>]*scope=\"col\"[^>]*>\\s*Cambiar rol\\s*</th>");
-        assertRowForm(main, ADA_ID, "ada@example.com", "RECEPTIONIST");
-        assertRowForm(main, OWN_ID, "root@example.com", "ADMIN");
-        assertThat(main).containsPattern("<option[^>]*value=\"ADMIN\"[^>]*>\\s*Administrador\\s*</option>")
-                .containsPattern("<option[^>]*value=\"INSTRUCTOR\"[^>]*>\\s*Profesor/a\\s*</option>")
-                .containsPattern("<option[^>]*value=\"RECEPTIONIST\"[^>]*>\\s*Recepcionista\\s*</option>")
-                .containsPattern("<option[^>]*value=\"STUDENT\"[^>]*>\\s*Alumno/a\\s*</option>")
-                .containsPattern("<button[^>]*type=\"submit\"[^>]*>\\s*Cambiar\\s*<span class=\"sr-only\">"
-                        + " el rol de ada@example.com</span>\\s*</button>");
-        assertThat(main.split("action=\"/gestion/usuarios/" + ADA_ID + "/rol\"", -1)).hasSize(2);
-        assertThat(main.split("name=\"_csrf\"", -1).length - 1).as("one CSRF field per row form")
-                .isEqualTo(2);
-        assertThat(result.getResponse().getHeader("Cache-Control")).contains(NO_STORE);
-    }
-
-    @Test
-    @DisplayName("the forms carry the filters and the page of the list, escaped, for the redirection")
-    void formsCarryTheListState() throws Exception {
-        stubList(account(ADA_ID, "ada@example.com", "Ada", "Lovelace", "RECEPTIONIST"));
-
-        String main = mainOf(mockMvc.perform(get(LIST).cookie(logIn("ADMIN")).param("role", "RECEPTIONIST")
-                        .param("q", "\"><script>x</script>"))
-                .andReturn().getResponse().getContentAsString());
-
-        assertThat(main)
-                .containsPattern("<input[^>]*type=\"hidden\"[^>]*name=\"filterRole\"[^>]*value=\"RECEPTIONIST\"")
-                .containsPattern("<input[^>]*type=\"hidden\"[^>]*name=\"page\"[^>]*value=\"0\"")
-                .contains("name=\"q\" value=\"&quot;&gt;&lt;script&gt;x&lt;/script&gt;\"")
-                .doesNotContain("<script>x</script>");
-    }
-
-    @Test
-    @DisplayName("without filters the hidden filter fields are empty, not the word null")
-    void formsWithoutFilters() throws Exception {
-        stubList(account(ADA_ID, "ada@example.com", "Ada", "Lovelace", "RECEPTIONIST"));
-
-        String main = mainOf(mockMvc.perform(get(LIST).cookie(logIn("ADMIN"))).andReturn().getResponse()
-                .getContentAsString());
-
-        assertThat(main).containsPattern("<input[^>]*name=\"filterRole\"[^>]*value=\"\"")
-                .doesNotContain("value=\"null\"");
-    }
-
-    private static void assertRowForm(String main, String id, String email, String currentRole) {
-        assertThat(main)
-                .containsPattern("<form[^>]*action=\"/gestion/usuarios/" + id + "/rol\"[^>]*method=\"post\"")
-                .containsPattern("<label[^>]*class=\"sr-only\"[^>]*for=\"role-" + id + "\"[^>]*>\\s*Rol de "
-                        + email + "\\s*</label>")
-                .containsPattern("<select[^>]*id=\"role-" + id + "\"[^>]*name=\"role\"")
-                .containsPattern("<option[^>]*value=\"" + currentRole + "\"[^>]*selected[^>]*>");
-    }
-
     private static String alertWith(String message) {
         return "<[^>]*role=\"alert\"[^>]*>\\s*<p>" + message + "</p>";
     }
@@ -219,12 +171,12 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
     // ---- success ----
 
     @Test
-    @DisplayName("patches the account with the administrator's token and redirects to the list, nothing in the URL")
+    @DisplayName("patches the account with the administrator's token and redirects to its detail page")
     void changesTheRole() throws Exception {
         stubChange(200, "application/json", ADA_AS_RECEPTIONIST);
 
         MvcResult result = mockMvc.perform(change(logIn("ADMIN"), ROLE_URL, "RECEPTIONIST"))
-                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl(LIST)).andReturn();
+                .andExpect(status().is3xxRedirection()).andExpect(redirectedUrl(ADA_DETAIL)).andReturn();
 
         assertThat(result.getResponse().getHeader("Cache-Control")).contains(NO_STORE);
         WIRE_MOCK_SERVER.verify(1, patchRequestedFor(urlEqualTo(ROLE_API))
@@ -233,15 +185,15 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("the list confirms the change once, in a status region, and not on the next visit")
+    @DisplayName("the detail page confirms the change once, in a status region, and not on the next visit")
     void listShowsTheConfirmationOnce() throws Exception {
         stubChange(200, "application/json", ADA_AS_RECEPTIONIST);
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
         mockMvc.perform(change(session, ROLE_URL, "RECEPTIONIST"));
 
-        String first = listOf(session);
-        String second = listOf(session);
+        String first = detailOf(session);
+        String second = detailOf(session);
 
         assertThat(first).containsPattern("<[^>]*role=\"status\"[^>]*>\\s*<p>" + ADA_CHANGED + "</p>")
                 .doesNotContain("role=\"alert\"");
@@ -257,7 +209,7 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         Cookie session = logIn("ADMIN");
         mockMvc.perform(change(session, ROLE_URL, "RECEPTIONIST"));
 
-        String main = listOf(session);
+        String main = detailOf(session);
 
         assertThat(main).doesNotContain("<script>alert(1)</script>")
                 .contains("Cambiamos el rol de &lt;script&gt;alert(1)&lt;/script&gt; O&#39;Brien a Recepcionista.");
@@ -273,19 +225,19 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         Cookie session = logIn("ADMIN");
         mockMvc.perform(change(session, ROLE_URL, "STUDENT"));
 
-        assertThat(listOf(session)).contains("Cambiamos el rol de ada@example.com a Alumno/a.");
+        assertThat(detailOf(session)).contains("Cambiamos el rol de ada@example.com a Alumno/a.");
     }
 
     // ---- redirection ----
 
     @Test
-    @DisplayName("the redirect keeps the filters and the page of the list, as a fixed path with three parameters")
+    @DisplayName("the redirect keeps the list state on the detail page, as a fixed path with three parameters")
     void redirectKeepsTheListState() throws Exception {
         stubChange(200, "application/json", ADA_AS_RECEPTIONIST);
 
         mockMvc.perform(change(logIn("ADMIN"), ROLE_URL, "RECEPTIONIST")
                         .param("filterRole", "INSTRUCTOR").param("q", "ada lovelace").param("page", "2"))
-                .andExpect(redirectedUrl(LIST + "?role=INSTRUCTOR&q=ada%20lovelace&page=2"));
+                .andExpect(redirectedUrl(ADA_DETAIL + "?filterRole=INSTRUCTOR&q=ada%20lovelace&page=2"));
     }
 
     @Test
@@ -295,7 +247,7 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
 
         mockMvc.perform(change(logIn("ADMIN"), ROLE_URL, "RECEPTIONIST")
                         .param("q", "a&role=ADMIN#x b+c=d/../"))
-                .andExpect(redirectedUrl(LIST + "?q=a%26role%3DADMIN%23x%20b%2Bc%3Dd%2F..%2F"));
+                .andExpect(redirectedUrl(ADA_DETAIL + "?q=a%26role%3DADMIN%23x%20b%2Bc%3Dd%2F..%2F"));
     }
 
     @ParameterizedTest(name = "[{index}] q={0}, page={1}, filterRole={2} is dropped")
@@ -323,7 +275,7 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
 
         MvcResult result = mockMvc.perform(request).andExpect(status().is3xxRedirection()).andReturn();
 
-        assertThat(result.getResponse().getRedirectedUrl()).isEqualTo(LIST);
+        assertThat(result.getResponse().getRedirectedUrl()).isEqualTo(ADA_DETAIL);
     }
 
     @Test
@@ -332,11 +284,11 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         stubChange(200, "application/json", ADA_AS_RECEPTIONIST);
 
         mockMvc.perform(change(logIn("ADMIN"), ROLE_URL, "RECEPTIONIST").param("q", "x".repeat(101)))
-                .andExpect(redirectedUrl(LIST));
+                .andExpect(redirectedUrl(ADA_DETAIL));
     }
 
     @Test
-    @DisplayName("whatever the client sends, the redirect is the fixed path, on this host, with only role, q and page")
+    @DisplayName("whatever the client sends, the redirect is the detail path on this host, with only the list state")
     void redirectIsNeverTheClients() throws Exception {
         stubChange(200, "application/json", ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
@@ -351,10 +303,10 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         URI location = URI.create(result.getResponse().getRedirectedUrl());
         assertThat(location.getScheme()).isNull();
         assertThat(location.getHost()).isNull();
-        assertThat(location.getPath()).isEqualTo(LIST);
+        assertThat(location.getPath()).isEqualTo(ADA_DETAIL);
         assertThat(location.getRawFragment()).isNull();
         assertThat(UriComponentsBuilder.fromUri(location).build().getQueryParams().keySet())
-                .containsExactlyInAnyOrder("role", "q", "page");
+                .containsExactlyInAnyOrder("filterRole", "q", "page");
         assertThat(result.getResponse().getRedirectedUrl()).doesNotContain("\r").doesNotContain("\n")
                 .doesNotContain("redirect").doesNotContain("returnTo");
         assertThat(result.getResponse().getHeaders("Location")).hasSize(1);
@@ -377,30 +329,30 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
 
     @ParameterizedTest(name = "[{index}] role {0}")
     @ValueSource(strings = {"WIZARD", "admin", "", " "})
-    @DisplayName("a missing or unknown role comes back as a rejection on the list, and the API is not asked")
+    @DisplayName("a missing or unknown role comes back as a rejection on the detail page, and the API is not asked")
     void unknownRoleIsRefused(String role) throws Exception {
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
 
-        mockMvc.perform(change(session, ROLE_URL, role)).andExpect(redirectedUrl(LIST));
-        mockMvc.perform(change(session, ROLE_URL, null)).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, ROLE_URL, role)).andExpect(redirectedUrl(ADA_DETAIL));
+        mockMvc.perform(change(session, ROLE_URL, null)).andExpect(redirectedUrl(ADA_DETAIL));
 
-        assertThat(listOf(session)).contains("Revisá los datos e intentá de nuevo.");
+        assertThat(detailOf(session)).contains("Revisá los datos e intentá de nuevo.");
         verifyNoChangeRequested();
     }
 
     // ---- API failures ----
 
     @Test
-    @DisplayName("the last administrator cannot be demoted: an alert on the list with its own words, no API detail")
+    @DisplayName("the last administrator cannot be demoted: an alert on the detail page in its own words")
     void lastAdminIsAnAlert(CapturedOutput output) throws Exception {
         stubProblem(409, "LAST_ADMIN_CANNOT_BE_DEMOTED");
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
 
-        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(LIST));
-        String first = listOf(session);
-        String second = listOf(session);
+        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(ADA_DETAIL));
+        String first = detailOf(session);
+        String second = detailOf(session);
 
         assertThat(first).containsPattern("<[^>]*role=\"alert\"[^>]*>\\s*<p>No se puede quitar el rol de administrador"
                         + " al único administrador activo.</p>")
@@ -411,42 +363,42 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("an account that does not exist is an alert on the list")
+    @DisplayName("an account that does not exist is an alert on the detail page")
     void userNotFoundIsAnAlert() throws Exception {
         stubProblem(404, "USER_NOT_FOUND");
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
 
-        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(ADA_DETAIL));
 
-        assertThat(listOf(session)).containsPattern("<[^>]*role=\"alert\"[^>]*>\\s*<p>No encontramos esa cuenta.</p>")
+        assertThat(detailOf(session)).containsPattern("<[^>]*role=\"alert\"[^>]*>\\s*<p>No encontramos esa cuenta.</p>")
                 .doesNotContain("secret-detail").doesNotContain("USER_NOT_FOUND");
     }
 
     @Test
-    @DisplayName("a rejection by the API is an alert on the list, with no API detail")
+    @DisplayName("a rejection by the API is an alert on the detail page, with no API detail")
     void apiRejectionIsAnAlert() throws Exception {
         stubProblem(400, "INVALID_REQUEST");
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
 
-        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(ADA_DETAIL));
 
-        assertThat(listOf(session)).containsPattern(alertWith("Revisá los datos e intentá de nuevo."))
+        assertThat(detailOf(session)).containsPattern(alertWith("Revisá los datos e intentá de nuevo."))
                 .doesNotContain("secret-detail").doesNotContain("INVALID_REQUEST");
     }
 
     @ParameterizedTest(name = "API status {0}")
     @ValueSource(ints = {401, 403, 429, 500, 503})
-    @DisplayName("any other failure of the API is an alert on the list, with no API detail, token or data in the logs")
+    @DisplayName("any other failure of the API is an alert on the detail page, nothing secret in the logs")
     void apiUnavailableIsAnAlert(int apiStatus, CapturedOutput output) throws Exception {
         stubProblem(apiStatus, "SOMETHING_ELSE");
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logIn("ADMIN");
 
-        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(ADA_DETAIL));
 
-        assertThat(listOf(session))
+        assertThat(detailOf(session))
                 .containsPattern("<[^>]*role=\"alert\"[^>]*>\\s*<p>No pudimos cambiar el rol. "
                         + "Probá de nuevo en unos minutos.</p>")
                 .doesNotContain("secret-detail").doesNotContain("SOMETHING_ELSE");
@@ -465,7 +417,7 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         stubProblem(409, "SOMETHING_ELSE");
         mockMvc.perform(change(session, ROLE_URL, "STUDENT"));
 
-        assertThat(listOf(session)).contains("No pudimos cambiar el rol.").doesNotContain("No encontramos")
+        assertThat(detailOf(session)).contains("No pudimos cambiar el rol.").doesNotContain("No encontramos")
                 .doesNotContain("único administrador");
     }
 
@@ -509,7 +461,7 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logInAsAdminWithId(OWN_ID);
 
-        mockMvc.perform(change(session, LIST + "/" + OWN_ID + "/rol", "ADMIN")).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, OWN_DETAIL + "/rol", "ADMIN")).andExpect(redirectedUrl(OWN_DETAIL));
 
         mockMvc.perform(get(LIST).cookie(session)).andExpect(status().isOk());
     }
@@ -521,9 +473,9 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logInAsAdminWithId(OWN_ID);
 
-        mockMvc.perform(change(session, LIST + "/" + OWN_ID + "/rol", "STUDENT")).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, OWN_DETAIL + "/rol", "STUDENT")).andExpect(redirectedUrl(OWN_DETAIL));
 
-        assertThat(listOf(session)).contains("No se puede quitar el rol de administrador");
+        assertThat(detailOf(session, OWN_DETAIL)).contains("No se puede quitar el rol de administrador");
     }
 
     @Test
@@ -533,8 +485,8 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
         stubList(ADA_AS_RECEPTIONIST);
         Cookie session = logInAsAdminWithId(OWN_ID);
 
-        mockMvc.perform(change(session, ROLE_URL, "RECEPTIONIST")).andExpect(redirectedUrl(LIST));
+        mockMvc.perform(change(session, ROLE_URL, "RECEPTIONIST")).andExpect(redirectedUrl(ADA_DETAIL));
 
-        assertThat(listOf(session)).contains("Cambiamos el rol de Ada Lovelace");
+        assertThat(detailOf(session)).contains("Cambiamos el rol de Ada Lovelace");
     }
 }

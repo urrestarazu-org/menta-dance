@@ -145,6 +145,39 @@ class AdminUserRoleIntegrationTest extends AbstractAdminUserIntegrationTest {
     }
 
     @Test
+    void changing_the_same_users_role_twice_succeeds_and_publishes_one_projected_event_per_change() throws Exception {
+        // #915: both events used to share aggregate_id = userId, so the second one broke the outbox unique key.
+        User admin = newUser(Role.ADMIN);
+        User student = newUser(Role.STUDENT);
+        final String adminToken = login(admin).accessToken();
+        final Session studentSession = login(student);
+        final long versionBefore = userRepository.findById(student.getId()).orElseThrow().getTokenVersion();
+        final String studentId = student.getId().getValue().toString();
+
+        HttpResponse<String> first = patchRole(adminToken, studentId, roleBody(Role.INSTRUCTOR));
+        HttpResponse<String> second = patchRole(adminToken, studentId, roleBody(Role.STUDENT));
+
+        assertThat(first.statusCode()).isEqualTo(200);
+        assertThat(second.statusCode()).isEqualTo(200);
+        User stored = userRepository.findById(student.getId()).orElseThrow();
+        assertThat(stored.getRole()).isEqualTo(Role.STUDENT);
+        assertThat(stored.getTokenVersion()).isEqualTo(versionBefore + 2);
+        assertThat(auditRepository.findByUserIdOrderByCreatedAtAsc(student.getId().getValue()))
+            .extracting(UserAuditJpaEntity::getNewValue).containsExactly("INSTRUCTOR", "STUDENT");
+
+        reconciler.processBatch();
+        List<OutboxRowJpaEntity> events = outboxRowJpaRepository.findAll().stream()
+            .filter(row -> "auth.UserRoleChanged".equals(row.getEventType())).toList();
+        assertThat(events).hasSize(2)
+            .allSatisfy(row -> assertThat(row.getStatus()).isEqualTo(OutboxStatus.COMPLETED))
+            .allSatisfy(row -> assertThat(row.getPayload()).contains(studentId));
+        assertThat(events).extracting(OutboxRowJpaEntity::getAggregateId).doesNotHaveDuplicates();
+        // Only the second event carries versionBefore + 2, so this proves it was consumed too.
+        assertThat(projectedVersions).containsEntry(studentId, versionBefore + 2);
+        assertThat(probeStatus(studentSession.accessToken())).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
     void assigning_the_current_role_is_a_no_op_that_leaves_sessions_audit_and_events_alone() throws Exception {
         User admin = newUser(Role.ADMIN);
         User student = newUser(Role.STUDENT);

@@ -9,6 +9,7 @@ import com.menta.bff.application.port.out.CatalogApiClient;
 import com.menta.bff.application.port.out.InstructorDisplayNameSource;
 import com.menta.bff.application.port.out.PaymentApiClient;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient;
+import com.menta.bff.application.port.out.PhysicalCoursePricingManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import com.menta.bff.application.port.out.PhysicalReceptionApiClient;
 import com.menta.bff.application.port.out.PhysicalSessionsApiClient;
@@ -61,12 +62,16 @@ import com.menta.bff.application.usecase.GetContinueLearningUseCase;
 import com.menta.bff.application.usecase.GetContinueLearningUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseDetailViewUseCase;
 import com.menta.bff.application.usecase.GetCourseDetailViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetCoursePricingViewUseCase;
+import com.menta.bff.application.usecase.GetCoursePricingViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseSessionRosterUseCase;
 import com.menta.bff.application.usecase.GetCourseSessionRosterUseCaseImpl;
 import com.menta.bff.application.usecase.GetCourseSessionUseCase;
 import com.menta.bff.application.usecase.GetCourseSessionUseCaseImpl;
 import com.menta.bff.application.usecase.GetDashboardViewUseCase;
 import com.menta.bff.application.usecase.GetDashboardViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetExceptionPurchaseUseCase;
+import com.menta.bff.application.usecase.GetExceptionPurchaseUseCaseImpl;
 import com.menta.bff.application.usecase.GetLessonViewUseCase;
 import com.menta.bff.application.usecase.GetLessonViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetManagedCourseUseCase;
@@ -89,8 +94,12 @@ import com.menta.bff.application.usecase.GetSessionRosterUseCase;
 import com.menta.bff.application.usecase.GetSessionRosterUseCaseImpl;
 import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCase;
 import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCaseImpl;
+import com.menta.bff.application.usecase.GetUserDetailUseCase;
+import com.menta.bff.application.usecase.GetUserDetailUseCaseImpl;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCase;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCaseImpl;
+import com.menta.bff.application.usecase.IssuePasswordResetUseCase;
+import com.menta.bff.application.usecase.IssuePasswordResetUseCaseImpl;
 import com.menta.bff.application.usecase.ListCourseSessionsUseCase;
 import com.menta.bff.application.usecase.ListCourseSessionsUseCaseImpl;
 import com.menta.bff.application.usecase.ListExceptionPurchasesUseCase;
@@ -153,10 +162,14 @@ import com.menta.bff.application.usecase.SwapVirtualLessonsUseCase;
 import com.menta.bff.application.usecase.SwapVirtualLessonsUseCaseImpl;
 import com.menta.bff.application.usecase.UnpublishVirtualCourseUseCase;
 import com.menta.bff.application.usecase.UnpublishVirtualCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateCoursePricingUseCase;
+import com.menta.bff.application.usecase.UpdateCoursePricingUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateCourseSessionUseCase;
 import com.menta.bff.application.usecase.UpdateCourseSessionUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateManagedCourseUseCase;
 import com.menta.bff.application.usecase.UpdateManagedCourseUseCaseImpl;
+import com.menta.bff.application.usecase.UpdateUserProfileUseCase;
+import com.menta.bff.application.usecase.UpdateUserProfileUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateVirtualCourseUseCase;
 import com.menta.bff.application.usecase.UpdateVirtualCourseUseCaseImpl;
 import com.menta.bff.application.usecase.UpdateVirtualLessonUseCase;
@@ -362,10 +375,29 @@ public class UseCaseConfig {
         return new CreateUserUseCaseImpl(adminUsersApiClient);
     }
 
+    /** #911: the detail page of an account; its days and moments are worded in the academy's display zone. */
+    @Bean
+    public GetUserDetailUseCase getUserDetailUseCase(
+            AdminUsersApiClient adminUsersApiClient, ClassesProperties classesProperties) {
+        return new GetUserDetailUseCaseImpl(adminUsersApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** #911: the password reset of an account; the expiry is worded in the academy's display zone. */
+    @Bean
+    public IssuePasswordResetUseCase issuePasswordResetUseCase(
+            AdminUsersApiClient adminUsersApiClient, ClassesProperties classesProperties) {
+        return new IssuePasswordResetUseCaseImpl(adminUsersApiClient, classesProperties.getDisplayZone());
+    }
+
     @Bean
     public ChangeUserRoleUseCase changeUserRoleUseCase(
             AdminUsersApiClient adminUsersApiClient, AccessTokenClaimsReader accessTokenClaimsReader) {
         return new ChangeUserRoleUseCaseImpl(adminUsersApiClient, accessTokenClaimsReader);
+    }
+
+    @Bean
+    public UpdateUserProfileUseCase updateUserProfileUseCase(AdminUsersApiClient adminUsersApiClient) {
+        return new UpdateUserProfileUseCaseImpl(adminUsersApiClient);
     }
 
     /**
@@ -407,6 +439,21 @@ public class UseCaseConfig {
     public GetManagedCourseUseCase getManagedCourseUseCase(
             PhysicalCourseManagementApiClient courseApiClient, ClassesProperties classesProperties) {
         return new GetManagedCourseUseCaseImpl(courseApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** The pricing screen of a physical course (#369): its reading and its publication. */
+    @Bean
+    public GetCoursePricingViewUseCase getCoursePricingViewUseCase(
+            PhysicalCourseManagementApiClient courseApiClient,
+            PhysicalCoursePricingManagementApiClient pricingApiClient, ClassesProperties classesProperties) {
+        return new GetCoursePricingViewUseCaseImpl(courseApiClient, pricingApiClient,
+                classesProperties.getDisplayZone());
+    }
+
+    @Bean
+    public UpdateCoursePricingUseCase updateCoursePricingUseCase(
+            PhysicalCoursePricingManagementApiClient pricingApiClient) {
+        return new UpdateCoursePricingUseCaseImpl(pricingApiClient);
     }
 
     @Bean
@@ -525,6 +572,13 @@ public class UseCaseConfig {
     public ListExceptionPurchasesUseCase listExceptionPurchasesUseCase(
             AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
         return new ListExceptionPurchasesUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** The page of one purchase in exception, where it is resolved (#924). */
+    @Bean
+    public GetExceptionPurchaseUseCase getExceptionPurchaseUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new GetExceptionPurchaseUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
     }
 
     @Bean

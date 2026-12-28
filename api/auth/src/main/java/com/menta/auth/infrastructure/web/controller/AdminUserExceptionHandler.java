@@ -1,7 +1,10 @@
 package com.menta.auth.infrastructure.web.controller;
 
+import com.menta.auth.domain.exception.DemoUserProfileNotEditableException;
 import com.menta.auth.domain.exception.EmailAlreadyRegisteredException;
 import com.menta.auth.domain.exception.LastAdminCannotBeDemotedException;
+import com.menta.auth.domain.exception.UserIsDemoException;
+import com.menta.auth.domain.exception.UserNotEligibleForPasswordResetException;
 import com.menta.auth.domain.exception.UserNotFoundException;
 import com.menta.auth.infrastructure.web.ProblemDetails;
 import org.springframework.http.HttpStatus;
@@ -42,6 +45,31 @@ public class AdminUserExceptionHandler {
         return ProblemDetails.response(
             HttpStatus.CONFLICT,
             "No se puede quitar el rol de administrador al último administrador activo.",
+            exception.getErrorCode()
+        );
+    }
+
+    @ExceptionHandler(UserIsDemoException.class)
+    ResponseEntity<ProblemDetail> userIsDemo(UserIsDemoException exception) {
+        return ProblemDetails.response(
+            HttpStatus.CONFLICT, "Las cuentas de demostración no admiten restablecer la contraseña.",
+            exception.getErrorCode()
+        );
+    }
+
+    /** The more specific type wins over {@link UserIsDemoException}: same code, wording for the name edit. */
+    @ExceptionHandler(DemoUserProfileNotEditableException.class)
+    ResponseEntity<ProblemDetail> demoProfileNotEditable(DemoUserProfileNotEditableException exception) {
+        return ProblemDetails.response(
+            HttpStatus.CONFLICT, "Las cuentas de demostración no admiten cambiar el nombre.",
+            exception.getErrorCode()
+        );
+    }
+
+    @ExceptionHandler(UserNotEligibleForPasswordResetException.class)
+    ResponseEntity<ProblemDetail> userNotEligibleForPasswordReset(UserNotEligibleForPasswordResetException exception) {
+        return ProblemDetails.response(
+            HttpStatus.CONFLICT, "El estado de la cuenta no permite restablecer la contraseña.",
             exception.getErrorCode()
         );
     }

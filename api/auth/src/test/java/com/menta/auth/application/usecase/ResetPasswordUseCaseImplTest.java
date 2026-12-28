@@ -301,12 +301,27 @@ class ResetPasswordUseCaseImplTest {
                 org.mockito.ArgumentCaptor.forClass(String.class);
             verify(outboxAppender).append(
                 eq(AuthOutboxEventTypes.PASSWORD_RESET_COMPLETED),
-                eq(USER_ID.getValue().toString()),
+                anyString(),
                 payload.capture()
             );
             assertThat(payload.getValue())
                 .contains("\"userId\":\"" + USER_ID.getValue() + "\"")
                 .contains("\"newTokenVersion\":");
+        }
+
+        @Test
+        void keys_the_event_on_the_user_and_the_new_token_version_so_a_later_reset_gets_its_own_row() {
+            // #915: keyed on the bare user id, the user's second completed
+            // reset collided with the first on the outbox unique key.
+            long versionBefore = activeUser().getTokenVersion();
+
+            useCase.reset(command());
+
+            verify(outboxAppender).append(
+                eq(AuthOutboxEventTypes.PASSWORD_RESET_COMPLETED),
+                eq(USER_ID.getValue() + ":" + (versionBefore + 1)),
+                anyString()
+            );
         }
 
         @Test

@@ -148,6 +148,7 @@ que ninguna vista usa todavía.
 | `.badge` + `.badge-success` / `-warning` / `-danger` / `-neutral` | Etiqueta de estado; el texto siempre lleva el significado, no solo el color. |
 | `.container-page` | Ancho máximo y gutter horizontal de la página. |
 | `.alert` + `.alert-error` / `-success` / `-info` | Mensaje en bloque; `role="alert"` para errores, `role="status"` para el resto. |
+| `.password-toggle` | Botón de texto «Mostrar contraseña» / «Ocultar contraseña» (#935); se usa a través del fragmento `passwordToggle`. Se dibuja como enlace (`brand-action` sobre blanco), con 44 px de alto para el toque y el foco global `:focus-visible`. `.password-toggle[hidden]` lo oculta: sin esa regla el `display` de la clase le ganaría al atributo `hidden`. |
 | `.error-summary` (+ `-title`, `-list`) | Resumen de errores de un formulario con errores de campo; se usa a través del fragmento `errorSummary`. Tiene `tabindex="-1"` y su propio contorno de foco. |
 | `.btn-sm`, `.btn-ghost`, `.btn-ghost-danger`, `.btn-dashed` | Tamaño chico y variantes de botón (#849), siempre junto a `.btn`: `btn-sm` para acciones de una fila, `btn-ghost` (solo texto, relleno suave al pasar el mouse), `btn-ghost-danger` (texto rojo `feedback-error`, para "Borrar") y `btn-dashed` (caja punteada "Crear ..."). El texto nombra la acción; el color solo la refuerza. |
 | `.badge-dot`, `.badge-icon` | Con `.badge` y un `badge-*`: un punto o un ícono antes del texto. Se usan a través de los fragmentos `dotBadge` e `iconBadge`. |
@@ -199,6 +200,7 @@ Tokens de feedback (contraste AA sobre su superficie): `feedback-error`,
 | `field` | `id, label, type, name, autocomplete, value, hint, autofocus, errors` | `value`, `hint` y `errors` pueden ser `null`; `errors` es una lista (`${#fields.errors('email')}`). Enlaza hint/errores con `aria-describedby`. |
 | `alert` | `kind, message` | `kind`: `error`, `success` o `info`. |
 | `errorSummary` | `fields` | Resumen de errores (WCAG 3.3.1, 3.3.3). Se llama dentro del `<form th:object>`, después del `<h1>`. `fields` es un mapa ordenado `campo con error → id del input`, en el orden de los inputs: `${ {'email':'email', 'passwordConfirmed':'passwordConfirmation'} }`. No muestra nada sin errores. No es una región viva. Carga `/js/error-summary.js` (con hash de contenido), que mueve el foco al resumen. Con errores, el primer campo pasa `${!#fields.hasErrors('*')}` como `autofocus`. |
+| `passwordToggle` | `controls` | Botón «Mostrar contraseña» / «Ocultar contraseña» (#935; WCAG 1.3.1, 2.1.1, 4.1.2, 4.1.3). `controls` es el `id` del `<input>` de contraseña, o varios separados por espacios (van a `aria-controls` y el script los alterna juntos). Se pone justo después del campo o junto a los otros enlaces del formulario; no dibuja ningún `<input>`, así que nunca lleva un valor. Ver "Botón «Mostrar contraseña»" más abajo. |
 | `limitedTextareaField` | `id, label, name, value, rows, maxlength, hint, errors` | Como `textareaField`, con `maxlength` en el navegador para textos que el servidor también acota (#370). |
 | `optionalSelectField` | `id, label, name, options, selected, placeholder, hint, errors` | Como `selectField`, pero el `<select>` no es `required`: la opción vacía (`placeholder`) es una respuesta válida (#367, "Yo (administrador)"). `selectField` y esta comparten `selectFieldBase(..., required)`. |
 | `checkboxField` | `id, label, name, checked, hint, errors` | Una casilla con su `<label for>`; `checked` es un booleano, `hint` y `errors` pueden ser `null` y se enlazan con `aria-describedby` (#367, "Curso premium"). |
@@ -217,12 +219,48 @@ Tokens de feedback (contraste AA sobre su superficie): `feedback-error`,
 
 Los tests que recorren enlaces ignoran los anchors internos (`#main`) del skip link.
 
+### Botón «Mostrar contraseña» (#935)
+
+Fragmento `components :: passwordToggle(controls)` más `static/js/password-toggle.js`. Hoy solo lo usa `login.html`
+(`passwordToggle('password')`, entre el campo y el enlace «¿Olvidaste tu contraseña?»).
+
+- **Qué dibuja**: un `<button type="button" hidden data-password-toggle aria-controls="…">` con el texto «Mostrar contraseña»,
+  una región `role="status"` vacía y solo para lectores de pantalla (`sr-only`), y `<script src="/js/password-toggle.js" defer>`
+  (misma URL con hash de contenido que el resto de `/js/**`, un archivo del mismo origen: cumple `script-src 'self'`, sin
+  script en línea). Todos los textos (las dos etiquetas y los dos avisos) salen de atributos `data-*` de la plantilla; el
+  script no tiene texto propio.
+- **Mejora progresiva**: el servidor lo entrega con `hidden`; solo el script lo muestra. Sin JavaScript, o si el archivo no
+  carga, no aparece y el campo funciona igual que antes.
+- **Qué hace el script**: al hacer clic cambia el `type` de los `<input>` listados en `aria-controls` entre `password` y `text`,
+  cambia el texto del botón (su nombre accesible) y escribe «Contraseña visible» / «Contraseña oculta» en la región de estado;
+  nunca mueve el foco. Vuelve a ocultar la contraseña al enviar el formulario (`submit`) y en `pagehide` / `pageshow` (así no
+  queda a la vista al volver con el historial ni en la copia del *bfcache*). No lee, copia, guarda ni envía el valor, y no toca
+  `autocomplete`. Con la contraseña visible agrega `autocapitalize="none"`, `autocorrect="off"` y `spellcheck="false"` para que
+  el teclado no la «corrija».
+- **Sin `aria-pressed`**: el nombre del botón cambia con el estado, y un botón que cambia de nombre **y** de estado presionado se
+  anuncia mal («Ocultar contraseña, presionado»). Es la alternativa «equivalente» que pide el issue.
+- **El servidor nunca escribe la contraseña**: el campo se renderiza con `value=""`, también al volver con error (Spring
+  Security redirige a `/login?error`).
+- **Decisión sobre las otras pantallas** (registro, activación, restablecimiento): en esta tarea **solo el login**. Los tres
+  formularios tienen un par de campos de contraseña nueva (`password` y `passwordConfirmation`) y un solo botón que muestre
+  uno y no el otro dejaría la confirmación a ciegas, así que ahí debe aplicarse con **los dos `id` juntos**:
+  `passwordToggle('password passwordConfirmation')`. Eso, y el texto en plural, se decidirán en el issue de seguimiento junto con
+  la prueba en navegador de cada formulario; hasta entonces no se aplicó a ninguno (en `activate.html` el campo solo existe si
+  `passwordRequired`).
+- **Una vez por página**: el script ignora los botones que ya inicializó, pero lo normal es un solo `passwordToggle` por
+  formulario.
+- **Gestores de contraseñas**: el `type` vuelve a `password` en `submit`, y el campo conserva `id`, `name` y
+  `autocomplete="current-password"`. No se probó con ningún gestor de contraseñas real.
+- **Pruebas**: `PasswordToggleIntegrationTest` (HTML renderizado, atributos accesibles, `hidden` por defecto, script externo con
+  hash y sin cadenas de red ni almacenamiento), `StylesheetContrastTest` (contraste y regla `[hidden]`) y, escritos pero **no
+  ejecutados** localmente, tres recorridos de Playwright en `bff/e2e-a11y/tests/journeys.spec.js`.
+
 ## Área de gestión (`/gestion`)
 
 Base del área web para el personal (issue #354). Pantallas hoy: el inicio `GET /gestion` y el listado de
 usuarios `GET /gestion/usuarios` con su alta `GET /gestion/usuarios/nuevo` y `POST /gestion/usuarios` y el cambio de
 rol `POST /gestion/usuarios/{id}/rol` (#378), y la recepción `GET /gestion/recepcion` con el roster de cada sesión y
-el check-in manual (#373), y los cursos presenciales `GET /gestion/cursos-presenciales` con sus sesiones y los alumnos de cada una (#368), y los pagos por transferencia `GET /gestion/pagos` las compras con excepción `GET /gestion/compras-con-excepcion` (#370) y el listado de cursos virtuales `GET /gestion/cursos-virtuales` (#367) y los videos de la biblioteca `GET /gestion/videos` (#842); el resto de las secciones se habilita a medida que llega cada pantalla. La autorización
+el check-in manual (#373), y los cursos presenciales `GET /gestion/cursos-presenciales` con sus sesiones y los alumnos de cada una (#368), y los pagos por transferencia `GET /gestion/pagos` las compras con excepción `GET /gestion/compras-con-excepcion` y el detalle de cada una (#370, #924) y el listado de cursos virtuales `GET /gestion/cursos-virtuales` (#367) y los videos de la biblioteca `GET /gestion/videos` (#842); el resto de las secciones se habilita a medida que llega cada pantalla. La autorización
 real la decide la API; el BFF solo evita mostrar pantallas que un rol no puede usar.
 
 ### Prefijos y roles
@@ -282,16 +320,19 @@ coinciden con los del usuario, en el orden declarado. Los roles se declaran sin 
 ### Usuarios (`/gestion/usuarios`)
 
 Primera pantalla real del área (#378): lista las cuentas con `GET /api/v1/admin/users`, con el token de acceso de
-la sesión, y solo la ve `ADMIN`. Desde ahí el administrador da de alta cuentas de staff y cambia el rol de
-cualquier cuenta (más abajo): con #378 completo, el `ADMIN` hace todo eso desde la web.
+la sesión, y solo la ve `ADMIN`. Desde ahí el administrador da de alta cuentas de staff y abre el detalle de
+cualquier cuenta (#911), donde cambia su rol, le permite elegir una contraseña nueva y ve su historial (más abajo).
+El listado queda liviano: no tiene formularios por fila.
 
 - **Filtros por GET** (se pueden enlazar y recargar): `role` (select con "Todos"), `q` (email, nombre o apellido) y
   `page` (desde 0). Un rol desconocido o vacío y un `q` en blanco equivalen a no filtrar; `q` se recorta a 100
   caracteres antes de llamar a la API; una `page` negativa es la primera y una pasada del final muestra la última.
   El tamaño de página es fijo (20) y no se expone. Una `page` que no es número responde 400.
-- **Tabla accesible**: `<caption>` con el total, columnas Email, Nombre y apellido, Rol, Estado, Alta y Cambiar rol con
-  `scope="col"`, rol y estado en español y fecha legible (`<time datetime>`). Una cuenta sin perfil muestra
-  "Sin nombre".
+- **Tabla accesible**: `<caption>` con el total, columnas Email, Nombre y apellido, Rol, Estado y Alta con
+  `scope="col"` (más una de acciones con encabezado solo para lector de pantalla), rol y estado en español y fecha
+  legible (`<time datetime>`). Una cuenta sin perfil muestra "Sin nombre". Cada fila termina en el enlace
+  **Gestionar** (estilo botón secundario, con el texto oculto " la cuenta de <email>"), que abre el detalle con el
+  estado del listado como `filterRole`, `q` y `page`.
 - **Paginación**: `<nav aria-label="Paginación de usuarios">` con Anterior, "Página X de Y" (`aria-current="page"`) y
   Siguiente, solo si hay más de una página. Los enlaces conservan los filtros y Thymeleaf codifica sus parámetros;
   en los extremos el enlace que no aplica es un `<a role="link" aria-disabled="true">` sin `href`.
@@ -331,22 +372,22 @@ layout de gestión con `active='users'` y los fragmentos `errorSummary` y `field
 
 #### Cambio de rol (`POST /gestion/usuarios/{id}/rol`)
 
-Cada fila del listado lleva su propio formulario (columna **Cambiar rol**): un `<select>` con los cuatro roles
-(Administrador, Profesor/a, Recepcionista y Alumno/a, con el rol actual elegido), un `<label class="sr-only">` "Rol de
-<email>" que lo nombra para el lector de pantalla y el botón **Cambiar** (con el texto oculto " el rol de <email>",
-para que varios botones no suenen iguales). Se muestra en todas las filas: cualquier cuenta puede pasar a cualquier
-rol y elegir el que ya tiene es un no-op idempotente de la API, así que ningún botón sobra.
+La sección **Rol** del detalle de la cuenta lleva el formulario: un `<select>` con los cuatro roles (Administrador,
+Profesor/a, Recepcionista y Alumno/a, con el rol actual elegido), con su `<label>` "Rol", y el botón **Cambiar rol**.
+Se muestra para cualquier estado: cualquier cuenta puede pasar a cualquier rol y elegir el que ya tiene es un no-op
+idempotente de la API.
 
 - **Campos**: el select se llama `role` (el rol nuevo) y los ocultos `filterRole`, `q` y `page` guardan el estado del
   listado (el filtro de rol no puede llamarse `role`: chocaría con el nuevo). El `id` de la cuenta va en el path.
 - **Validación local** (antes de llamar a la API): el `id` debe ser un UUID (es un segmento del path de la API, que lo
   recibe como variable de URI codificada) y el rol uno de los cuatro. Si no, se responde como un `400`. Sin token de
   sesión se responde como una caída.
-- **Redirección**: siempre Post/Redirect/Get al path fijo `/gestion/usuarios` con a lo sumo `role`, `q` y `page`,
-  revalidados (rol conocido, `q` no vacío de hasta 100 caracteres, `page` entero no negativo; lo demás se descarta) y
-  codificados estrictamente como variables de URI: lo que mande el cliente no puede agregar parámetros, un fragmento
-  ni cambiar el destino. Nunca se redirige a una URL del cliente.
-- **Resultado** (mensaje *flash* de una sola vez en el listado, escapado):
+- **Redirección**: siempre Post/Redirect/Get al detalle `/gestion/usuarios/{id}` con a lo sumo `filterRole`, `q` y
+  `page`, revalidados (rol conocido, `q` no vacío de hasta 100 caracteres, `page` entero no negativo; lo demás se
+  descarta) y codificados estrictamente como variables de URI (`ManagementUsersListState`): lo que mande el cliente no
+  puede agregar parámetros, un fragmento ni cambiar el destino. Un `id` que no es UUID no tiene detalle y vuelve al
+  listado, donde se muestra el aviso. Nunca se redirige a una URL del cliente.
+- **Resultado** (mensaje *flash* de una sola vez en el detalle, escapado):
 
 | Caso | Región | Qué ve el administrador |
 |---|---|---|
@@ -366,11 +407,98 @@ rol y elegir el que ya tiene es un no-op idempotente de la API, así que ningún
   el BFF cierra la sesión web (la invalida, sin llamar a la API: ya está revocada) y redirige a
   `/login?roleChanged`, que muestra en una región `role="status"` "Cambiaste tu propio rol. Iniciá sesión de nuevo."
   Si la API lo rechaza (por ejemplo `409` por ser el último administrador) o pidió el rol que ya tiene, la sesión
-  sigue y se ve el resultado normal en el listado. Se lee `sub` con el mismo lector de claims (sin verificar firma) que
+  sigue y se ve el resultado normal en el detalle. Se lee `sub` con el mismo lector de claims (sin verificar firma) que
   ya extrae `role` en el login: solo decide qué mostrar, la API autoriza cada llamada. Si el token no se puede leer, el
   cambio se trata como ajeno y la sesión revocada se resuelve por el refresco habitual (`/login?sessionExpired=true`).
 - **Privacidad**: todas las respuestas llevan `Cache-Control: no-store`; ni el email, ni el nombre, ni el id, ni el token
   van a un log (solo el nombre de la clase de la excepción). CSRF activo; solo `ADMIN` (`/gestion/usuarios/**`).
+
+#### Detalle de una cuenta (`GET /gestion/usuarios/{id}`)
+
+Página de una cuenta (#911), solo `ADMIN` (`/gestion/usuarios/**`). Lee `GET /api/v1/admin/users/{userId}` con el
+token de la sesión: la cuenta y su historial llegan en la misma respuesta, así que no hay página a medias. El
+literal `/gestion/usuarios/nuevo` (alta) es un mapeo más específico y sigue ganándole a `{id}`. Layout de gestión con
+«Usuarios» activo y `Cache-Control: no-store` (datos e historial de un tercero).
+
+- **Encabezado**: `<h1>` con el email (`break-all`) y «Volver a usuarios» con el estado del listado.
+- **Datos de la cuenta** (`<h2>`): nombre y apellido (o "Sin nombre"), rol, estado con el mismo badge del listado y
+  alta en la zona de la academia. Si el titular todavía no eligió su contraseña: "La persona todavía no eligió su
+  contraseña."; si es demo: "Cuenta de demostración.".
+  Junto al `<h2>` está «Editar» (enlace con aspecto de botón, `aria-label` «Editar nombre y apellido», no se ofrece en
+  cuentas demo) hacia la pantalla de edición (abajo); ahí queda el lugar de «Cambiar email» (#912).
+- **Rol** (`<h2>`): el formulario de cambio de rol (abajo).
+- **Contraseña** (`<h2>`): "La persona elige su propia contraseña; tú nunca la conoces." y acciones según el estado,
+  para no ofrecer nunca algo que la API rechazaría: `ACTIVE`, **Enviar por correo** y **Generar enlace**;
+  `PENDING_ACTIVATION`, **Reenviar correo de activación** y **Generar enlace de activación**; demo, `INACTIVE`,
+  `SUSPENDED` o `LOCKED`, ningún botón y una explicación ("No disponible: …").
+- **Historial de la cuenta** (`<h2>`): tabla con `<caption>` y encabezados `scope="col"` Fecha (zona de la academia,
+  `<time datetime>` en UTC), Acción ("Cambio de rol", "Cambio de nombre", "Restablecimiento de contraseña", "Alta de la cuenta"; una acción
+  desconocida se muestra tal cual, escapada), Detalle ("Alumno/a → Profesor/a" con las etiquetas de rol; "Por correo" o
+  "Con enlace", más " de activación" si fue de activación; "Nombre anterior → nombre nuevo", con "Sin nombre" si no
+  tenía, en el cambio de nombre; "Rol inicial: …" en el alta) y Quién (email del actor o
+  "Cuenta eliminada/desconocida"). Sin cambios: "Todavía no hay cambios.". Todo con `th:text`.
+- **Estado del listado**: llega como `filterRole`, `q` y `page`, se revalida y viaja en los ocultos de cada formulario
+  y en «Volver a usuarios».
+- **Errores**: un `id` que no es UUID o una cuenta que la API no conoce (`404 USER_NOT_FOUND`) es un aviso 404 "No
+  encontramos esa cuenta." sin llamar a la API en el primer caso; cualquier otra falla (401, 403, 429, 5xx, cuerpo
+  incompleto, timeout) es un aviso 503 con «Reintentar» y «Volver a usuarios». El cuerpo de la API nunca llega al
+  navegador ni a los logs.
+
+#### Editar nombre y apellido (`GET/POST /gestion/usuarios/{id}/editar`)
+
+Pantalla propia (#917), solo `ADMIN` (`/gestion/usuarios/**`), a la que lleva «Editar» de «Datos de la cuenta». `GET`
+lee `GET /api/v1/admin/users/{userId}` para rellenar el formulario con el nombre actual (vacío si la cuenta no tiene);
+`POST` manda `PATCH /api/v1/admin/users/{userId}/profile` con el token de la sesión. `Cache-Control: no-store` y CSRF.
+Cambiar el nombre no cierra sesiones: la persona no tiene que volver a entrar.
+
+- **Formulario** (estilo del alta, `gestion/usuarios/editar`): `<h1>` «Editar nombre y apellido», campos «Nombre» y
+  «Apellido» con `<label for>`, resumen de errores accesible (`data-error-summary`) y errores por campo con
+  `aria-invalid`/`aria-describedby`; los ocultos `filterRole`, `q` y `page` guardan el estado del listado; «Guardar
+  cambios» y «Volver al detalle». Los nombres se recortan.
+- **Validación local** (las reglas del alta): obligatorios ("Ingresá el nombre", "Ingresá el apellido") y hasta 100
+  caracteres ("El nombre no puede superar los 100 caracteres"); si falla, vuelve al formulario con lo escrito y sin
+  llamar a la API. La API sigue siendo la que decide.
+- **Éxito**: Post/Redirect/Get al detalle con un aviso de una sola vez en `role="status"`: "Actualizamos el nombre de
+  la cuenta: <nombre>." La lista y el detalle muestran el nombre nuevo.
+- **Errores**:
+
+| Caso | Qué ve el administrador |
+|---|---|
+| `id` que no es UUID, o API `404` con `code` `USER_NOT_FOUND` | Aviso 404 "No encontramos esa cuenta." |
+| Cuenta demo (el `GET` no la ofrece; API `409` con `code` `USER_IS_DEMO`) | Vuelve al detalle con "Las cuentas de demostración no admiten cambiar el nombre." en `role="alert"` |
+| API `400` | El formulario con "Revisá los datos e intentá de nuevo." (400) |
+| Cualquier otra respuesta (401, 403, 429, 5xx, otro `404`/`409`, timeout) | El formulario con "No pudimos guardar el nombre. Probá de nuevo en unos minutos." (503) |
+
+El cuerpo de la API nunca llega al navegador, y los nombres no van a la URL ni a los logs.
+
+#### Restablecer contraseña (`POST /gestion/usuarios/{id}/restablecer-contrasena`)
+
+Los dos formularios de la sección **Contraseña** del detalle (#911), cada uno con su CSRF, mandan `delivery=EMAIL` o
+`delivery=LINK`. Los ocultos `filterRole`, `q` y `page` guardan el estado del listado y `email` solo se usa para
+redactar el aviso: nunca se manda a la API, que escribe al email que tiene registrado. El administrador nunca conoce
+ni elige la contraseña: la elige el titular.
+
+- **Validación local**: `id` UUID y `delivery` `EMAIL` o `LINK`; si no, se responde como un `400` (un `id` inválido
+  vuelve al listado). Sin token de sesión, como una caída.
+- **Correo** (API `202`): Post/Redirect/Get al detalle, con el estado del listado, y un aviso de una sola vez en
+  `role="status"`: "Enviamos el correo de restablecimiento a <email>." (o "de activación" si la cuenta está pendiente
+  de activación).
+- **Enlace** (API `200`): no hay redirección. La respuesta del mismo POST renderiza `gestion/usuarios/enlace`, con el
+  layout de gestión: el enlace en un `<input readonly>` con su `<label>`, el vencimiento en la zona de la academia
+  ("domingo 13 de diciembre a las 13:00"), que sirve una sola vez, que si se pierde hay que generar otro, el aviso
+  "Entregalo solo a la persona dueña de la cuenta, por un canal que ella controle." y «Volver a la cuenta» (el detalle,
+  con el estado del listado). Lleva `Cache-Control: no-store` y `Pragma: no-cache`; el enlace no queda en la URL, en un
+  flash, en la sesión ni en los logs. Recargar la página reenvía el POST y genera un enlace nuevo, que invalida el
+  anterior.
+- **Errores** (aviso de una sola vez en `role="alert"` del detalle, nunca el cuerpo de la API):
+
+| Caso | Qué ve el administrador |
+|---|---|
+| API `404` con `code` `USER_NOT_FOUND` | "No encontramos esa cuenta." |
+| API `409` con `code` `USER_IS_DEMO` | "Las cuentas de demostración no admiten restablecer la contraseña." |
+| API `409` con `code` `USER_NOT_ELIGIBLE_FOR_PASSWORD_RESET` | "La cuenta está inactiva, suspendida o bloqueada: no se puede restablecer su contraseña." |
+| API `400`, o `id`/`delivery` inválidos | "Revisá los datos e intentá de nuevo." |
+| Cualquier otra respuesta (401, 403, 429, 5xx, otro `404`/`409`, status que no corresponde a la entrega, enlace que no es una URL `http(s)` absoluta, timeout) | "No pudimos restablecer la contraseña. Probá de nuevo en unos minutos." |
 
 ### Recepción (`/gestion/recepcion`)
 
@@ -596,26 +724,36 @@ y el token de la sesión. Todas las respuestas llevan `Cache-Control: no-store`.
   Cada refusal se redacta por su `code` (`ILLEGAL_PAYMENT_STATE_TRANSITION` = "ya fue resuelto", por ejemplo ante una
   doble aprobación); el `detail` y el cuerpo de la API nunca se muestran. CSRF activo.
 
-### Compras con excepción (`/gestion/compras-con-excepcion`) (#370)
+### Compras con excepción (`/gestion/compras-con-excepcion`) (#370, #924)
 
 Solo `ADMIN` (`/gestion/compras-con-excepcion/**`, sección `exception-purchases`); lista las compras presenciales que
-quedaron en `EXCEPTION` (la capacidad se agotó tras el pago) y permite cerrarlas, con `AdminBillingApiClient` y el
-token de la sesión. Un solo controller, `ManagementExceptionPurchasesController`. Todas las respuestas llevan
-`Cache-Control: no-store`.
+quedaron en `EXCEPTION` (la capacidad se agotó tras el pago), muestra el detalle de cada una y permite cerrarla, con
+`AdminBillingApiClient` y el token de la sesión. Un solo controller, `ManagementExceptionPurchasesController`. Todas las
+respuestas llevan `Cache-Control: no-store`.
 
-- **`GET /gestion/compras-con-excepcion`**: tabla con `<caption>` (alumno, modalidad, monto, fecha, sesiones afectadas y
-  estado "En excepción"), paginación Anterior/Siguiente con `page` y `size` y estado vacío. El alumno es el `userId`
-  abreviado a 8 caracteres; fecha en la zona de la academia, monto en es-AR. El formateo vive en
-  `ListExceptionPurchasesUseCase`. Si la API cae: aviso y `503`, sin nada de su cuerpo.
-- **Resolución en la lista**: la API no tiene detalle de una compra, así que cada fila lleva un
-  `<details><summary>Resolver</summary>` con un formulario POST sin JavaScript: `resolution` ("Reembolsada" =
-  `REFUNDED`, "Compensada" = `COMPENSATED`) y `note` obligatoria de hasta 500 caracteres. Los ids de los campos llevan el
-  índice de la fila para que etiqueta, ayuda y error apunten al control correcto.
+- **`GET /gestion/compras-con-excepcion`**: tabla con `<caption>` (alumno, modalidad, monto, fecha, sesiones afectadas,
+  estado "En excepción" y un botón «Resolver»), paginación Anterior/Siguiente con `page` y `size` y estado vacío. Sin
+  formularios en las filas. El alumno se muestra con nombre y email, y el nombre enlaza a `/gestion/usuarios/{userId}`;
+  la API de billing resuelve nombre y email de **todos** los compradores de la página con un solo lote
+  (`UserIdentityPort`), así que el BFF no hace una llamada por fila. Si la cuenta no se pudo resolver se muestra el
+  `userId` abreviado a 8 caracteres como texto plano, sin enlace. Fecha en la zona de la academia, monto en es-AR. El
+  formateo vive en `ListExceptionPurchasesUseCase`. Si la API cae: aviso y `503`, sin nada de su cuerpo.
+- **`GET /gestion/compras-con-excepcion/{purchaseId}`** (#924): la página de la compra, a ancho completo, con las
+  secciones **Alumno** (nombre, email y enlace a su cuenta), **Compra** (modalidad, tipo, curso o plan, monto, fecha y el
+  motivo de la excepción: la API todavía no lo guarda y la página lo dice), **Pago** (medio, estado, último cambio,
+  id en el proveedor y enlace al comprobante `/gestion/pagos/{paymentId}/comprobante` si hay), **Clases afectadas**
+  (tabla con curso y fecha de cada clase que quedó sin asistencia) y **Resolución**, con el formulario. Cada sección es
+  un `<section aria-labelledby>` con su `<h2>`; hay un enlace «Volver al listado». Un id que no es UUID, una compra
+  inexistente o que ya no está en excepción dan un aviso `404` ("No encontramos la compra."); si la API no responde,
+  un aviso `503`. Lo que no se pudo resolver dice "Sin dato".
+- **Formulario de resolución** (en la página de la compra): POST sin JavaScript con `resolution` ("Reembolsada" =
+  `REFUNDED`, "Compensada" = `COMPENSATED`) y `note` obligatoria de hasta 500 caracteres.
 - **`POST /gestion/compras-con-excepcion/{purchaseId}/resolver`**: Post/Redirect/Get a la lista con el resultado en un
-  flash (éxito y error en atributos distintos). Si el formulario no valida se vuelve a mostrar la lista con el error
-  junto a los campos de esa fila (su `details` abierto) y no se llama a la API. Cada refusal se redacta por su `code`
-  (`PURCHASE_ALREADY_RESOLVED`, `ILLEGAL_PURCHASE_STATE_TRANSITION`, `PURCHASE_NOT_FOUND`, `INVALID_REQUEST`); el `detail`,
-  el cuerpo de la API y la nota nunca se muestran ni van a un log. CSRF activo.
+  flash (éxito y error en atributos distintos). Si el formulario no valida se vuelve a mostrar la página de la compra
+  con el resumen de errores (que recibe el foco) y el error junto al campo, y no se llama a la API para resolver. Cada
+  refusal se redacta por su `code` (`PURCHASE_ALREADY_RESOLVED`, `ILLEGAL_PURCHASE_STATE_TRANSITION`,
+  `PURCHASE_NOT_FOUND`, `INVALID_REQUEST`); el `detail`, el cuerpo de la API y la nota nunca se muestran ni van a un
+  log. CSRF activo.
 
 ### Cursos virtuales (`/gestion/cursos-virtuales`) (#367)
 

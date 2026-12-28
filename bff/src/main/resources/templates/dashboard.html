@@ -60,7 +60,7 @@
     </th:block>
     <p class="mt-2" th:if="${continueLearning.empty()}">
         Todavía no empezaste ningún curso.
-        <a th:href="@{/(modality=virtual)}">Ver cursos virtuales</a>
+        <a th:href="@{/courses}">Ver cursos virtuales</a>
     </p>
     <ul class="mt-2 space-y-4" th:unless="${continueLearning.courses().isEmpty()}">
         <li th:each="course, iter : ${continueLearning.courses()}">

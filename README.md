@@ -14,7 +14,7 @@ Sistema de gestión integral para academia de danza con dos líneas de negocio: 
 
 - **Clases Presenciales**: Gestión de clases físicas con horarios, cupos limitados y sistema de check-in mediante código QR. Los alumnos compran paquetes de clases y registran su asistencia al llegar.
 
-- **Gestión Unificada**: Panel administrativo para profesores y administradores donde gestionar cursos, sesiones, alumnos, pagos y reportes.
+- **Gestión Unificada**: Panel administrativo para profesores y administradores donde gestionar cursos, sesiones, alumnos y pagos.
 
 ### Problema que Resuelve
 
@@ -23,7 +23,7 @@ Las academias de danza suelen operar con herramientas fragmentadas: WhatsApp par
 1. Automatiza el control de cupos y asistencia
 2. Procesa pagos online con Mercado Pago
 3. Entrega contenido virtual con streaming seguro
-4. Proporciona métricas de negocio en tiempo real
+4. Centraliza la gestión de cuentas, cursos, pagos y asistencia en un panel web por rol
 
 ---
 
@@ -49,7 +49,7 @@ Las academias de danza suelen operar con herramientas fragmentadas: WhatsApp par
 |------------|-----------|
 | Spring Boot | Backend for Frontend |
 | Thymeleaf | Templates HTML |
-| HTMX | Interactividad sin SPA |
+| JavaScript puntual | Mejoras de accesibilidad y formularios, sin SPA |
 | Tailwind CSS | Estilos |
 
 ### Mobile (Android)
@@ -285,11 +285,11 @@ menta-dance/
 | **Registro y Login** | Crear cuenta, activar por email, iniciar sesión |
 | **Ver Catálogo** | Explorar cursos virtuales y clases presenciales |
 | **Suscribirse** | Contratar plan mensual para cursos virtuales |
-| **Ver Videos** | Reproducir lecciones con streaming seguro |
-| **Seguir Progreso** | Marcar lecciones completadas, retomar donde quedó |
+| **Ver Videos** | Reproducir lecciones con streaming seguro (URL firmada de Bunny.net) |
+| **Seguir Progreso** | La API guarda el avance por lección; el reproductor web todavía no lo usa para marcar ni retomar |
 | **Comprar Clases** | Adquirir paquetes de clases presenciales |
-| **Check-in QR** | Registrar asistencia escaneando código en recepción |
-| **Ver Historial** | Consultar pagos y asistencias |
+| **Check-in QR** | La app Android genera el QR y la API valida el check-in con un lector registrado; el puente del lector físico (Raspberry Pi, [`infra/qr-reader`](infra/qr-reader/README.md), ADR-0050) está implementado y falta instalarlo y probarlo con el hardware real; mientras tanto la recepción registra la asistencia a mano |
+| **Ver Historial** | Consultar las asistencias propias en la app Android (la web todavía no tiene el historial) |
 
 ### Para Profesores
 
@@ -309,8 +309,7 @@ menta-dance/
 | **Cursos presenciales** | Desde la web (`/gestion/cursos-presenciales`): listar los cursos (el profesor ve solo los suyos), crearlos eligiendo el profesor (el administrador) y editarlos: título, descripción, día y hora (en la zona de la academia), duración, nivel, cupo y estado. Por curso (`/gestion/cursos-presenciales/{courseId}/sesiones`): listar sus sesiones con cupo ocupado y estado, crear una o varias a la vez (por ejemplo, todos los martes del mes) viendo las fechas que ya existen, y reprogramar o cancelar una sesión con confirmación. Y, por sesión, ver sus alumnos con su asistencia (solo lectura; el check-in es de la recepción) |
 | **Verificar Pagos** | Aprobar transferencias manuales |
 | **Conciliación** | Resolver discrepancias con el procesador de pagos |
-| **Dispositivos QR** | Registrar y administrar lectores de check-in |
-| **Reportes** | Métricas de ingresos, asistencia y crecimiento |
+| **Dispositivos QR** | Registrar y administrar lectores de check-in desde la API (sin pantalla web todavía) |
 
 ### Para Recepcionistas
 
@@ -319,9 +318,26 @@ menta-dance/
 | **Check-in Manual** | Registrar asistencia cuando el QR falla. Desde la web (`/gestion/recepcion`): ver las sesiones de hoy con su cupo, abrir una para ver quiénes tienen lugar y quiénes ya asistieron, buscar por nombre y registrar la asistencia de cada alumno (si ya estaba registrada, se avisa y no se duplica) |
 | **Consultar Sesiones** | Ver quiénes están inscritos en cada clase |
 
+**Todavía no implementado**: reportes de ingresos, asistencia y crecimiento; pantalla web para los lectores QR; historial de pagos y asistencias del alumno en la web; y el puente del lector QR físico. El detalle y el estado de cada uno están en el [tablero del proyecto](https://github.com/orgs/urrestarazu-org/projects/1).
+
 ---
 
-## Datos Demo y Credenciales de Prueba
+## Credenciales de Prueba
+
+La demo pública ([mentadance.com](https://mentadance.com)) corre en producción, sin el perfil `demo`
+(ver la [sección 2.15 del runbook del VPS](docs/32-VPS-DONWEB-RUNBOOK.md)). Cada rol tiene una
+cuenta de prueba propia, con contraseña única; no son las contraseñas por defecto del perfil `demo` local.
+
+| Rol | Email | Contraseña |
+|-----|-------|------------|
+| Admin | _Próximamente_ | _Próximamente_ |
+| Profesor | _Próximamente_ | _Próximamente_ |
+| Alumno | _Próximamente_ | _Próximamente_ |
+| Recepcionista | _Próximamente_ | _Próximamente_ |
+
+---
+
+## Datos Demo para Desarrollo Local
 
 El perfil `demo` siembra, al arrancar la API, usuarios por rol, catálogo, sesiones, planes y una
 suscripción de prueba, para recorrer la aplicación con datos realistas. Es solo para desarrollo local:

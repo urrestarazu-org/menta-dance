@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.menta.android.R
+import com.menta.android.presentation.link.rememberPrivacyPolicyOpener
 import com.menta.android.presentation.session.SessionNotice
 
 /** Stateful entry point: owns the ViewModel and forwards the signed-in event to [onSignedIn]. */
@@ -45,6 +47,7 @@ fun LoginRoute(
         onEmailChange = viewModel::onEmailChange,
         onPasswordChange = viewModel::onPasswordChange,
         onSubmit = viewModel::onSubmit,
+        onOpenPrivacyPolicy = rememberPrivacyPolicyOpener(),
     )
 }
 
@@ -55,6 +58,7 @@ fun LoginScreen(
     onEmailChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
 ) {
     Scaffold { innerPadding ->
         Column(
@@ -123,6 +127,12 @@ fun LoginScreen(
                 } else {
                     Text(stringResource(R.string.login_submit))
                 }
+            }
+
+            // Material3 TextButton keeps the 48dp minimum touch target; its text is the accessible name.
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(onClick = onOpenPrivacyPolicy) {
+                Text(stringResource(R.string.privacy_policy_link))
             }
         }
     }

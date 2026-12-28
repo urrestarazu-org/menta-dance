@@ -2,6 +2,7 @@ package com.menta.android.testing
 
 import com.menta.android.domain.model.AttendanceHistoryResult
 import com.menta.android.domain.repository.AttendanceHistoryRepository
+import java.time.Instant
 import java.time.YearMonth
 
 /**
@@ -20,9 +21,22 @@ class FakeAttendanceHistoryRepository : AttendanceHistoryRepository {
     /** Invoked with the requested month before the result is returned. */
     var onRequest: (YearMonth) -> Unit = {}
 
+    /** Consumed first-in first-out by [attendanceInRange]; once empty, [rangeResult] is returned. */
+    val rangeScript = ArrayDeque<AttendanceHistoryResult>()
+    var rangeResult: AttendanceHistoryResult = AttendanceHistoryResult.Loaded(emptyList())
+
+    /** Ranges in the order they were requested. */
+    val requestedRanges = mutableListOf<Pair<Instant, Instant>>()
+    val rangeCalls get() = requestedRanges.size
+
     override fun monthlyAttendance(month: YearMonth): AttendanceHistoryResult {
         requestedMonths += month
         onRequest(month)
         return results[month] ?: defaultResult
+    }
+
+    override fun attendanceInRange(from: Instant, to: Instant): AttendanceHistoryResult {
+        requestedRanges += from to to
+        return rangeScript.removeFirstOrNull() ?: rangeResult
     }
 }

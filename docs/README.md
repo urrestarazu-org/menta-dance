@@ -26,6 +26,7 @@ comunican por HTTP, broker, repositorios, `JOIN` ni claves foráneas entre sí.
 | Contribución | [30-SDD-CONTRIBUTION-GUIDE.md](30-SDD-CONTRIBUTION-GUIDE.md) | Selección de ruta, artefactos SDD, implementación, pruebas y entrega |
 | Operación | [18-SLA-DEFINITION.md](18-SLA-DEFINITION.md), [21-NFR-REQUIREMENTS.md](21-NFR-REQUIREMENTS.md) | Objetivos y restricciones |
 | Despliegue | [32-VPS-DONWEB-RUNBOOK.md](32-VPS-DONWEB-RUNBOOK.md) | Bitácora operativa del VPS de DonWeb |
+| Publicación Android | [33-ANDROID-PUBLICACION-RUNBOOK.md](33-ANDROID-PUBLICACION-RUNBOOK.md) | Cuenta de Play Console, ficha, formularios, pruebas y salida a producción |
 | Plan | [13-DEVELOPMENT-PLAN.md](13-DEVELOPMENT-PLAN.md) | Fases de implementación |
 | Costos y riesgos | [12-COST-ANALYSIS.md](12-COST-ANALYSIS.md), [15-RISK-MATRIX.md](15-RISK-MATRIX.md) | Supuestos operativos y mitigaciones |
 | Historias | [user-stories/README.md](user-stories/README.md) | Backlog funcional |

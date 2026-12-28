@@ -67,17 +67,16 @@ menta:
     email: ${MENTA_CONTACT_EMAIL:}
     phone: ${MENTA_CONTACT_PHONE:}
     address: ${MENTA_CONTACT_ADDRESS:}
-  # Temporary landing of the "Membresía Full Pass Menta" served at "/" for the event (#685). Off by default: with
-  # it off, "/" is the regular catalog home. Tiers and dates come from the membership document; "deadline" is the
-  # last day (inclusive, Argentina time) to subscribe at that installment. "pay-url" is the Mercado Pago subscription
-  # link of each tier: the value after the colon is the default (those links are public) and the environment
-  # variable MENTA_LANDING_MEMBERSHIP_PAY_URL_01..13 (in tier order) overrides it. A tier without a link is
-  # loaded the same way once its link exists. With the landing enabled the application refuses to start if a link
-  # is not https or if a tier IN FORCE today has none; a future tier without its link only logs a warning and its
-  # row reads "Link de pago próximamente". To revert: disable it.
+  # Temporary landing of the "Membresía Full Pass Menta" served at "/membresia" for the event (#685, #950). It is always
+  # on and linked from the site footer; there is no switch. Tiers and dates come from the membership document;
+  # "deadline" is the last day (inclusive, Argentina time) to subscribe at that installment. "pay-url" is the Mercado
+  # Pago subscription link of each tier: the value after the colon is the default (those links are public) and the
+  # environment variable MENTA_LANDING_MEMBERSHIP_PAY_URL_01..13 (in tier order) overrides it. A tier without a link is
+  # loaded the same way once its link exists. The application refuses to start if a link is not https or if a tier IN
+  # FORCE today has none; a future tier without its link only logs a warning and its row reads "Link de pago
+  # próximamente". To retire it once the campaign ends: delete the route and the footer link.
   landing:
     membership:
-      enabled: ${MENTA_LANDING_MEMBERSHIP_ENABLED:false}
       tiers:
         - label: "Asistencia perfecta 2026 (hasta sáb. 7 de noviembre)"
           price: 25000

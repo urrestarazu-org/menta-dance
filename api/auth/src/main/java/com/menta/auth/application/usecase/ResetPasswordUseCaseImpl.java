@@ -123,7 +123,7 @@ public class ResetPasswordUseCaseImpl implements ResetPasswordUseCase {
         // would stay valid until it naturally expires.
         outboxAppender.append(
             AuthOutboxEventTypes.PASSWORD_RESET_COMPLETED,
-            user.getId().getValue().toString(),
+            TokenVersionEventAggregateId.of(user),
             "{\"userId\":\"" + user.getId().getValue() + "\",\"newTokenVersion\":"
                 + user.getTokenVersion() + "}"
         );
