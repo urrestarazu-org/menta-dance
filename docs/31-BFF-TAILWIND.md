@@ -255,6 +255,29 @@ Fragmento `components :: passwordToggle(controls)` más `static/js/password-togg
   hash y sin cadenas de red ni almacenamiento), `StylesheetContrastTest` (contraste y regla `[hidden]`) y, escritos pero **no
   ejecutados** localmente, tres recorridos de Playwright en `bff/e2e-a11y/tests/journeys.spec.js`.
 
+### Progreso de la lección (#364)
+
+`lesson.html` más `static/js/lesson-progress.js`, solo para un alumno con sesión que puede reproducir la lección
+(`LessonView.Playable` con `progress` presente). Un visitante anónimo de una lección gratuita y la muestra sin acceso no
+reciben nada de esto: ni botón, ni script, ni atributos `data-*`.
+
+- **Completar**: formulario `POST /courses/{courseId}/lessons/{lessonId}/completar` (CSRF automático de `th:action`), así que
+  funciona sin JavaScript. PRG de vuelta a la lección con un aviso de un solo uso: `alert('success', …)` (`role="status"`) o
+  `alert('error', …)` (`role="alert"`). Completada, la vista muestra el texto «Completada» (`badge-success`, no solo color) y
+  «Ir a la siguiente lección» (o «Volver al curso» en la última). Ver el video hasta el final **nunca** completa la lección.
+- **Retomar**: el `<video>` nativo lleva `data-start-seconds` con la posición guardada; el script la aplica en
+  `loadedmetadata`. Si la posición está a 10 s o menos del final, arranca desde 0 (el alumno ya llegó al final y vuelve a verla).
+  Todo acceso al `<video>` está en `nativePlayer()` del script: si el reproductor pasa a un iframe de Bunny Stream (#525),
+  solo cambia esa función.
+- **Guardar la posición**: `PUT /courses/{courseId}/lessons/{lessonId}/progress` con `{"positionSeconds": n}`, cada 15 s
+  mientras reproduce, al pausar y al ocultar o salir de la página (`visibilitychange` / `pagehide`), con `fetch` y
+  `keepalive` y el header CSRF que la plantilla expone en `data-csrf-header` / `data-csrf-token` (`sendBeacon` no puede
+  enviarlo). Responde un estado sin cuerpo y `Cache-Control: no-store`: `204`, `400` (cuerpo o id inválidos, posición fuera de
+  0 a 24 h), y el rechazo de la API como `403`, `404`, `422` o `503`. Es "best effort": un fallo no se muestra y se reintenta en
+  el ciclo siguiente.
+- **Pruebas**: `LessonProgressIntegrationTest` (HTML, formulario, endpoint, CSRF, sesión, token fuera de respuesta y logs). El
+  script no tiene pruebas unitarias: el BFF no tiene runner de JavaScript.
+
 ## Área de gestión (`/gestion`)
 
 Base del área web para el personal (issue #354). Pantallas hoy: el inicio `GET /gestion` y el listado de

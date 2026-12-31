@@ -4,15 +4,42 @@
 <body>
 <th:block th:fragment="main-content">
 
-<th:block th:if="${playable}">
+<th:block th:if="${playable}" th:with="tracked=${playable.tracksProgress()},
+        courseId=${playable.course().courseId()}, lessonId=${playable.lesson().lessonId()}">
+    <!--/* One-time notices of the «Marcar como completada» form (#364), set by LessonProgressController. */-->
+    <div th:if="${lessonNotice}" class="mb-4" th:insert="~{fragments/components :: alert('success', ${lessonNotice})}"></div>
+    <div th:if="${lessonError}" class="mb-4" th:insert="~{fragments/components :: alert('error', ${lessonError})}"></div>
+
     <h1 class="mb-2" th:text="${playable.lesson().title()}">Título de la lección</h1>
     <p class="mb-4" th:text="${playable.lesson().description()}">Descripción de la lección</p>
+    <!--/* Progress (#364), only for a signed-in student who can play the lesson: the saved position as the start
+         point and where the player saves it (static/js/lesson-progress.js). Anonymous visitors get none of it. */-->
     <div class="aspect-video w-full overflow-hidden rounded-xl bg-brand-deep">
         <video controls th:src="${playable.streamUrl()}" preload="metadata"
-               th:attr="aria-label='Video de la lección: ' + ${playable.lesson().title()}" class="h-full w-full">
+               th:attr="aria-label='Video de la lección: ' + ${playable.lesson().title()}"
+               th:data-start-seconds="${tracked} ? ${playable.progress().startSeconds()} : null"
+               th:data-progress-url="${tracked} ? @{/courses/{c}/lessons/{l}/progress(c=${courseId},l=${lessonId})} : null"
+               th:data-csrf-header="${tracked} ? ${_csrf.headerName} : null"
+               th:data-csrf-token="${tracked} ? ${_csrf.token} : null"
+               class="h-full w-full">
             No se puede reproducir este video en tu navegador. Probá recargar la página o abrirla en otro navegador.
         </video>
     </div>
+
+    <section th:if="${tracked}" aria-label="Progreso de la lección" class="mt-6 flex flex-wrap items-center gap-3">
+        <th:block th:if="${playable.progress().completed()}">
+            <p class="m-0"><span class="badge badge-success">Completada</span></p>
+            <a class="btn btn-primary" th:if="${playable.nav().nextLesson()}"
+               th:href="@{/courses/{c}/lessons/{l}(c=${courseId},l=${playable.nav().nextLesson().lessonId()})}">Ir a la siguiente lección</a>
+            <a class="btn btn-primary" th:unless="${playable.nav().nextLesson()}"
+               th:href="@{/courses/{c}(c=${courseId})}">Volver al curso</a>
+        </th:block>
+        <form th:unless="${playable.progress().completed()}" method="post"
+              th:action="@{/courses/{c}/lessons/{l}/completar(c=${courseId},l=${lessonId})}">
+            <button type="submit" class="btn btn-primary">Marcar como completada</button>
+        </form>
+    </section>
+    <script th:if="${tracked}" th:src="@{/js/lesson-progress.js}" defer></script>
 
     <nav aria-label="Navegación entre lecciones" class="mt-6 flex flex-wrap justify-between gap-3">
         <a class="btn btn-secondary" th:if="${playable.nav().previousLesson()}"

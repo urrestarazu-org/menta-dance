@@ -4,6 +4,7 @@ import com.menta.bff.application.dto.CourseDetail;
 import com.menta.bff.application.dto.CourseProgress;
 import com.menta.bff.application.dto.InProgressCourse;
 import com.menta.bff.application.dto.LessonDetail;
+import com.menta.bff.application.dto.LessonProgress;
 import com.menta.bff.application.dto.LessonStream;
 import com.menta.bff.application.dto.Nav;
 import com.menta.bff.application.port.out.VirtualApiClient;
@@ -11,11 +12,15 @@ import com.menta.bff.infrastructure.config.VirtualApiProperties;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -43,6 +48,8 @@ public class VirtualApiAdapter implements VirtualApiClient {
     private static final String LESSON_STREAM_ENDPOINT = "/api/v1/virtual/lessons/{lessonId}/stream";
     private static final String COURSE_PROGRESS_ENDPOINT = "/api/v1/virtual/courses/{courseId}/progress";
     private static final String IN_PROGRESS_ENDPOINT = "/api/v1/virtual/courses/me/in-progress";
+    private static final String LESSON_PROGRESS_ENDPOINT = "/api/v1/virtual/lessons/{lessonId}/progress";
+    private static final String LESSON_COMPLETE_ENDPOINT = "/api/v1/virtual/lessons/{lessonId}/complete";
     private static final String RETRY_AFTER_HEADER = "Retry-After";
 
     private final WebClient webClient;
@@ -190,6 +197,87 @@ public class VirtualApiAdapter implements VirtualApiClient {
             log.error("Virtual API courses in progress call failed: {}", e.getClass().getSimpleName());
             throw new ServiceUnavailableException("Virtual API unavailable", e);
         }
+    }
+
+    @Override
+    public Optional<LessonProgress> getLessonProgress(String lessonId, String accessToken) {
+        Objects.requireNonNull(lessonId, "lessonId cannot be null");
+        Objects.requireNonNull(accessToken, "accessToken cannot be null");
+        try {
+            return Optional.of(progressCall(webClient.get().uri(LESSON_PROGRESS_ENDPOINT, lessonId), accessToken,
+                    "Lesson progress read"));
+        } catch (NotFoundException e) {
+            // No saved progress to resume: the page starts the player at 0.
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public LessonProgress saveLessonProgress(String lessonId, int positionSeconds, String accessToken) {
+        Objects.requireNonNull(lessonId, "lessonId cannot be null");
+        Objects.requireNonNull(accessToken, "accessToken cannot be null");
+        return progressCall(webClient.put().uri(LESSON_PROGRESS_ENDPOINT, lessonId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(Map.of("positionSeconds", positionSeconds)),
+                accessToken, "Lesson progress save");
+    }
+
+    @Override
+    public LessonProgress completeLesson(String lessonId, String accessToken) {
+        Objects.requireNonNull(lessonId, "lessonId cannot be null");
+        Objects.requireNonNull(accessToken, "accessToken cannot be null");
+        return progressCall(webClient.post().uri(LESSON_COMPLETE_ENDPOINT, lessonId), accessToken,
+                "Lesson completion");
+    }
+
+    /**
+     * Runs one lesson-progress call with the Bearer token and maps its outcome by status only: the upstream body is
+     * read on a 2xx and released unread otherwise, so it never reaches an exception message or a log.
+     */
+    private LessonProgress progressCall(WebClient.RequestHeadersSpec<?> request, String accessToken, String label) {
+        try {
+            LessonProgressWire wire = request
+                    .headers(headers -> headers.setBearerAuth(accessToken))
+                    .exchangeToMono(response -> readProgress(response, label))
+                    .timeout(virtualApiProperties.getTimeout())
+                    .block();
+            return toLessonProgress(wire, label);
+        } catch (NotFoundException | ForbiddenException | RejectedException | ServiceUnavailableException e) {
+            // Our own messages carry the status at most, never a body or the token.
+            throw e;
+        } catch (RuntimeException e) {
+            // Class name only: nothing from the request (headers, body) may reach a log.
+            log.warn("Virtual API {} call failed: {}", label, e.getClass().getSimpleName());
+            throw new ServiceUnavailableException("Virtual API unavailable", e);
+        }
+    }
+
+    private static Mono<LessonProgressWire> readProgress(ClientResponse response, String label) {
+        HttpStatusCode status = response.statusCode();
+        if (status.is2xxSuccessful()) {
+            return response.bodyToMono(LessonProgressWire.class);
+        }
+        return response.releaseBody().then(Mono.error(progressError(status.value(), label)));
+    }
+
+    private static RuntimeException progressError(int status, String label) {
+        if (status == HttpStatus.NOT_FOUND.value()) {
+            return new NotFoundException(label + " not found: " + status);
+        }
+        if (status == HttpStatus.FORBIDDEN.value()) {
+            return new ForbiddenException("Forbidden: " + status);
+        }
+        if (status >= HttpStatus.INTERNAL_SERVER_ERROR.value()) {
+            return new ServiceUnavailableException(label + " unavailable: " + status);
+        }
+        return new RejectedException(label + " rejected: " + status, status);
+    }
+
+    private static LessonProgress toLessonProgress(LessonProgressWire wire, String label) {
+        if (wire == null || wire.positionSeconds() == null || wire.completed() == null) {
+            throw new ServiceUnavailableException(label + " response is empty or incomplete");
+        }
+        return new LessonProgress(wire.lessonId(), wire.positionSeconds(), wire.completed(), wire.completedAt());
     }
 
     /**
@@ -437,5 +525,13 @@ public class VirtualApiAdapter implements VirtualApiClient {
 
         private record ResumeWire(String lessonId, String lessonTitle) {
         }
+    }
+
+    /**
+     * Wire shape of {@code LessonProgressResponse}, the shared answer of the lesson-progress read, save and complete
+     * endpoints. Boxed so a missing field is told apart from {@code 0}/{@code false} and fails closed.
+     */
+    private record LessonProgressWire(
+            String lessonId, Integer positionSeconds, Boolean completed, Instant completedAt) {
     }
 }

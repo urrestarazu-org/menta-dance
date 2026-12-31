@@ -9,12 +9,14 @@ import static org.mockito.Mockito.when;
 
 import com.menta.bff.application.dto.CourseDetail;
 import com.menta.bff.application.dto.LessonDetail;
+import com.menta.bff.application.dto.LessonProgress;
 import com.menta.bff.application.dto.LessonStream;
 import com.menta.bff.application.dto.LessonSummary;
 import com.menta.bff.application.dto.Nav;
 import com.menta.bff.application.port.out.VirtualApiClient;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -170,6 +172,81 @@ class GetLessonViewUseCaseImplTest {
         assertThatThrownBy(() -> useCase.execute(COURSE_ID, FREE_LESSON_ID, null))
                 .isInstanceOf(VirtualApiClient.ServiceUnavailableException.class)
                 .hasMessageContaining("Virtual API unavailable");
+    }
+
+    // --- Lesson progress (#364) ---------------------------------------------
+
+    private LessonView.Playable grantedWithToken(String token) {
+        LessonDetail lesson = sampleLessonDetail(PREMIUM_LESSON_ID, "bunny-video-id", sampleNavigation());
+        LessonStream stream = new LessonStream("https://cdn/stream/premium.m3u8", Instant.parse("2026-09-07T12:00:00Z"));
+        when(virtualApiClient.getCourseDetail(COURSE_ID)).thenReturn(sampleCourseDetail());
+        when(virtualApiClient.getLesson(PREMIUM_LESSON_ID, token)).thenReturn(lesson);
+        when(virtualApiClient.getStream(PREMIUM_LESSON_ID, token)).thenReturn(stream);
+        return (LessonView.Playable) useCase.execute(COURSE_ID, PREMIUM_LESSON_ID, token);
+    }
+
+    @Test
+    @DisplayName("an authenticated caller with saved progress starts at the saved position, with its completion")
+    void shouldCarrySavedProgressForAuthenticatedCaller() {
+        when(virtualApiClient.getLessonProgress(PREMIUM_LESSON_ID, "token"))
+                .thenReturn(Optional.of(new LessonProgress(PREMIUM_LESSON_ID, 125, true, Instant.now())));
+
+        LessonView.Playable playable = grantedWithToken("token");
+
+        assertThat(playable.progress()).isEqualTo(new LessonView.Progress(125, true));
+        assertThat(playable.tracksProgress()).isTrue();
+    }
+
+    @Test
+    @DisplayName("an authenticated caller without saved progress starts at 0, not completed")
+    void shouldStartAtZeroWithoutSavedProgress() {
+        when(virtualApiClient.getLessonProgress(PREMIUM_LESSON_ID, "token")).thenReturn(Optional.empty());
+
+        LessonView.Playable playable = grantedWithToken("token");
+
+        assertThat(playable.progress()).isEqualTo(new LessonView.Progress(0, false));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("progressFailures")
+    @DisplayName("a failed progress read never breaks the lesson: it starts at 0, not completed")
+    void shouldStartAtZeroWhenProgressReadFails(RuntimeException failure) {
+        when(virtualApiClient.getLessonProgress(PREMIUM_LESSON_ID, "token")).thenThrow(failure);
+
+        LessonView.Playable playable = grantedWithToken("token");
+
+        assertThat(playable.progress()).isEqualTo(new LessonView.Progress(0, false));
+        assertThat(playable.streamUrl()).isEqualTo("https://cdn/stream/premium.m3u8");
+    }
+
+    private static Stream<RuntimeException> progressFailures() {
+        return Stream.of(
+                new VirtualApiClient.ServiceUnavailableException("Virtual API unavailable"),
+                new VirtualApiClient.ForbiddenException("Forbidden: 403"),
+                new VirtualApiClient.RejectedException("Lesson progress read rejected: 401", 401),
+                new IllegalStateException("unexpected"));
+    }
+
+    @Test
+    @DisplayName("an anonymous caller tracks no progress and the progress endpoint is never called")
+    void shouldNotTrackProgressForAnonymousCaller() {
+        LessonView.Playable playable = grantedWithToken(null);
+
+        assertThat(playable.progress()).isNull();
+        assertThat(playable.tracksProgress()).isFalse();
+        verify(virtualApiClient, never()).getLessonProgress(any(), any());
+    }
+
+    @Test
+    @DisplayName("a denied lesson (Sample) never asks for progress")
+    void shouldNotReadProgressForSample() {
+        when(virtualApiClient.getCourseDetail(COURSE_ID)).thenReturn(sampleCourseDetail());
+        when(virtualApiClient.getLesson(PREMIUM_LESSON_ID, "token"))
+                .thenThrow(new VirtualApiClient.ForbiddenException("Subscription required"));
+
+        assertThat(useCase.execute(COURSE_ID, PREMIUM_LESSON_ID, "token")).isInstanceOf(LessonView.Sample.class);
+
+        verify(virtualApiClient, never()).getLessonProgress(any(), any());
     }
 
     private CourseDetail sampleCourseDetail() {
