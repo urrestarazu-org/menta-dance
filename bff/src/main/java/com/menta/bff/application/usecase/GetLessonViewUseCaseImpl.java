@@ -9,6 +9,7 @@ import com.menta.bff.application.port.out.VirtualApiClient;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Implementation of {@link GetLessonViewUseCase}.
@@ -24,7 +25,14 @@ import java.util.Objects;
  * on a free lesson only means the raw id is withheld, not that no stream
  * exists.
  * </p>
+ *
+ * <p>A granted lesson seen by an authenticated caller also reads the caller's saved progress (#364), the
+ * resume position and the completion state. With nothing saved the upstream answers a zeroed progress;
+ * a {@code 404} (empty result) or any failure of the read renders the lesson starting at {@code 0}. An
+ * anonymous caller and a {@link LessonView.Sample} never trigger the read.
+ * </p>
  */
+@Slf4j
 public class GetLessonViewUseCaseImpl implements GetLessonViewUseCase {
 
     private final VirtualApiClient virtualApiClient;
@@ -62,7 +70,23 @@ public class GetLessonViewUseCaseImpl implements GetLessonViewUseCase {
         // here propagates untranslated; the controller renders the error view
         // rather than a partial player.
         LessonStream stream = virtualApiClient.getStream(lessonId, accessToken);
-        return new LessonView.Playable(course, lesson, stream.url(), lesson.navigation());
+
+        // Step 4 (#364): the caller's progress, only when there is a caller. It only decorates the
+        // page, so a failed read starts the player at 0 instead of failing the lesson.
+        LessonView.Progress progress = accessToken == null ? null : readProgress(lessonId, accessToken);
+        return new LessonView.Playable(course, lesson, stream.url(), lesson.navigation(), progress);
+    }
+
+    private LessonView.Progress readProgress(String lessonId, String accessToken) {
+        try {
+            return virtualApiClient.getLessonProgress(lessonId, accessToken)
+                    .map(saved -> new LessonView.Progress(saved.positionSeconds(), saved.completed()))
+                    .orElse(LessonView.Progress.NONE);
+        } catch (RuntimeException e) {
+            // Class name only: neither the token nor an upstream body may reach a log.
+            log.warn("Lesson progress unavailable, the player starts at 0: {}", e.getClass().getSimpleName());
+            return LessonView.Progress.NONE;
+        }
     }
 
     private LessonView.Sample buildSample(CourseDetail course, String lessonId) {

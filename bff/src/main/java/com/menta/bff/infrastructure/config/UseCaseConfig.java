@@ -30,6 +30,8 @@ import com.menta.bff.application.usecase.CancelSubscriptionUseCase;
 import com.menta.bff.application.usecase.CancelSubscriptionUseCaseImpl;
 import com.menta.bff.application.usecase.ChangeUserRoleUseCase;
 import com.menta.bff.application.usecase.ChangeUserRoleUseCaseImpl;
+import com.menta.bff.application.usecase.CompleteLessonUseCase;
+import com.menta.bff.application.usecase.CompleteLessonUseCaseImpl;
 import com.menta.bff.application.usecase.CorrectPaymentUseCase;
 import com.menta.bff.application.usecase.CorrectPaymentUseCaseImpl;
 import com.menta.bff.application.usecase.CreateCourseSessionUseCase;
@@ -172,6 +174,8 @@ import com.menta.bff.application.usecase.RevokeDeviceUseCase;
 import com.menta.bff.application.usecase.RevokeDeviceUseCaseImpl;
 import com.menta.bff.application.usecase.RotateDeviceSecretUseCase;
 import com.menta.bff.application.usecase.RotateDeviceSecretUseCaseImpl;
+import com.menta.bff.application.usecase.SaveLessonPositionUseCase;
+import com.menta.bff.application.usecase.SaveLessonPositionUseCaseImpl;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCase;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCaseImpl;
 import com.menta.bff.application.usecase.SwapVirtualLessonsUseCase;
@@ -272,6 +276,18 @@ public class UseCaseConfig {
     @Bean
     public GetLessonViewUseCase getLessonViewUseCase(VirtualApiClient virtualApiClient) {
         return new GetLessonViewUseCaseImpl(virtualApiClient);
+    }
+
+    /** Marking a lesson as completed from the lesson page (#364). */
+    @Bean
+    public CompleteLessonUseCase completeLessonUseCase(VirtualApiClient virtualApiClient) {
+        return new CompleteLessonUseCaseImpl(virtualApiClient);
+    }
+
+    /** Saving the playback position from the lesson player (#364). */
+    @Bean
+    public SaveLessonPositionUseCase saveLessonPositionUseCase(VirtualApiClient virtualApiClient) {
+        return new SaveLessonPositionUseCaseImpl(virtualApiClient);
     }
 
     @Bean

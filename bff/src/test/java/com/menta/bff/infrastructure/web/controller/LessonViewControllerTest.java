@@ -88,7 +88,8 @@ class LessonViewControllerTest {
                 new LessonDetail.ModuleRef("module-1", "Módulo 1"),
                 new Nav(null, new Nav.Ref("lesson-2", "Giro avanzado"))
         );
-        return new LessonView.Playable(sampleCourseDetail(), lesson, "https://cdn/stream.m3u8", lesson.navigation());
+        return new LessonView.Playable(sampleCourseDetail(), lesson, "https://cdn/stream.m3u8", lesson.navigation(),
+                new LessonView.Progress(0, false));
     }
 
     private LessonView.Sample sampleSample() {

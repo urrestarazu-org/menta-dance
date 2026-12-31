@@ -31,12 +31,40 @@ public sealed interface LessonView {
      * course-detail ordering.
      * </p>
      *
+     * <p>{@code progress} is {@code null} for an anonymous caller: saving a position or completing a lesson
+     * needs an account, so the page shows none of it (#364). For an authenticated caller it is always present,
+     * falling back to {@code 0}/not completed when the progress read fails — progress never breaks the lesson.
+     * </p>
+     *
      * @param course    the course detail fetched for this request
      * @param lesson    the granted lesson detail
      * @param streamUrl signed CDN URL obtained from the stream endpoint
      * @param nav       previous/next pointers from the lesson endpoint's own navigation block
+     * @param progress  where the player starts and whether the lesson is completed, {@code null} when anonymous
      */
-    record Playable(CourseDetail course, LessonDetail lesson, String streamUrl, Nav nav) implements LessonView {
+    record Playable(CourseDetail course, LessonDetail lesson, String streamUrl, Nav nav, Progress progress)
+            implements LessonView {
+
+        /**
+         * Whether the page offers the progress controls (completion button, position saving).
+         *
+         * @return {@code true} for an authenticated caller
+         */
+        public boolean tracksProgress() {
+            return progress != null;
+        }
+    }
+
+    /**
+     * The caller's progress on a playable lesson (#364).
+     *
+     * @param startSeconds saved playback position the player resumes from, {@code 0} when there is none
+     * @param completed    whether the student already marked the lesson as completed
+     */
+    record Progress(int startSeconds, boolean completed) {
+
+        /** No saved progress: start at the beginning, not completed. */
+        static final Progress NONE = new Progress(0, false);
     }
 
     /**
