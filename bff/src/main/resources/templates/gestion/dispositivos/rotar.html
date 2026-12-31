@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Rotar secreto', 'devices', ~{::main-content})}">
+<body>
+<!-- Confirmation to rotate the secret of a QR reader (#372). A revoked reader has nothing to confirm. -->
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Rotar secreto</h1>
+
+    <th:block th:if="${device.revoked()}">
+        <div class="mb-4">
+            <div th:replace="~{fragments/components :: alert('info', 'Este lector está revocado: no se puede rotar su secreto.')}"></div>
+        </div>
+        <p><a th:href="@{/gestion/dispositivos}">Volver a los dispositivos</a></p>
+    </th:block>
+
+    <form th:unless="${device.revoked()}" th:action="@{/gestion/dispositivos/{id}/rotar-secreto(id=${device.id()})}"
+          method="post" class="card space-y-4">
+        <p>
+            ¿Rotar el secreto del lector «<strong th:text="${device.name()}">Recepción - entrada</strong>»
+            (<span th:text="${device.location()}">Planta baja</span>)?
+            El secreto actual deja de funcionar enseguida y te mostramos uno nuevo una sola vez: el lector no registra
+            asistencia hasta que cargues el nuevo.
+        </p>
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-primary">Sí, rotar el secreto</button>
+            <a th:href="@{/gestion/dispositivos}">Volver</a>
+        </div>
+    </form>
+</div>
+</th:block>
+</body>
+</html>

@@ -10,6 +10,7 @@ import com.menta.bff.application.port.out.InstructorDisplayNameSource;
 import com.menta.bff.application.port.out.PaymentApiClient;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalCoursePricingManagementApiClient;
+import com.menta.bff.application.port.out.PhysicalDeviceManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import com.menta.bff.application.port.out.PhysicalReceptionApiClient;
 import com.menta.bff.application.port.out.PhysicalSessionsApiClient;
@@ -70,6 +71,8 @@ import com.menta.bff.application.usecase.GetCourseSessionUseCase;
 import com.menta.bff.application.usecase.GetCourseSessionUseCaseImpl;
 import com.menta.bff.application.usecase.GetDashboardViewUseCase;
 import com.menta.bff.application.usecase.GetDashboardViewUseCaseImpl;
+import com.menta.bff.application.usecase.GetDeviceUseCase;
+import com.menta.bff.application.usecase.GetDeviceUseCaseImpl;
 import com.menta.bff.application.usecase.GetExceptionPurchaseUseCase;
 import com.menta.bff.application.usecase.GetExceptionPurchaseUseCaseImpl;
 import com.menta.bff.application.usecase.GetLessonViewUseCase;
@@ -102,6 +105,8 @@ import com.menta.bff.application.usecase.IssuePasswordResetUseCase;
 import com.menta.bff.application.usecase.IssuePasswordResetUseCaseImpl;
 import com.menta.bff.application.usecase.ListCourseSessionsUseCase;
 import com.menta.bff.application.usecase.ListCourseSessionsUseCaseImpl;
+import com.menta.bff.application.usecase.ListDevicesUseCase;
+import com.menta.bff.application.usecase.ListDevicesUseCaseImpl;
 import com.menta.bff.application.usecase.ListExceptionPurchasesUseCase;
 import com.menta.bff.application.usecase.ListExceptionPurchasesUseCaseImpl;
 import com.menta.bff.application.usecase.ListInstructorsUseCase;
@@ -136,6 +141,8 @@ import com.menta.bff.application.usecase.QuotePhysicalPurchaseUseCase;
 import com.menta.bff.application.usecase.QuotePhysicalPurchaseUseCaseImpl;
 import com.menta.bff.application.usecase.RegisterAccountUseCase;
 import com.menta.bff.application.usecase.RegisterAccountUseCaseImpl;
+import com.menta.bff.application.usecase.RegisterDeviceUseCase;
+import com.menta.bff.application.usecase.RegisterDeviceUseCaseImpl;
 import com.menta.bff.application.usecase.RegisterManualCheckInUseCase;
 import com.menta.bff.application.usecase.RegisterManualCheckInUseCaseImpl;
 import com.menta.bff.application.usecase.RejectPaymentUseCase;
@@ -156,6 +163,10 @@ import com.menta.bff.application.usecase.ResolveOwnInstructorUseCase;
 import com.menta.bff.application.usecase.ResolveOwnInstructorUseCaseImpl;
 import com.menta.bff.application.usecase.ResolveSessionWindowUseCase;
 import com.menta.bff.application.usecase.ResolveSessionWindowUseCaseImpl;
+import com.menta.bff.application.usecase.RevokeDeviceUseCase;
+import com.menta.bff.application.usecase.RevokeDeviceUseCaseImpl;
+import com.menta.bff.application.usecase.RotateDeviceSecretUseCase;
+import com.menta.bff.application.usecase.RotateDeviceSecretUseCaseImpl;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCase;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCaseImpl;
 import com.menta.bff.application.usecase.SwapVirtualLessonsUseCase;
@@ -398,6 +409,51 @@ public class UseCaseConfig {
     @Bean
     public UpdateUserProfileUseCase updateUserProfileUseCase(AdminUsersApiClient adminUsersApiClient) {
         return new UpdateUserProfileUseCaseImpl(adminUsersApiClient);
+    }
+
+    /** #372: the QR readers list; expiries are worded in the academy's display zone. */
+    @Bean
+    public ListDevicesUseCase listDevicesUseCase(
+            PhysicalDeviceManagementApiClient deviceApiClient, ClassesProperties classesProperties,
+            ObjectProvider<Clock> clockProvider) {
+        return new ListDevicesUseCaseImpl(
+                deviceApiClient, classesProperties.getDisplayZone(), clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** #372: one QR reader, for the rotation and revocation confirmation pages. */
+    @Bean
+    public GetDeviceUseCase getDeviceUseCase(
+            PhysicalDeviceManagementApiClient deviceApiClient, ClassesProperties classesProperties,
+            ObjectProvider<Clock> clockProvider) {
+        return new GetDeviceUseCaseImpl(
+                deviceApiClient, classesProperties.getDisplayZone(), clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** #372: the registration of a QR reader; the expiry day is a day of the academy's display zone. */
+    @Bean
+    public RegisterDeviceUseCase registerDeviceUseCase(
+            PhysicalDeviceManagementApiClient deviceApiClient, ClassesProperties classesProperties,
+            ObjectProvider<Clock> clockProvider) {
+        return new RegisterDeviceUseCaseImpl(
+                deviceApiClient, classesProperties.getDisplayZone(), clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** #372: the secret rotation of a QR reader. */
+    @Bean
+    public RotateDeviceSecretUseCase rotateDeviceSecretUseCase(
+            PhysicalDeviceManagementApiClient deviceApiClient, ClassesProperties classesProperties,
+            ObjectProvider<Clock> clockProvider) {
+        return new RotateDeviceSecretUseCaseImpl(
+                deviceApiClient, classesProperties.getDisplayZone(), clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    /** #372: the revocation of a QR reader. */
+    @Bean
+    public RevokeDeviceUseCase revokeDeviceUseCase(
+            PhysicalDeviceManagementApiClient deviceApiClient, ClassesProperties classesProperties,
+            ObjectProvider<Clock> clockProvider) {
+        return new RevokeDeviceUseCaseImpl(
+                deviceApiClient, classesProperties.getDisplayZone(), clockProvider.getIfAvailable(Clock::systemUTC));
     }
 
     /**

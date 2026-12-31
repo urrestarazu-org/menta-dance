@@ -1067,6 +1067,24 @@ cursos), adaptador `VirtualVideoManagementApiAdapter`, casos de uso `ListManaged
   corrió axe ni un lector de pantalla; el CSS nuevo (`.preview-*`) no se vio renderizado. Ver "Videos de la biblioteca" en
   `docs/ACCESSIBILITY.md`. Los supuestos sobre Bunny que usa la API siguen sin probarse (ADR-0049).
 
+### Dispositivos (`/gestion/dispositivos`) (#372)
+
+Solo `ADMIN` (`/gestion/dispositivos/**`, sección `devices`); administra los lectores QR con
+`PhysicalDeviceManagementApiClient` (`/api/v1/admin/physical/devices`) y el token de la sesión. Todas las respuestas
+llevan `Cache-Control: no-store` y `Pragma: no-cache`.
+
+- **`GET /gestion/dispositivos`**: tabla con nombre, ubicación, estado (Activo, Vencido o Revocado, con insignia) y
+  vencimiento en la zona de la academia. La API devuelve la flota completa sin paginar y sin «último uso», así que la
+  lista no pagina ni tiene esa columna. Un lector revocado no ofrece acciones.
+- **`GET /gestion/dispositivos/nuevo`** y **`POST /gestion/dispositivos`**: nombre (hasta 120), ubicación (hasta 160) y
+  vencimiento opcional (un día; vence a las 23:59:59 de ese día en la zona de la academia, y no puede ser anterior a hoy).
+- **`GET` y `POST /gestion/dispositivos/{id}/rotar-secreto`** y **`/revocar`**: página de confirmación y POST. Revocar
+  vuelve a la lista con un aviso (Post/Redirect/Get); los errores (`DEVICE_NOT_FOUND`, `DEVICE_REVOKED`,
+  `DEVICE_ALREADY_REVOKED`, `400`, caída) son una alerta en la lista. Un id que no es UUID no llega a la API.
+- **El secreto se muestra una sola vez**: la respuesta del POST de registrar o rotar renderiza directamente la página del
+  secreto, sin redirección ni flash ni sesión ni URL, y nunca va a un log. Recargar esa página reenvía el POST (el
+  navegador pregunta antes): registra otro lector o vuelve a rotar.
+
 ## Accesibilidad base
 
 `input.css` define `:focus-visible` global (outline `brand-action`, 2px) y reduce

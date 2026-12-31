@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Revocar lector', 'devices', ~{::main-content})}">
+<body>
+<!-- Confirmation to revoke a QR reader (#372). A revoked reader has nothing to confirm. -->
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Revocar lector</h1>
+
+    <th:block th:if="${device.revoked()}">
+        <div class="mb-4">
+            <div th:replace="~{fragments/components :: alert('info', 'Este lector ya está revocado.')}"></div>
+        </div>
+        <p><a th:href="@{/gestion/dispositivos}">Volver a los dispositivos</a></p>
+    </th:block>
+
+    <form th:unless="${device.revoked()}" th:action="@{/gestion/dispositivos/{id}/revocar(id=${device.id()})}"
+          method="post" class="card space-y-4">
+        <p>
+            ¿Revocar el lector «<strong th:text="${device.name()}">Recepción - entrada</strong>»
+            (<span th:text="${device.location()}">Planta baja</span>)?
+            Deja de aceptarse para registrar asistencia y no se puede volver a activar.
+            Esta acción no se puede deshacer.
+        </p>
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-danger">Sí, revocar el lector</button>
+            <a th:href="@{/gestion/dispositivos}">Volver</a>
+        </div>
+    </form>
+</div>
+</th:block>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Registrar lector', 'devices', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Registrar lector</h1>
+
+    <p class="mb-6">Al registrarlo te mostramos el secreto del lector una sola vez, para que lo cargues en el
+        dispositivo.</p>
+
+    <div th:if="${formError}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', ${formError})}"></div>
+    </div>
+
+    <form th:action="@{/gestion/dispositivos}" th:object="${form}" method="post" novalidate class="card space-y-4">
+        <div th:replace="~{fragments/components :: errorSummary(${ {'name':'name', 'location':'location', 'expiresOnValid':'expiresOn'} })}"></div>
+
+        <div th:replace="~{fragments/components :: field('name', 'Nombre', 'text', 'name', 'off', *{name}, 'Por ejemplo, «Recepción - entrada». Hasta 120 caracteres.', ${!#fields.hasErrors('*')}, ${#fields.errors('name')})}"></div>
+        <div th:replace="~{fragments/components :: field('location', 'Ubicación', 'text', 'location', 'off', *{location}, 'Dónde está instalado. Hasta 160 caracteres.', false, ${#fields.errors('location')})}"></div>
+        <div th:replace="~{fragments/components :: optionalField('expiresOn', 'Vencimiento (opcional)', 'date', 'expiresOn', 'off', *{expiresOn}, 'Último día en que se acepta el lector. Si lo dejás vacío, no vence.', false, ${#fields.errors('expiresOnValid')})}"></div>
+
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-primary">Registrar lector</button>
+            <a th:href="@{/gestion/dispositivos}">Cancelar</a>
+        </div>
+    </form>
+</div>
+</th:block>
+</body>
+</html>
