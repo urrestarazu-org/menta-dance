@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Dispositivos', 'devices', ~{::main-content})}">
+<body>
+<!--
+  QR readers list (#372), administrator only. The API returns the whole fleet without paging and without a «last
+  used» moment, so the table has every device and no such column. A revoked reader offers no action.
+-->
+<th:block th:fragment="main-content">
+<div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <h1>Dispositivos</h1>
+    <a class="btn btn-primary" th:href="@{/gestion/dispositivos/nuevo}">Registrar lector</a>
+</div>
+
+<p class="mb-6">Los lectores QR registran la asistencia en la entrada de las clases presenciales. Cada uno se
+    identifica con un secreto propio, que se muestra una sola vez al registrarlo o al rotarlo.</p>
+
+<div th:if="${deviceSaved}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('success', ${deviceSaved})}"></div>
+</div>
+<div th:if="${deviceError}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('error', ${deviceError})}"></div>
+</div>
+<div th:if="${devices.unavailable()}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('error', 'No pudimos cargar los dispositivos en este momento. Intentá nuevamente en unos minutos.')}"></div>
+</div>
+<div th:if="${devices.empty()}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('info', 'Todavía no hay lectores registrados.')}"></div>
+</div>
+
+<div th:unless="${devices.rows().isEmpty()}" class="overflow-x-auto" role="region" aria-label="Listado de lectores QR" tabindex="0">
+    <table class="w-full text-left">
+        <caption class="mb-2 text-left font-semibold">
+            Lectores QR (<span th:text="${devices.rows().size()}">0</span> en total)
+        </caption>
+        <thead>
+        <tr class="border-b border-brand-deep/30">
+            <th scope="col" class="p-3 font-semibold">Nombre</th>
+            <th scope="col" class="p-3 font-semibold">Ubicación</th>
+            <th scope="col" class="p-3 font-semibold">Estado</th>
+            <th scope="col" class="p-3 font-semibold">Vencimiento</th>
+            <th scope="col" class="p-3 font-semibold"><span class="sr-only">Acciones</span></th>
+        </tr>
+        </thead>
+        <tbody class="divide-y divide-brand-deep/15">
+        <tr th:each="row : ${devices.rows()}">
+            <td class="p-3" th:text="${row.name()}">Recepción - entrada</td>
+            <td class="p-3" th:text="${row.location()}">Planta baja</td>
+            <td class="p-3">
+                <span class="badge" th:text="${row.statusLabel()}"
+                      th:classappend="${row.revoked()} ? 'badge-danger' : (${row.expired()} ? 'badge-warning' : 'badge-success')">Activo</span>
+            </td>
+            <td class="p-3 whitespace-nowrap">
+                <time th:if="${row.expiresAt() != null}" th:datetime="${row.expiresAt()}"
+                      th:text="${row.expiresLabel()}">31 de diciembre de 2027, 23:59</time>
+                <span th:if="${row.expiresAt() == null}">Sin vencimiento</span>
+            </td>
+            <td class="p-3 whitespace-nowrap">
+                <th:block th:unless="${row.revoked()}">
+                    <a class="btn btn-secondary" th:href="@{/gestion/dispositivos/{id}/rotar-secreto(id=${row.id()})}">Rotar secreto<span class="sr-only" th:text="| de ${row.name()}|"> de Recepción - entrada</span></a>
+                    <a class="btn btn-danger" th:href="@{/gestion/dispositivos/{id}/revocar(id=${row.id()})}">Revocar<span class="sr-only" th:text="| ${row.name()}|"> Recepción - entrada</span></a>
+                </th:block>
+                <span th:if="${row.revoked()}" class="text-sm">Sin acciones</span>
+            </td>
+        </tr>
+        </tbody>
+    </table>
+</div>
+</th:block>
+</body>
+</html>

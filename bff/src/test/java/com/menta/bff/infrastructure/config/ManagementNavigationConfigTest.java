@@ -25,10 +25,10 @@ class ManagementNavigationConfigTest {
 
     @Test
     @DisplayName("only sections with a screen are offered (courses and Videos to admin and instructor, Recepción to "
-            + "reception and admin, Pagos, Compras con excepción and Usuarios to admin)")
+            + "reception and admin, Pagos, Compras con excepción, Dispositivos and Usuarios to admin)")
     void onlySectionsWithAScreenAreOffered() {
         assertThat(keysFor("ADMIN")).containsExactlyInAnyOrder("cursos-presenciales", "cursos-virtuales", "videos",
-                "reception", "payments", "exception-purchases", "users");
+                "reception", "payments", "exception-purchases", "devices", "users");
         assertThat(keysFor("INSTRUCTOR")).containsExactlyInAnyOrder("cursos-presenciales", "cursos-virtuales",
                 "videos");
         assertThat(keysFor("RECEPTIONIST")).containsExactly("reception");
@@ -112,5 +112,17 @@ class ManagementNavigationConfigTest {
         assertThat(reception.label()).isEqualTo("Recepción");
         assertThat(reception.path()).isEqualTo("/gestion/recepcion");
         assertThat(reception.roles()).containsExactlyInAnyOrder("RECEPTIONIST", "ADMIN");
+    }
+
+    @Test
+    @DisplayName("the Dispositivos section points at the screen the controller serves, for admin only (#372)")
+    void devicesSectionPoints() {
+        ManagementSection devices = sectionFor("ADMIN", "devices");
+
+        assertThat(devices.label()).isEqualTo("Dispositivos");
+        assertThat(devices.path()).isEqualTo("/gestion/dispositivos");
+        assertThat(devices.roles()).containsExactly("ADMIN");
+        assertThat(keysFor("INSTRUCTOR")).doesNotContain("devices");
+        assertThat(keysFor("RECEPTIONIST")).doesNotContain("devices");
     }
 }

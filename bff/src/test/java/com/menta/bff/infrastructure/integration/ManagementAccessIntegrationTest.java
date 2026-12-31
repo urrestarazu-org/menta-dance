@@ -148,10 +148,15 @@ class ManagementAccessIntegrationTest extends BaseIntegrationTest {
                 Arguments.of("/gestion/billing", RECEPTIONIST, false),
                 Arguments.of("/gestion/billing", STUDENT, false),
                 Arguments.of("/gestion/billing/pagos/1", RECEPTIONIST, false),
-                Arguments.of("/gestion/dispositivos", ADMIN, true),
+                // devices (#372): the list and its screens are served (not a 404), so the administrator's own
+                // access is covered by ManagementDevicesIntegrationTest; the path below is one no screen handles.
                 Arguments.of("/gestion/dispositivos", INSTRUCTOR, false),
                 Arguments.of("/gestion/dispositivos", RECEPTIONIST, false),
                 Arguments.of("/gestion/dispositivos", STUDENT, false),
+                Arguments.of("/gestion/dispositivos/nuevo", INSTRUCTOR, false),
+                Arguments.of("/gestion/dispositivos/1/revocar", RECEPTIONIST, false),
+                Arguments.of("/gestion/dispositivos/1/sin-pantalla", ADMIN, true),
+                Arguments.of("/gestion/dispositivos/1/sin-pantalla", INSTRUCTOR, false),
                 // users: administrator only. The administrator's own access is not a 404 (the screen
                 // exists), so it is covered by ManagementUsersIntegrationTest.
                 Arguments.of("/gestion/usuarios", INSTRUCTOR, false),
