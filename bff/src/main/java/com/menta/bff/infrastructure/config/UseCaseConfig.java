@@ -8,6 +8,7 @@ import com.menta.bff.application.port.out.BillingApiClient;
 import com.menta.bff.application.port.out.CatalogApiClient;
 import com.menta.bff.application.port.out.InstructorDisplayNameSource;
 import com.menta.bff.application.port.out.PaymentApiClient;
+import com.menta.bff.application.port.out.PhysicalAttendanceApiClient;
 import com.menta.bff.application.port.out.PhysicalCourseManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalCoursePricingManagementApiClient;
 import com.menta.bff.application.port.out.PhysicalDeviceManagementApiClient;
@@ -53,6 +54,8 @@ import com.menta.bff.application.usecase.DescribeSessionConflictsUseCase;
 import com.menta.bff.application.usecase.DescribeSessionConflictsUseCaseImpl;
 import com.menta.bff.application.usecase.GetAssignedSessionsUseCase;
 import com.menta.bff.application.usecase.GetAssignedSessionsUseCaseImpl;
+import com.menta.bff.application.usecase.GetAttendanceHistoryUseCase;
+import com.menta.bff.application.usecase.GetAttendanceHistoryUseCaseImpl;
 import com.menta.bff.application.usecase.GetCatalogViewUseCase;
 import com.menta.bff.application.usecase.GetCatalogViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetClassDetailViewUseCase;
@@ -97,6 +100,8 @@ import com.menta.bff.application.usecase.GetSessionRosterUseCase;
 import com.menta.bff.application.usecase.GetSessionRosterUseCaseImpl;
 import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCase;
 import com.menta.bff.application.usecase.GetSubscriptionHistoryUseCaseImpl;
+import com.menta.bff.application.usecase.GetUpcomingClassesUseCase;
+import com.menta.bff.application.usecase.GetUpcomingClassesUseCaseImpl;
 import com.menta.bff.application.usecase.GetUserDetailUseCase;
 import com.menta.bff.application.usecase.GetUserDetailUseCaseImpl;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCase;
@@ -372,6 +377,30 @@ public class UseCaseConfig {
             PhysicalSessionsApiClient physicalSessionsApiClient, ObjectProvider<Clock> clockProvider,
             ClassesProperties classesProperties) {
         return new GetAssignedSessionsUseCaseImpl(physicalSessionsApiClient,
+                clockProvider.getIfAvailable(Clock::systemUTC), classesProperties.getDisplayZone());
+    }
+
+    /**
+     * The upcoming classes of the student's "Mis clases" page (#366): the next 31 days from the injectable
+     * {@link Clock}, shown in the display zone.
+     */
+    @Bean
+    public GetUpcomingClassesUseCase getUpcomingClassesUseCase(
+            PhysicalSessionsApiClient physicalSessionsApiClient, ObjectProvider<Clock> clockProvider,
+            ClassesProperties classesProperties) {
+        return new GetUpcomingClassesUseCaseImpl(physicalSessionsApiClient,
+                clockProvider.getIfAvailable(Clock::systemUTC), classesProperties.getDisplayZone());
+    }
+
+    /**
+     * The monthly attendance history of the student's "Mis clases" page (#366): the month is a calendar month of
+     * the display zone, sent upstream as a UTC range; "now" comes from the injectable {@link Clock}.
+     */
+    @Bean
+    public GetAttendanceHistoryUseCase getAttendanceHistoryUseCase(
+            PhysicalAttendanceApiClient physicalAttendanceApiClient, ObjectProvider<Clock> clockProvider,
+            ClassesProperties classesProperties) {
+        return new GetAttendanceHistoryUseCaseImpl(physicalAttendanceApiClient,
                 clockProvider.getIfAvailable(Clock::systemUTC), classesProperties.getDisplayZone());
     }
 
