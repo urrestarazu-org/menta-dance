@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/layout :: page('Mis clases', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<h1 class="mb-4">Mis clases</h1>
+
+<p class="mb-4"><a th:href="@{/dashboard}">Volver al panel</a></p>
+
+<p class="mb-6">Tu código QR de ingreso se muestra en la app Android de Menta Dance.</p>
+
+<!-- Upcoming classes (#366): independent of the attendance section; a failure says so, never "no classes". -->
+<section class="card mb-6" aria-labelledby="upcoming-classes-heading">
+    <h2 id="upcoming-classes-heading">Próximas clases</h2>
+    <th:block th:if="${upcomingClasses.unavailable()}">
+        <div class="mt-2" th:replace="~{fragments/components :: alert('info', 'No pudimos cargar tus próximas clases en este momento. Probá de nuevo en unos minutos.')}"></div>
+    </th:block>
+    <p class="mt-2" th:if="${upcomingClasses.empty()}">
+        No tenés clases con lugar confirmado en los próximos 31 días.
+        <a th:href="@{/classes}">Ver clases presenciales</a>
+    </p>
+    <div class="mt-2 overflow-x-auto" th:unless="${upcomingClasses.rows().isEmpty()}"
+         role="region" aria-label="Listado de próximas clases" tabindex="0">
+        <table class="w-full text-left">
+            <caption class="sr-only">Tus clases con lugar confirmado de los próximos 31 días, de la más cercana a la más lejana</caption>
+            <thead>
+            <tr class="border-b border-brand-deep/30">
+                <th scope="col" class="p-3 font-semibold">Fecha</th>
+                <th scope="col" class="p-3 font-semibold">Hora</th>
+                <th scope="col" class="p-3 font-semibold">Curso</th>
+            </tr>
+            </thead>
+            <tbody class="divide-y divide-brand-deep/15">
+            <tr th:each="row : ${upcomingClasses.rows()}">
+                <td class="p-3 whitespace-nowrap" th:text="${row.dateLabel()}">lunes 12 de octubre</td>
+                <td class="p-3 whitespace-nowrap" th:text="${row.timeLabel()}">18:00</td>
+                <th scope="row" class="p-3 font-semibold" th:text="${row.courseName()}">Salsa</th>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- Attendance history (#366): one month of the academy's calendar, chosen with a GET form (no script needed). -->
+<section class="card mb-6" aria-labelledby="attendance-history-heading">
+    <h2 id="attendance-history-heading">Historial de asistencia</h2>
+    <form th:action="@{/mis-clases}" method="get" aria-label="Elegir el mes del historial"
+          class="mt-2 grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
+        <div th:replace="~{fragments/components :: selectField('mes', 'Mes', 'mes', ${attendanceHistory.monthOptions()}, ${attendanceHistory.selectedMonth()}, null, null, null)}"></div>
+        <div>
+            <button type="submit" class="btn btn-secondary">Ver</button>
+        </div>
+    </form>
+    <th:block th:if="${attendanceHistory.unavailable()}">
+        <div class="mt-4" th:replace="~{fragments/components :: alert('info', 'No pudimos cargar tu historial de asistencia en este momento. Probá de nuevo en unos minutos.')}"></div>
+    </th:block>
+    <p class="mt-4" th:if="${attendanceHistory.empty()}" th:text="${attendanceHistory.emptyMessage()}">No registramos asistencias en noviembre de 2026.</p>
+    <p class="mt-4" th:if="${attendanceHistory.attendedLabel() != null}" th:text="${attendanceHistory.attendedLabel()}">Asististe a 3 clases en noviembre de 2026.</p>
+    <div class="mt-2 overflow-x-auto" th:unless="${attendanceHistory.rows().isEmpty()}"
+         role="region" aria-label="Listado de asistencias" tabindex="0">
+        <table class="w-full text-left">
+            <caption class="sr-only" th:text="'Clases a las que asististe en ' + ${attendanceHistory.monthLabel()} + ', por fecha'">Clases a las que asististe en noviembre de 2026, por fecha</caption>
+            <thead>
+            <tr class="border-b border-brand-deep/30">
+                <th scope="col" class="p-3 font-semibold">Fecha</th>
+                <th scope="col" class="p-3 font-semibold">Hora</th>
+                <th scope="col" class="p-3 font-semibold">Curso</th>
+                <th scope="col" class="p-3 font-semibold">Check-in</th>
+            </tr>
+            </thead>
+            <tbody class="divide-y divide-brand-deep/15">
+            <tr th:each="row : ${attendanceHistory.rows()}">
+                <td class="p-3 whitespace-nowrap" th:text="${row.dateLabel()}">lunes 2 de noviembre</td>
+                <td class="p-3 whitespace-nowrap" th:text="${row.timeLabel()}">18:00</td>
+                <th scope="row" class="p-3 font-semibold" th:text="${row.courseName()}">Salsa</th>
+                <td class="p-3" th:text="${row.checkInLabel()}">QR</td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+</th:block>
+</body>
+</html>

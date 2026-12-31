@@ -143,6 +143,10 @@ public class BffSecurityConfig {
                         // History of subscriptions and payments (#363): students only, exact path and
                         // GET-only. Any other role gets 403 before the controller runs; anonymous go to /login.
                         .requestMatchers(HttpMethod.GET, "/dashboard/history").hasRole("STUDENT")
+                        // "Mis clases" (#366): the student's upcoming classes and attendance. Students only, exact
+                        // path and GET-only (the month selector is a GET form); upstream sessions/me is STUDENT-only
+                        // too. Any other role gets 403 before the controller runs; anonymous callers go to /login.
+                        .requestMatchers(HttpMethod.GET, "/mis-clases").hasRole("STUDENT")
                         // Management area (#354), from the most specific rule to the most general: the
                         // first match wins. The Management API decides the real authorization; these
                         // rules only keep the BFF from showing screens a role cannot use. Anonymous

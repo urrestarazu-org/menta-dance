@@ -210,6 +210,11 @@ test.describe('signed-in student', () => {
     await expectNoBlockingViolations(page, 'dashboard');
   });
 
+  // Upcoming classes and monthly attendance (#366); the demo data may leave either section empty.
+  test('my classes', async ({ page }) => {
+    await scan(page, '/mis-clases', 'my classes');
+  });
+
   test('lesson', async ({ page }) => {
     await page.goto('/');
     await page.goto(await firstHref(page, /^\/courses\/[^/]+$/));
