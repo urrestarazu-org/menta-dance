@@ -66,6 +66,33 @@ public record ManagementUsersListState(UserRole role, String text, Integer page)
         return withState(UriComponentsBuilder.fromPath(LIST_PATH + "/{id}/editar"), "filterRole", variables);
     }
 
+    /** The trial grant page of an account (#371) with this state; a non-UUID id yields the list. */
+    public String trialUrl(String id) {
+        if (id == null || !UUID_FORMAT.matcher(id).matches()) {
+            return listUrl();
+        }
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("id", id);
+        return withState(UriComponentsBuilder.fromPath(LIST_PATH + "/{id}/suscripciones/prueba"), "filterRole",
+                variables);
+    }
+
+    /**
+     * The cancellation page of a subscription of an account (#371) with this state. Both ids are expanded as single
+     * encoded path segments; when either is not a canonical UUID it yields the list.
+     */
+    public String cancelSubscriptionUrl(String id, String subscriptionId) {
+        if (id == null || !UUID_FORMAT.matcher(id).matches()
+                || subscriptionId == null || !UUID_FORMAT.matcher(subscriptionId).matches()) {
+            return listUrl();
+        }
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("id", id);
+        variables.put("subscriptionId", subscriptionId);
+        return withState(UriComponentsBuilder.fromPath(LIST_PATH + "/{id}/suscripciones/{subscriptionId}/anular"),
+                "filterRole", variables);
+    }
+
     /** The role filter for a hidden field: its name, or empty. */
     public String filterRoleValue() {
         return role == null ? "" : role.name();

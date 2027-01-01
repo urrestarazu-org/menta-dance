@@ -7,10 +7,14 @@ import com.menta.bff.application.dto.PaymentDetail;
 import com.menta.bff.application.dto.PaymentProof;
 import com.menta.bff.application.dto.PendingPaymentPage;
 import com.menta.bff.application.dto.PurchaseResolution;
+import com.menta.bff.application.dto.UserSubscription;
+import java.time.Instant;
+import java.util.List;
 
 /**
  * Port for the administrator's manual payment verification (#370): the calls of the Billing API under
- * {@code /api/v1/admin/billing/payments}. It is a different port from {@link BillingApiClient}, which is public
+ * {@code /api/v1/admin/billing/payments}, and for the subscriptions of an account (#371), under
+ * {@code /api/v1/admin/billing/subscriptions}. It is a different port from {@link BillingApiClient}, which is public
  * and carries no token on purpose.
  *
  * <p>The calls are authenticated with the administrator's access token, which only ever travels in the
@@ -20,9 +24,10 @@ import com.menta.bff.application.dto.PurchaseResolution;
  * {@code ILLEGAL_PAYMENT_STATE_TRANSITION}.
  * </p>
  *
- * <p>Every method throws {@link PaymentRefusalException} when the API refuses the request with one of the
- * expected codes, and {@link ServiceUnavailableException} for every other failure: timeout, transport error,
- * 401, 403, 429, 5xx, an unexpected status or code, or an unusable body.
+ * <p>Every payment and purchase method throws {@link PaymentRefusalException} when the API refuses the request
+ * with one of the expected codes; every subscription method throws {@link SubscriptionRefusalException} instead.
+ * All of them throw {@link ServiceUnavailableException} for every other failure: timeout, transport error, 401,
+ * 403, 429, 5xx, an unexpected status or code, or an unusable body.
  * </p>
  */
 public interface AdminBillingApiClient {
@@ -129,6 +134,82 @@ public interface AdminBillingApiClient {
      * @param note        why, already trimmed and not blank
      */
     void resolvePurchase(String accessToken, String purchaseId, PurchaseResolution resolution, String note);
+
+    /**
+     * Lists every subscription of an account, newest first ({@code GET /subscriptions?userId=}, #371). The API does
+     * not check that the account exists: an unknown one reads as an empty list.
+     *
+     * @param accessToken caller's access token
+     * @param userId      identifier of the account, already validated as a UUID by the caller
+     * @return the subscriptions, empty when there are none
+     */
+    List<UserSubscription> listUserSubscriptions(String accessToken, String userId);
+
+    /**
+     * Grants a trial subscription ({@code POST /subscriptions/trial}, 201, #371).
+     *
+     * @param accessToken caller's access token
+     * @param userId      identifier of the account, already validated as a UUID by the caller
+     * @param planId      identifier of the plan, already validated as a UUID by the caller
+     * @param days        duration, already checked to be between 1 and the maximum by the caller
+     * @param reason      why it is granted, already trimmed and not blank; never logged
+     * @return the instant on which the trial ends
+     * @throws SubscriptionRefusalException with {@code USER_NOT_FOUND}, {@code PLAN_NOT_AVAILABLE},
+     *         {@code TRIAL_DURATION_EXCEEDED}, {@code SUBSCRIPTION_ALREADY_ACTIVE}, {@code SUBSCRIPTION_CONFLICT}
+     *         or {@code INVALID_REQUEST}
+     */
+    Instant assignTrialSubscription(String accessToken, String userId, String planId, int days, String reason);
+
+    /**
+     * Cancels an active subscription ({@code DELETE /subscriptions/{subscriptionId}}, #371). The access is kept
+     * until the end date the subscription already had.
+     *
+     * @param accessToken    caller's access token
+     * @param subscriptionId identifier of the subscription, already validated as a UUID by the caller
+     * @param reason         why it is cancelled, already trimmed and not blank; never logged
+     * @return the instant until which the access lasts
+     * @throws SubscriptionRefusalException with {@code SUBSCRIPTION_NOT_FOUND} (it does not exist or is not
+     *         active), {@code SUBSCRIPTION_CONFLICT} or {@code INVALID_REQUEST}
+     */
+    Instant cancelSubscription(String accessToken, String subscriptionId, String reason);
+
+    /**
+     * The API refused a subscription request (#371) with a code the screens word: {@code INVALID_REQUEST} (400),
+     * {@code USER_NOT_FOUND} or {@code SUBSCRIPTION_NOT_FOUND} (404), {@code SUBSCRIPTION_ALREADY_ACTIVE} or
+     * {@code SUBSCRIPTION_CONFLICT} (409), {@code PLAN_NOT_AVAILABLE} or {@code TRIAL_DURATION_EXCEEDED} (422).
+     * Anything else is a {@link ServiceUnavailableException}. Its message is for logs only.
+     */
+    class SubscriptionRefusalException extends RuntimeException {
+
+        /** The codes of {@code Problem.code} the API answers on the subscription endpoints. */
+        public enum Code {
+            /** 400: an id that is not a UUID, a blank reason, a non-positive duration or an unreadable body. */
+            INVALID_REQUEST,
+            /** 404: the account does not exist (trial grant). */
+            USER_NOT_FOUND,
+            /** 422: the plan does not exist or is not active (trial grant). */
+            PLAN_NOT_AVAILABLE,
+            /** 422: the trial is longer than the API's maximum (trial grant). */
+            TRIAL_DURATION_EXCEEDED,
+            /** 409: the account already has a pending or active subscription (trial grant). */
+            SUBSCRIPTION_ALREADY_ACTIVE,
+            /** 404: the subscription does not exist or is not active (cancellation). */
+            SUBSCRIPTION_NOT_FOUND,
+            /** 409: another operation changed the subscription at the same time. */
+            SUBSCRIPTION_CONFLICT
+        }
+
+        private final Code code;
+
+        public SubscriptionRefusalException(Code code) {
+            super("Billing API refused the subscription request: " + code);
+            this.code = code;
+        }
+
+        public Code getCode() {
+            return code;
+        }
+    }
 
     /**
      * The API refused the request with a code the screens word: {@code INVALID_REQUEST} (400),

@@ -1,14 +1,20 @@
 package com.menta.billing.infrastructure.web.controller;
 
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -18,10 +24,13 @@ import com.menta.billing.application.dto.CancelSubscriptionCommand;
 import com.menta.billing.application.dto.CancellationResult;
 import com.menta.billing.application.dto.CancellationTarget;
 import com.menta.billing.application.dto.TrialAssignmentResult;
+import com.menta.billing.application.dto.UserSubscriptionEntry;
 import com.menta.billing.application.port.in.AssignTrialSubscriptionUseCase;
 import com.menta.billing.application.port.in.CancelSubscriptionUseCase;
+import com.menta.billing.application.port.in.ListUserSubscriptionsUseCase;
 import com.menta.billing.domain.exception.PlanNotAvailableException;
 import com.menta.billing.domain.exception.SubscriptionNotFoundException;
+import com.menta.billing.domain.exception.TrialDurationExceededException;
 import com.menta.billing.domain.exception.UserNotFoundException;
 import com.menta.billing.domain.model.SubscriptionStatus;
 import com.menta.billing.domain.model.SubscriptionType;
@@ -58,6 +67,7 @@ class SubscriptionAdminControllerTest {
 
     private CancelSubscriptionUseCase useCase;
     private AssignTrialSubscriptionUseCase assignTrialUseCase;
+    private ListUserSubscriptionsUseCase listUseCase;
     private MockMvc mockMvc;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -65,7 +75,10 @@ class SubscriptionAdminControllerTest {
     void setUp() {
         useCase = mock(CancelSubscriptionUseCase.class);
         assignTrialUseCase = mock(AssignTrialSubscriptionUseCase.class);
-        mockMvc = MockMvcBuilders.standaloneSetup(new SubscriptionAdminController(useCase, assignTrialUseCase))
+        listUseCase = mock(ListUserSubscriptionsUseCase.class);
+        mockMvc = MockMvcBuilders.standaloneSetup(
+                new SubscriptionAdminController(useCase, assignTrialUseCase, listUseCase)
+            )
             .setControllerAdvice(new SubscriptionExceptionHandler())
             .setMessageConverters(new MappingJackson2HttpMessageConverter(Jackson2ObjectMapperBuilder.json()
                 .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
@@ -370,6 +383,26 @@ class SubscriptionAdminControllerTest {
             .andExpect(jsonPath("$.code", is("PLAN_NOT_AVAILABLE")));
     }
 
+    /** #371: the use case's duration rule is a 422 problem that names the maximum. */
+    @Test
+    void a_duration_over_the_maximum_maps_to_422_with_its_code_and_the_maximum() throws Exception {
+        when(assignTrialUseCase.assign(any())).thenThrow(new TrialDurationExceededException(181));
+
+        mockMvc.perform(post("/api/v1/admin/billing/subscriptions/trial")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(trialBody(UUID.randomUUID().toString(), UUID.randomUUID().toString(), "motivo", 181))
+                .principal(authOf(UUID.randomUUID(), "ADMIN")))
+            .andExpect(status().isUnprocessableEntity())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.code", is("TRIAL_DURATION_EXCEEDED")))
+            .andExpect(jsonPath("$.maxDays", is(180)))
+            .andExpect(jsonPath("$.detail", is("La prueba puede durar entre 1 y 180 días.")));
+
+        ArgumentCaptor<AssignTrialCommand> command = ArgumentCaptor.forClass(AssignTrialCommand.class);
+        verify(assignTrialUseCase).assign(command.capture());
+        Assertions.assertThat(command.getValue().days()).isEqualTo(181);
+    }
+
     @Test
     void a_target_user_id_that_is_not_a_uuid_is_a_400_not_a_500() throws Exception {
         mockMvc.perform(post("/api/v1/admin/billing/subscriptions/trial")
@@ -380,5 +413,106 @@ class SubscriptionAdminControllerTest {
             .andExpect(jsonPath("$.code", is("INVALID_REQUEST")));
 
         verifyNoInteractions(assignTrialUseCase);
+    }
+
+    // --- GET ?userId= (#371) ------------------------------------------------
+
+    private static final String LIST_URL = "/api/v1/admin/billing/subscriptions";
+
+    @Test
+    void list_returns_200_with_every_subscription_in_the_use_case_order() throws Exception {
+        UUID targetUserId = UUID.randomUUID();
+        String planId = UUID.randomUUID().toString();
+        UserSubscriptionEntry active = new UserSubscriptionEntry(
+            SUBSCRIPTION_ID.toString(), planId, "Plan Mensual", SubscriptionType.TRIAL, SubscriptionStatus.ACTIVE,
+            Instant.parse("2026-12-01T12:00:00Z"), Instant.parse("2026-12-08T12:00:00Z"), true
+        );
+        UserSubscriptionEntry pending = new UserSubscriptionEntry(
+            UUID.randomUUID().toString(), planId, null, SubscriptionType.PAID, SubscriptionStatus.PENDING,
+            null, null, false
+        );
+        when(listUseCase.list(targetUserId, true)).thenReturn(List.of(active, pending));
+
+        mockMvc.perform(get(LIST_URL).param("userId", targetUserId.toString())
+                .principal(authOf(UUID.randomUUID(), "ADMIN")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$", hasSize(2)))
+            .andExpect(jsonPath("$[0].subscriptionId", is(SUBSCRIPTION_ID.toString())))
+            .andExpect(jsonPath("$[0].planId", is(planId)))
+            .andExpect(jsonPath("$[0].planName", is("Plan Mensual")))
+            .andExpect(jsonPath("$[0].type", is("TRIAL")))
+            .andExpect(jsonPath("$[0].status", is("ACTIVE")))
+            .andExpect(jsonPath("$[0].startDate", is("2026-12-01T12:00:00Z")))
+            .andExpect(jsonPath("$[0].endDate", is("2026-12-08T12:00:00Z")))
+            .andExpect(jsonPath("$[0].cancellable", is(true)))
+            .andExpect(jsonPath("$[1].planName", nullValue()))
+            .andExpect(jsonPath("$[1].startDate", nullValue()))
+            .andExpect(jsonPath("$[1].cancellable", is(false)));
+    }
+
+    /** No payment data and no admin-written reason ever reach the listing. */
+    @Test
+    void list_items_never_include_payment_data_or_reasons() throws Exception {
+        UUID targetUserId = UUID.randomUUID();
+        when(listUseCase.list(targetUserId, true)).thenReturn(List.of(new UserSubscriptionEntry(
+            SUBSCRIPTION_ID.toString(), UUID.randomUUID().toString(), "Plan", SubscriptionType.PAID,
+            SubscriptionStatus.CANCELLED, Instant.parse("2026-11-01T12:00:00Z"), Instant.parse("2026-12-01T12:00:00Z"),
+            false
+        )));
+
+        mockMvc.perform(get(LIST_URL).param("userId", targetUserId.toString())
+                .principal(authOf(UUID.randomUUID(), "ADMIN")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].paymentId").doesNotExist())
+            .andExpect(jsonPath("$[0].providerPreferenceId").doesNotExist())
+            .andExpect(jsonPath("$[0].checkoutUrl").doesNotExist())
+            .andExpect(jsonPath("$[0].cancellationReason").doesNotExist())
+            .andExpect(jsonPath("$[0].grantReason").doesNotExist())
+            .andExpect(jsonPath("$[0].reason").doesNotExist());
+    }
+
+    @Test
+    void list_of_a_user_without_subscriptions_is_200_with_an_empty_array() throws Exception {
+        UUID targetUserId = UUID.randomUUID();
+        when(listUseCase.list(targetUserId, true)).thenReturn(List.of());
+
+        mockMvc.perform(get(LIST_URL).param("userId", targetUserId.toString())
+                .principal(authOf(UUID.randomUUID(), "ADMIN")))
+            .andExpect(status().isOk())
+            .andExpect(content().json("[]"));
+    }
+
+    @Test
+    void list_with_a_user_id_that_is_not_a_uuid_is_a_400_problem() throws Exception {
+        mockMvc.perform(get(LIST_URL).param("userId", "not-a-uuid")
+                .principal(authOf(UUID.randomUUID(), "ADMIN")))
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.code", is("INVALID_REQUEST")));
+
+        verifyNoInteractions(listUseCase);
+    }
+
+    @Test
+    void list_without_a_user_id_is_a_400_problem() throws Exception {
+        mockMvc.perform(get(LIST_URL).principal(authOf(UUID.randomUUID(), "ADMIN")))
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.code", is("INVALID_REQUEST")));
+
+        verifyNoInteractions(listUseCase);
+    }
+
+    /** Same defense-in-depth pass-through as the trial route; the real 403 lives in SecurityConfigTest. */
+    @Test
+    void a_non_admin_principal_is_passed_through_as_not_admin_for_the_listing() throws Exception {
+        UUID targetUserId = UUID.randomUUID();
+        when(listUseCase.list(eq(targetUserId), anyBoolean())).thenThrow(new UserNotFoundException());
+
+        mockMvc.perform(get(LIST_URL).param("userId", targetUserId.toString())
+                .principal(authOf(UUID.randomUUID(), "STUDENT")))
+            .andExpect(status().isNotFound());
+
+        verify(listUseCase).list(targetUserId, false);
     }
 }

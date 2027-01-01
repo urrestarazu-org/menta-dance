@@ -280,6 +280,7 @@ class ManagementUserPasswordResetIntegrationTest extends BaseIntegrationTest {
     void apiFailuresAreAlerts(int status, String code, String message, CapturedOutput output) throws Exception {
         stubProblem(status, code);
         stubList(account(ADA_ID, "ada@example.com"));
+        ManagementUsersStubs.stubNoSubscriptions(WIRE_MOCK_SERVER);
         Cookie session = logIn("ADMIN");
 
         mockMvc.perform(reset(session, "LINK")).andExpect(redirectedUrl(ADA_DETAIL));

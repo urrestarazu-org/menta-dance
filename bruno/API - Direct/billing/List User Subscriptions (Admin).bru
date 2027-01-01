@@ -1,0 +1,65 @@
+meta {
+  name: List User Subscriptions (Admin)
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/api/v1/admin/billing/subscriptions?userId={{trialUserId}}
+  body: none
+  auth: bearer
+}
+
+params:query {
+  userId: {{trialUserId}}
+}
+
+auth:bearer {
+  token: {{authToken}}
+}
+
+docs {
+  US-BILLING-012 (#371). Requires an ADMIN bearer token (log in first with a
+  fixture that has that role). Set the runtime variable trialUserId to the
+  userId whose subscriptions you want to see.
+
+  Lists every subscription of that user, newest first by creation date, in
+  any status — so an admin can pick one to cancel with
+  Cancel Subscription (Admin). Billing does not own users: an unknown userId
+  answers 200 [] too, there is no existence check on this read.
+
+  Success contract (200, [] when the user has no subscriptions):
+    [{ subscriptionId, planId, planName, type, status, startDate, endDate, cancellable }]
+
+    type        → TRIAL (granted by an admin) | PAID
+    status      → PENDING | ACTIVE | EXPIRED | CANCELLED
+                  (startDate and endDate are null while PENDING)
+    planName    → null only if the plan no longer resolves
+    cancellable → true only for ACTIVE, the only status the admin
+                  cancellation route accepts
+
+  Never includes payment data, courses, or the grant/cancellation reason.
+
+  Error contract:
+    400 INVALID_REQUEST → userId missing or not a UUID
+    401                 → no access token
+    403                 → caller is not ADMIN
+}
+
+tests {
+  test("Lists the user's subscriptions without payment data or reasons", function() {
+    expect(res.getStatus()).to.equal(200);
+    const subscriptions = res.getBody();
+    expect(subscriptions).to.be.an("array");
+    subscriptions.forEach(function(subscription) {
+      expect(subscription).to.have.all.keys(
+        "subscriptionId", "planId", "planName", "type", "status", "startDate", "endDate", "cancellable"
+      );
+      expect(subscription.cancellable).to.equal(subscription.status === "ACTIVE");
+    });
+  });
+}
+
+assert {
+  res.status: eq 200
+}

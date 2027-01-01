@@ -94,6 +94,12 @@ alumno nunca puede darse un trial a sí mismo.
     administrativo, no automático.
   * La cantidad de días la fija el administrador en cada asignación; no se
     deriva de `Plan.durationDays`, que aplica a las suscripciones pagas.
+  * **Una prueba dura como máximo 180 días** (#371). Más días responde
+    `422 TRIAL_DURATION_EXCEEDED` sin crear nada. La regla aplica sólo a las
+    asignaciones nuevas: una prueba asignada antes conserva su duración. Si hace
+    falta más tiempo, se puede asignar otra prueba cuando la anterior vence (el
+    proceso de vencimiento la pasa a `EXPIRED`) o se anula: sólo una suscripción
+    `PENDING` o `ACTIVE` impide asignar (Escenario 4).
 
 ---
 
@@ -120,6 +126,13 @@ alumno nunca puede darse un trial a sí mismo.
 
 * **Vencimiento:** comparte mecanismo con las suscripciones pagas. No se
   construye un proceso aparte sólo para trials.
+
+* **Gestión desde la web (#371):** `GET /api/v1/admin/billing/subscriptions?userId=`
+  lista las suscripciones de un usuario para que un administrador elija cuál anular;
+  el detalle del usuario en Gestión del BFF muestra esa lista y permite asignar una
+  prueba y anular una suscripción `ACTIVE`. El formulario del BFF valida el mismo
+  máximo de 180 días para responder sin ir a la API, que es quien impone la regla
+  (ver [06-BILLING-API](../06-BILLING-API.md)).
 
 * **Invalidación de caché:** el vencimiento emite `SubscriptionStatusChanged`
   para el usuario afectado, igual que cualquier cambio de estado.

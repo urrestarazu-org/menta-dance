@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Anular suscripción', 'users', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Anular suscripción</h1>
+
+    <section class="card mb-6" aria-labelledby="subscription-heading">
+        <h2 id="subscription-heading" class="mb-4">Suscripción</h2>
+        <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-[max-content_1fr]">
+            <dt class="font-semibold">Plan</dt>
+            <dd class="m-0 break-words" th:text="${subscription.planName()}">Plan Mensual</dd>
+            <dt class="font-semibold">Tipo</dt>
+            <dd class="m-0" th:text="${subscription.typeLabel()}">Prueba</dd>
+            <dt class="font-semibold">Estado</dt>
+            <dd class="m-0"><span class="badge" th:classappend="${subscription.tone().cssClass()}" th:text="${subscription.statusLabel()}">Activa</span></dd>
+            <dt class="font-semibold">Vigencia</dt>
+            <dd class="m-0">
+                <time th:datetime="${subscription.startDate()}" th:text="${subscription.startLabel()}">1 de diciembre de 2026</time>
+                –
+                <time th:datetime="${subscription.endDate()}" th:text="${subscription.endLabel()}">8 de diciembre de 2026</time>
+            </dd>
+        </dl>
+    </section>
+
+    <p class="mb-6" th:text="|Al anularla, la suscripción pasa a «Cancelada» y no se puede deshacer. La persona conserva el acceso a los cursos hasta el ${subscription.endLabel()}, la fecha de fin que ya tenía, y desde ahora se le puede asignar otra suscripción.|">Al anularla…</p>
+
+    <div th:if="${formError}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', ${formError})}"></div>
+    </div>
+
+    <form th:action="@{/gestion/usuarios/{id}/suscripciones/{subscriptionId}/anular(id=${accountId},subscriptionId=${subscription.id()})}"
+          th:object="${form}" method="post" novalidate class="card space-y-4">
+        <div th:replace="~{fragments/components :: errorSummary(${ {'reason':'reason'} })}"></div>
+
+        <div th:replace="~{fragments/components :: limitedTextareaField('reason', 'Motivo de la anulación', 'reason', *{reason}, 3, ${reasonMaxLength}, |Obligatorio, hasta ${reasonMaxLength} caracteres. Queda registrado con tu usuario; la persona no lo ve.|, ${#fields.errors('reason')})}"></div>
+
+        <input type="hidden" name="filterRole" th:value="${listState.filterRoleValue()}"/>
+        <input type="hidden" name="q" th:value="${listState.text()}"/>
+        <input type="hidden" name="page" th:value="${listState.page()}"/>
+
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-danger">Anular suscripción</button>
+            <a th:href="${listState.detailUrl(accountId)}">Volver al detalle</a>
+        </div>
+    </form>
+</div>
+</th:block>
+</body>
+</html>

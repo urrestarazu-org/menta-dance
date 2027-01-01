@@ -8,6 +8,7 @@ import com.menta.billing.application.port.out.PlanRepository;
 import com.menta.billing.application.port.out.SubscriptionRepository;
 import com.menta.billing.domain.exception.PlanNotAvailableException;
 import com.menta.billing.domain.exception.SubscriptionAlreadyActiveException;
+import com.menta.billing.domain.exception.TrialDurationExceededException;
 import com.menta.billing.domain.exception.UserNotFoundException;
 import com.menta.billing.domain.model.Plan;
 import com.menta.billing.domain.model.PlanId;
@@ -20,8 +21,9 @@ import java.util.UUID;
 /**
  * Grants an admin-assigned trial subscription (US-BILLING-012).
  *
- * <p>Validation order is asserted, not incidental (design A5): admin guard → target user exists
- * (404, D8) → plan available (422) → no subscription already in force (409). {@code reason}/
+ * <p>Validation order is asserted, not incidental (design A5): admin guard → duration within {@link
+ * TrialGrant#MAX_TRIAL_DAYS} (422, #371) → target user exists (404, D8) → plan available (422) → no
+ * subscription already in force (409). {@code reason}/
  * {@code days} are validated ahead of all of this, at the web layer (Phase 4); {@link
  * TrialGrant}'s canonical constructor remains the last-resort guard here.</p>
  *
@@ -49,6 +51,12 @@ public class AssignTrialSubscriptionUseCaseImpl implements AssignTrialSubscripti
     @Override
     public TrialAssignmentResult assign(AssignTrialCommand command) {
         requireAdmin(command);
+
+        // #371: checked here, on the new grant only — never in TrialGrant's constructor, which also
+        // rehydrates longer grants persisted before the rule existed.
+        if (command.days() > TrialGrant.MAX_TRIAL_DAYS) {
+            throw new TrialDurationExceededException(command.days());
+        }
 
         if (!userExistencePort.existsById(command.userId())) {
             throw new UserNotFoundException();

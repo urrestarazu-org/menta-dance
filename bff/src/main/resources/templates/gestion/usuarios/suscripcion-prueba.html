@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{fragments/management :: page('Asignar suscripción de prueba', 'users', ~{::main-content})}">
+<body>
+<th:block th:fragment="main-content">
+<div>
+    <h1 class="mb-6">Asignar suscripción de prueba</h1>
+
+    <p class="mb-2">Cuenta: <span class="break-all" th:text="${user.email()}">ada@example.com</span></p>
+    <p class="mb-6">La prueba da acceso a los cursos del plan elegido, sin pago, durante los días que indiques, y vence
+        sola al terminar. Sólo se puede asignar si la cuenta no tiene una suscripción vigente ni pendiente de pago.</p>
+
+    <div th:if="${formError}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', ${formError})}"></div>
+    </div>
+
+    <div th:if="${plans.unavailable()}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('error', 'No pudimos cargar los planes, así que todavía no podés asignar la prueba. Probá de nuevo en unos minutos.')}"></div>
+    </div>
+    <div th:if="${!plans.unavailable() and plans.plans().isEmpty()}" class="mb-4">
+        <div th:replace="~{fragments/components :: alert('warning', 'No hay planes vigentes para asignar una prueba.')}"></div>
+    </div>
+
+    <form th:unless="${plans.plans().isEmpty()}" th:action="@{/gestion/usuarios/{id}/suscripciones/prueba(id=${accountId})}"
+          th:object="${form}" method="post" novalidate class="card space-y-4">
+        <div th:replace="~{fragments/components :: errorSummary(${ {'planId':'planId', 'days':'days', 'reason':'reason'} })}"></div>
+
+        <div th:replace="~{fragments/components :: selectField('planId', 'Plan', 'planId', ${plans.options()}, *{planId}, 'Elegí un plan', null, ${#fields.errors('planId')})}"></div>
+        <div th:replace="~{fragments/components :: field('days', 'Duración (días)', 'number', 'days', 'off', *{days}, |Entre 1 y ${maxTrialDays} días. Si hace falta más tiempo, podés asignar otra prueba cuando esta venza o la anules.|, false, ${#fields.errors('days')})}"></div>
+        <div th:replace="~{fragments/components :: limitedTextareaField('reason', 'Motivo', 'reason', *{reason}, 3, ${reasonMaxLength}, |Obligatorio, hasta ${reasonMaxLength} caracteres. Queda registrado con tu usuario; la persona no lo ve.|, ${#fields.errors('reason')})}"></div>
+
+        <input type="hidden" name="filterRole" th:value="${listState.filterRoleValue()}"/>
+        <input type="hidden" name="q" th:value="${listState.text()}"/>
+        <input type="hidden" name="page" th:value="${listState.page()}"/>
+
+        <div class="flex items-center gap-4">
+            <button type="submit" class="btn btn-primary">Asignar prueba</button>
+            <a th:href="${listState.detailUrl(accountId)}">Volver al detalle</a>
+        </div>
+    </form>
+    <p th:if="${plans.plans().isEmpty()}"><a th:href="${listState.detailUrl(accountId)}">Volver al detalle</a></p>
+</div>
+</th:block>
+</body>
+</html>

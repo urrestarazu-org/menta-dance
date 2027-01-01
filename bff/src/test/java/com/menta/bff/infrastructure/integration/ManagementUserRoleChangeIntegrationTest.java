@@ -348,6 +348,7 @@ class ManagementUserRoleChangeIntegrationTest extends BaseIntegrationTest {
     void lastAdminIsAnAlert(CapturedOutput output) throws Exception {
         stubProblem(409, "LAST_ADMIN_CANNOT_BE_DEMOTED");
         stubList(ADA_AS_RECEPTIONIST);
+        ManagementUsersStubs.stubNoSubscriptions(WIRE_MOCK_SERVER);
         Cookie session = logIn("ADMIN");
 
         mockMvc.perform(change(session, ROLE_URL, "STUDENT")).andExpect(redirectedUrl(ADA_DETAIL));

@@ -523,6 +523,33 @@ ni elige la contraseña: la elige el titular.
 | API `400`, o `id`/`delivery` inválidos | "Revisá los datos e intentá de nuevo." |
 | Cualquier otra respuesta (401, 403, 429, 5xx, otro `404`/`409`, status que no corresponde a la entrega, enlace que no es una URL `http(s)` absoluta, timeout) | "No pudimos restablecer la contraseña. Probá de nuevo en unos minutos." |
 
+#### Suscripciones de una cuenta (`/gestion/usuarios/{id}/suscripciones/**`, #371)
+
+La sección **Suscripciones** del detalle lista las de la cuenta (`GET /api/v1/admin/billing/subscriptions?userId=`),
+de la más reciente a la más antigua: plan, tipo (Prueba/Paga), estado con insignia y vigencia en la zona de la
+academia, en una tabla con `<caption>` y `<th scope="col">`. Si la lectura falla, el resto del detalle se renderiza
+igual con el aviso "No pudimos cargar las suscripciones…" (`role="status"`), nunca una lista vacía. Con una
+suscripción activa o pendiente de pago no se ofrece **Asignar suscripción de prueba** (la API respondería `409`): la
+sección lo explica.
+
+- **Asignar** (`GET/POST .../suscripciones/prueba`): plan (los vigentes de `GET /api/v1/billing/plans`; sin catálogo
+  no hay formulario), duración de 1 a 180 días y motivo obligatorio (hasta 500 caracteres, como la columna de la
+  API). El tope de 180 es una regla de la API (`TrialGrant.MAX_TRIAL_DAYS`, `422 TRIAL_DURATION_EXCEEDED`); el BFF lo
+  duplica en `AssignTrialSubscriptionUseCase.MAX_TRIAL_DAYS` para responder sin ir a la API, y
+  `AssignTrialFormTest` falla si el patrón del formulario y el mensaje dejan de coincidir con esa constante. Los dos
+  casos muestran "La prueba puede durar entre 1 y 180 días." junto al campo. Éxito: Post/Redirect/Get al detalle con
+  "Asignamos una suscripción de prueba hasta el <día>." (`role="status"`).
+- **Anular** (`GET/POST .../suscripciones/{subscriptionId}/anular`): página de confirmación con plan, tipo, estado,
+  vigencia y el efecto (pasa a «Cancelada», no se deshace, la persona conserva el acceso hasta la fecha de fin que ya
+  tenía y desde ahora se le puede asignar otra suscripción), con motivo obligatorio. Antes de llamar a la API el BFF
+  verifica que la suscripción sea de esa cuenta y esté activa. Éxito: Post/Redirect/Get al detalle con "Anulamos la
+  suscripción. La persona conserva el acceso hasta el <día>.". Una suscripción que ya no está activa vuelve al detalle
+  con "Esa suscripción ya no está activa, así que no se puede anular." (`role="alert"`).
+- Los ids viajan validados como UUID y como un único segmento codificado; el token solo va en `Authorization` y ni
+  el token ni el motivo llegan a los logs. Los errores de la API se redactan en español según su `code`
+  (`SUBSCRIPTION_ALREADY_ACTIVE`, `SUBSCRIPTION_CONFLICT`, `PLAN_NOT_AVAILABLE`, `TRIAL_DURATION_EXCEEDED`,
+  `USER_NOT_FOUND`, `SUBSCRIPTION_NOT_FOUND`, `INVALID_REQUEST`); cualquier otra respuesta es una caída.
+
 ### Recepción (`/gestion/recepcion`)
 
 Pantalla de `RECEPTIONIST` y `ADMIN` (#373; `INSTRUCTOR` no entra: la API le deja leer sesiones y roster, pero el

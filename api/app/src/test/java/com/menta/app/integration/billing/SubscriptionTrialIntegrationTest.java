@@ -27,6 +27,7 @@ import com.menta.billing.application.port.out.PaymentPreferencePort;
 import com.menta.billing.application.port.out.PaymentProviderPort;
 import com.menta.billing.domain.model.Money;
 import com.menta.billing.domain.model.PlanStatus;
+import com.menta.billing.infrastructure.outbox.BillingOutboxRowJpaRepository;
 import com.menta.billing.infrastructure.persistence.entity.PlanCourseJpaEntity;
 import com.menta.billing.infrastructure.persistence.entity.PlanJpaEntity;
 import com.menta.billing.infrastructure.persistence.entity.PlanPaymentMethodJpaEntity;
@@ -107,6 +108,7 @@ class SubscriptionTrialIntegrationTest extends AbstractBillingMySqlIntegrationTe
     @Autowired private WebhookInboxJpaRepository inboxRepository;
     @Autowired private WebhookVerificationWorker worker;
     @Autowired private VirtualCourseEntitlementPort virtualCourseEntitlementPort;
+    @Autowired private BillingOutboxRowJpaRepository outboxRepository;
 
     @MockitoBean private PaymentPreferencePort paymentPreferencePort;
     @MockitoBean private PaymentProviderPort paymentProviderPort;
@@ -336,6 +338,39 @@ class SubscriptionTrialIntegrationTest extends AbstractBillingMySqlIntegrationTe
         assertThat(subscriptionRepository.findAll()).isEmpty();
     }
 
+    // --- #371: a new trial lasts at most 180 days ---------------------------
+
+    @Test
+    void a_trial_of_exactly_the_maximum_180_days_is_granted() {
+        UUID adminId = seedUser(Role.ADMIN);
+        UUID studentId = seedUser(Role.STUDENT);
+        UUID planId = seedPlan();
+
+        ResponseEntity<Map> response = assignTrial(adminId, studentId.toString(), planId.toString(), "motivo", 180);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody().get("days")).isEqualTo(180);
+    }
+
+    @Test
+    void a_trial_over_the_maximum_is_rejected_with_422_and_creates_nothing() {
+        UUID adminId = seedUser(Role.ADMIN);
+        UUID studentId = seedUser(Role.STUDENT);
+        UUID planId = seedPlan();
+        long outboxRowsBefore = outboxRepository.count();
+
+        ResponseEntity<Map> response = assignTrial(adminId, studentId.toString(), planId.toString(), "motivo", 181);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(response.getBody().get("code")).isEqualTo("TRIAL_DURATION_EXCEEDED");
+        assertThat(response.getBody().get("maxDays")).isEqualTo(180);
+        assertThat(subscriptionRepository.findAll()).isEmpty();
+        assertThat(subscriptionCourseRepository.findAll()).isEmpty();
+        assertThat(paymentRepository.count()).isZero();
+        assertThat(outboxRepository.count()).isEqualTo(outboxRowsBefore);
+    }
+
     // --- Escenario "Trial and paid produce identical access decisions" [S5] -
 
     @Test
@@ -488,5 +523,89 @@ class SubscriptionTrialIntegrationTest extends AbstractBillingMySqlIntegrationTe
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(subscriptionRepository.findAll()).isEmpty();
+    }
+
+    // --- #371: an admin lists another user's subscriptions ------------------
+
+    @SuppressWarnings("rawtypes")
+    private ResponseEntity<List> listAsAdmin(UUID adminId, String userId) {
+        return http.exchange(
+            "/api/v1/admin/billing/subscriptions?userId=" + userId, HttpMethod.GET,
+            new HttpEntity<>(headersFor(adminId, Role.ADMIN)), List.class
+        );
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void an_admin_lists_a_users_subscriptions_newest_first_with_plan_name_and_cancellability() {
+        UUID adminId = seedUser(Role.ADMIN);
+        UUID studentId = seedUser(Role.STUDENT);
+        UUID planId = seedPlan();
+        ResponseEntity<Map> grant = assignTrial(adminId, studentId.toString(), planId.toString(), "demo", 7);
+        UUID trialSubscriptionId = UUID.fromString((String) grant.getBody().get("subscriptionId"));
+        assertThat(cancelAsAdmin(adminId, trialSubscriptionId, "fin de la demo").getStatusCode())
+            .isEqualTo(HttpStatus.OK);
+        String paidSubscriptionId = (String) checkoutAndActivateFor(studentId, planId).getBody().get("subscriptionId");
+
+        ResponseEntity<List> response = listAsAdmin(adminId, studentId.toString());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<Map<String, Object>> rows = response.getBody();
+        assertThat(rows).extracting(row -> row.get("subscriptionId"))
+            .containsExactly(paidSubscriptionId, trialSubscriptionId.toString());
+        assertThat(rows).extracting(row -> row.get("type")).containsExactly("PAID", "TRIAL");
+        assertThat(rows).extracting(row -> row.get("status")).containsExactly("ACTIVE", "CANCELLED");
+        assertThat(rows).extracting(row -> row.get("cancellable")).containsExactly(true, false);
+        assertThat(rows).extracting(row -> row.get("planName")).containsExactly("Plan Mensual", "Plan Mensual");
+        assertThat(rows).extracting(row -> row.get("planId")).containsOnly(planId.toString());
+        assertThat(rows).allSatisfy(row -> assertThat(row).doesNotContainKeys(
+            "paymentId", "providerPreferenceId", "checkoutUrl", "cancellationReason", "grantReason", "reason"
+        ));
+    }
+
+    @Test
+    void an_admin_listing_of_a_user_without_subscriptions_is_200_with_an_empty_array() {
+        UUID adminId = seedUser(Role.ADMIN);
+
+        ResponseEntity<List> response = listAsAdmin(adminId, UUID.randomUUID().toString());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings("rawtypes")
+    void an_admin_listing_with_a_user_id_that_is_not_a_uuid_is_a_400_problem() {
+        UUID adminId = seedUser(Role.ADMIN);
+
+        ResponseEntity<Map> response = http.exchange(
+            "/api/v1/admin/billing/subscriptions?userId=not-a-uuid", HttpMethod.GET,
+            new HttpEntity<>(headersFor(adminId, Role.ADMIN)), Map.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+        assertThat(response.getBody().get("code")).isEqualTo("INVALID_REQUEST");
+    }
+
+    @Test
+    void a_non_admin_cannot_list_another_users_subscriptions() {
+        UUID studentId = seedUser(Role.STUDENT);
+
+        ResponseEntity<String> response = http.exchange(
+            "/api/v1/admin/billing/subscriptions?userId=" + UUID.randomUUID(), HttpMethod.GET,
+            new HttpEntity<>(headersFor(studentId, Role.STUDENT)), String.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
+    void an_unauthenticated_listing_is_rejected_with_401() {
+        ResponseEntity<String> response = http.getForEntity(
+            "/api/v1/admin/billing/subscriptions?userId=" + UUID.randomUUID(), String.class
+        );
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 }
