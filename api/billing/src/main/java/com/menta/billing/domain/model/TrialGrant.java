@@ -16,6 +16,15 @@ import java.util.UUID;
  */
 public record TrialGrant(Instant at, UUID by, String reason, int days) {
 
+    /**
+     * The longest trial an admin may grant, in days (#371) — the single source of this business rule.
+     *
+     * <p>Deliberately <em>not</em> enforced by the canonical constructor: it also rehydrates grants
+     * persisted before the rule existed, which may be longer and must keep loading. Only a new grant is
+     * checked against it, by {@code AssignTrialSubscriptionUseCaseImpl}.</p>
+     */
+    public static final int MAX_TRIAL_DAYS = 180;
+
     public TrialGrant {
         Objects.requireNonNull(at, "at cannot be null");
         Objects.requireNonNull(by, "by cannot be null");

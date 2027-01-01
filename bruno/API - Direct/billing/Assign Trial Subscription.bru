@@ -34,8 +34,8 @@ docs {
     - planId: an ACTIVE plan.
 
   Grants an ACTIVE TRIAL subscription with no Payment, using the plan's
-  frozen courseIds snapshot. days is the admin's own decision here — it is
-  never derived from the plan's configured duration. reason is mandatory
+  frozen courseIds snapshot. days is the admin's own decision here, from 1
+  to 180 — it is never derived from the plan's configured duration. reason is mandatory
   and auditable, but never returned in the response.
 
   Success contract (201):
@@ -48,6 +48,8 @@ docs {
     404 USER_NOT_FOUND              → userId does not reference an existing user (checked first)
     409 SUBSCRIPTION_ALREADY_ACTIVE → target already has an ACTIVE or PENDING subscription
     422 PLAN_NOT_AVAILABLE          → planId does not exist or is not ACTIVE
+    422 TRIAL_DURATION_EXCEEDED     → days over 180, the maximum of a new trial (#371);
+                                      see Assign Trial Subscription - Duration Exceeded
 }
 
 tests {

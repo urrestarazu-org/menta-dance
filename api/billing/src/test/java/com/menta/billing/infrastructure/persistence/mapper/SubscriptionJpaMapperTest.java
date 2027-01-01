@@ -150,6 +150,21 @@ class SubscriptionJpaMapperTest {
         assertThat(restored.getTrialGrant()).contains(grant);
     }
 
+    /** #371: rows written before the 180-day maximum existed keep loading; the cap gates new grants only. */
+    @Test
+    void round_trips_a_trial_granted_before_the_maximum_existed_with_365_days() {
+        TrialGrant legacy = new TrialGrant(NOW, UUID.randomUUID(), "prueba anterior a #371", 365);
+        Subscription original = Subscription.trial(
+            UUID.randomUUID(), USER_ID, PlanId.generate(), NOW, List.of("course-1"), legacy
+        );
+
+        Subscription restored =
+            SubscriptionJpaMapper.toDomain(SubscriptionJpaMapper.toEntity(original), List.of("course-1"));
+
+        assertThat(restored.getTrialGrant()).contains(legacy);
+        assertThat(restored.getEndDate()).contains(NOW.plusSeconds(86_400L * 365));
+    }
+
     @Test
     void preserves_the_optimistic_lock_version_in_both_directions() {
         Subscription rehydrated = new Subscription(

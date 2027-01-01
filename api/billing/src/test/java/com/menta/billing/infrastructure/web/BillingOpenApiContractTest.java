@@ -8,6 +8,8 @@ import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.domain.model.PurchaseType;
 import com.menta.billing.domain.model.QuoteAvailability;
 import com.menta.billing.domain.model.SubscriptionStatus;
+import com.menta.billing.domain.model.SubscriptionType;
+import com.menta.billing.domain.model.TrialGrant;
 import com.menta.billing.infrastructure.web.dto.CreatePhysicalCourseQuoteRequest;
 import com.menta.billing.infrastructure.web.dto.CreatePhysicalPurchaseRequest;
 import com.menta.billing.infrastructure.web.dto.CreateSubscriptionRequest;
@@ -18,6 +20,7 @@ import com.menta.billing.infrastructure.web.dto.PhysicalPurchaseCheckoutResponse
 import com.menta.billing.infrastructure.web.dto.RejectPaymentRequest;
 import com.menta.billing.infrastructure.web.dto.SubscriptionCheckoutResponse;
 import com.menta.billing.infrastructure.web.dto.UpdatePhysicalCoursePricingRequest;
+import com.menta.billing.infrastructure.web.dto.UserSubscriptionItemResponse;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -249,6 +252,22 @@ class BillingOpenApiContractTest {
     }
 
     @Test
+    void the_admin_subscription_listing_documents_its_status_codes_and_the_invalid_request_problem() {
+        assertResponses("GET /api/v1/admin/billing/subscriptions", "200", "400", "401", "403");
+        assertThat(documentsInvalidRequest(operation("GET /api/v1/admin/billing/subscriptions"))).isTrue();
+        assertThat(operation("GET /api/v1/admin/billing/subscriptions").get("security"))
+            .isEqualTo(List.of(Map.of("bearerAuth", List.of())));
+    }
+
+    /** #371: the contract's maximum is the domain's single constant, and its 422 is documented. */
+    @Test
+    void the_trial_grant_documents_the_maximum_duration_from_the_domain_constant() {
+        assertThat(property("AssignTrialRequest", "days").get("maximum")).isEqualTo(TrialGrant.MAX_TRIAL_DAYS);
+        assertThat(map(map(map(map(map(operation("POST /api/v1/admin/billing/subscriptions/trial"), "responses"),
+            "422"), "content"), "application/problem+json"), "examples")).containsKey("trial_duration_exceeded");
+    }
+
+    @Test
     void the_public_pricing_read_has_no_security_and_the_staff_update_does() {
         assertThat(operation("GET " + PRICING).get("security")).isEqualTo(List.of());
         assertThat(operation("PUT " + PRICING).get("security")).isEqualTo(List.of(Map.of("bearerAuth", List.of())));
@@ -281,7 +300,8 @@ class BillingOpenApiContractTest {
             "PhysicalCoursePricingResponse", PhysicalCoursePricingResponse.class,
             "PhysicalCourseQuoteResponse", PhysicalCourseQuoteResponse.class,
             "BankTransferInstructions", BankTransferInstructions.class,
-            "OverlapNotice", OverlapNotice.class
+            "OverlapNotice", OverlapNotice.class,
+            "UserSubscriptionItemResponse", UserSubscriptionItemResponse.class
         );
 
         List<String> drift = new ArrayList<>();
@@ -331,5 +351,9 @@ class BillingOpenApiContractTest {
         // A replay by idempotencyKey returns the subscription as it is now, not as it was created.
         assertThat(property("SubscriptionCheckoutResponse", "status").get("enum"))
             .isEqualTo(names(SubscriptionStatus.class));
+        assertThat(property("UserSubscriptionItemResponse", "status").get("enum"))
+            .isEqualTo(names(SubscriptionStatus.class));
+        assertThat(property("UserSubscriptionItemResponse", "type").get("enum"))
+            .isEqualTo(names(SubscriptionType.class));
     }
 }

@@ -11,16 +11,21 @@ import com.menta.bff.application.dto.PaymentStatusType;
 import com.menta.bff.application.dto.PendingPayment;
 import com.menta.bff.application.dto.PendingPaymentPage;
 import com.menta.bff.application.dto.PurchaseResolution;
+import com.menta.bff.application.dto.SubscriptionHistoryEntry;
+import com.menta.bff.application.dto.UserSubscription;
 import com.menta.bff.application.port.out.AdminBillingApiClient;
 import com.menta.bff.infrastructure.config.BillingApiProperties;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientResponse;
@@ -30,7 +35,9 @@ import reactor.core.publisher.Mono;
 /**
  * WebClient adapter for the administrator's manual payment verification (#370): the calls of the Billing API
  * under {@code /api/v1/admin/billing/payments} and, for the purchases in exception, {@code .../purchases}, as
- * {@code billing-v1.yaml} describes them.
+ * {@code billing-v1.yaml} describes them; and the subscriptions of an account (#371) under
+ * {@code .../subscriptions}, whose refusals (400, 404, 409, 422) are a
+ * {@link AdminBillingApiClient.SubscriptionRefusalException} instead. The trial grant succeeds on a 201.
  *
  * <p>The calls send {@code Authorization: Bearer <token>}. The token only ever travels in that header: it is
  * never put in a log line or an exception message, and neither are identifiers, reasons, evidence or any
@@ -62,7 +69,17 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
     private static final String PURCHASES_ENDPOINT = "/api/v1/admin/billing/purchases";
     private static final String PURCHASE_ENDPOINT = PURCHASES_ENDPOINT + "/{purchaseId}";
     private static final String RESOLUTION_ENDPOINT = PURCHASE_ENDPOINT + "/resolution";
-    private static final Set<Integer> REFUSAL_STATUSES = Set.of(400, 404, 409);
+    private static final String SUBSCRIPTIONS_ENDPOINT = "/api/v1/admin/billing/subscriptions";
+    private static final String TRIAL_ENDPOINT = SUBSCRIPTIONS_ENDPOINT + "/trial";
+    private static final String SUBSCRIPTION_ENDPOINT = SUBSCRIPTIONS_ENDPOINT + "/{subscriptionId}";
+    private static final int OK = 200;
+    private static final int CREATED = 201;
+    /** The payment and purchase refusals: 400, 404 or 409 with an expected code. */
+    private static final Refusals PAYMENT_REFUSALS =
+            new Refusals(Set.of(400, 404, 409), AdminBillingApiAdapter::refusal);
+    /** The subscription refusals (#371): the same statuses plus the 422 business rules. */
+    private static final Refusals SUBSCRIPTION_REFUSALS =
+            new Refusals(Set.of(400, 404, 409, 422), AdminBillingApiAdapter::subscriptionRefusal);
     /** The proof types the API accepts on upload: the only ones the BFF hands to a browser. */
     private static final Set<String> PROOF_CONTENT_TYPES = Set.of("image/png", "image/jpeg", "application/pdf");
     /** A signed token is two base64url halves joined by a dot: nothing in it needs escaping in a URI. */
@@ -161,6 +178,41 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
                 .bodyValue(new ResolutionWire(resolution.name(), note)), accessToken, Void.class);
     }
 
+    @Override
+    public List<UserSubscription> listUserSubscriptions(String accessToken, String userId) {
+        WebClient.RequestHeadersSpec<?> request = webClient.get().uri(uriBuilder -> uriBuilder
+                .path(SUBSCRIPTIONS_ENDPOINT)
+                .queryParam("userId", "{userId}")
+                .build(userId));
+        UserSubscriptionWire[] wire = call("list user subscriptions", request, accessToken,
+                UserSubscriptionWire[].class, OK, SUBSCRIPTION_REFUSALS);
+        return Arrays.stream(wire).map(AdminBillingApiAdapter::toDomain).toList();
+    }
+
+    @Override
+    public Instant assignTrialSubscription(
+            String accessToken, String userId, String planId, int days, String reason) {
+        TrialWire wire = call("assign trial subscription", webClient.post().uri(TRIAL_ENDPOINT)
+                        .bodyValue(new AssignTrialWire(userId, planId, reason, days)), accessToken, TrialWire.class,
+                CREATED, SUBSCRIPTION_REFUSALS);
+        if (wire.endDate() == null) {
+            throw unavailable("trial grant is incomplete");
+        }
+        return wire.endDate();
+    }
+
+    @Override
+    public Instant cancelSubscription(String accessToken, String subscriptionId, String reason) {
+        WebClient.RequestHeadersSpec<?> request = webClient.method(HttpMethod.DELETE)
+                .uri(SUBSCRIPTION_ENDPOINT, subscriptionId).bodyValue(new CancelSubscriptionWire(reason));
+        CancellationWire wire = call("cancel subscription", request, accessToken, CancellationWire.class, OK,
+                SUBSCRIPTION_REFUSALS);
+        if (wire.accessEndsAt() == null) {
+            throw unavailable("cancellation is incomplete");
+        }
+        return wire.accessEndsAt();
+    }
+
     /**
      * Sends the request with the bearer token and reads the answer: a 200 is the success, the expected refusals
      * are typed, everything else is unavailable. With {@code Void} as wire type the body is not read and the
@@ -168,9 +220,15 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
      */
     private <W> W call(String operation, WebClient.RequestHeadersSpec<?> request, String accessToken,
             Class<W> wireType) {
+        return call(operation, request, accessToken, wireType, OK, PAYMENT_REFUSALS);
+    }
+
+    /** Same as above with the success status and the refusals of the endpoint. */
+    private <W> W call(String operation, WebClient.RequestHeadersSpec<?> request, String accessToken,
+            Class<W> wireType, int successStatus, Refusals refusals) {
         W wire = await(operation, request
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                .exchangeToMono(response -> read(response, wireType)));
+                .exchangeToMono(response -> read(response, wireType, successStatus, refusals)));
         if (wire == null && wireType != Void.class) {
             throw unavailable(operation + " answered without a body");
         }
@@ -181,7 +239,7 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
     private <T> T await(String operation, Mono<T> answer) {
         try {
             return answer.timeout(properties.getTimeout()).block();
-        } catch (PaymentRefusalException | ServiceUnavailableException e) {
+        } catch (PaymentRefusalException | SubscriptionRefusalException | ServiceUnavailableException e) {
             throw e;
         } catch (RuntimeException e) {
             // Class name only: nothing from the request (headers, body) or the response may reach a log.
@@ -190,15 +248,16 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
         }
     }
 
-    /** Only a 200 is success; a refusal needs its code, any other error body is released unread. */
-    private static <W> Mono<W> read(ClientResponse response, Class<W> wireType) {
+    /** Only the endpoint's success status is success; a refusal needs its code, any other body is released unread. */
+    private static <W> Mono<W> read(ClientResponse response, Class<W> wireType, int successStatus,
+            Refusals refusals) {
         int status = response.statusCode().value();
-        if (status == 200) {
+        if (status == successStatus) {
             return response.bodyToMono(wireType);
         }
-        if (REFUSAL_STATUSES.contains(status)) {
+        if (refusals.statuses().contains(status)) {
             return response.bodyToMono(ProblemWire.class)
-                    .flatMap(problem -> Mono.<W>error(refusal(status, problem)))
+                    .flatMap(problem -> Mono.<W>error(refusals.mapper().apply(status, problem)))
                     .switchIfEmpty(Mono.error(unavailable("answered " + status + " without a body")));
         }
         return response.releaseBody().then(Mono.error(unavailable("answered " + status)));
@@ -230,6 +289,26 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
             }
         }
         return unavailable("answered " + status);
+    }
+
+    private static RuntimeException subscriptionRefusal(int status, ProblemWire problem) {
+        for (SubscriptionRefusalException.Code code : SubscriptionRefusalException.Code.values()) {
+            if (code.name().equals(problem.code())) {
+                return new SubscriptionRefusalException(code);
+            }
+        }
+        return unavailable("answered " + status);
+    }
+
+    private static UserSubscription toDomain(UserSubscriptionWire wire) {
+        if (wire == null || wire.subscriptionId() == null || wire.planId() == null || wire.type() == null
+                || wire.status() == null || wire.cancellable() == null) {
+            throw unavailable("user subscription is incomplete");
+        }
+        return new UserSubscription(wire.subscriptionId(), wire.planId(), wire.planName(),
+                ApiEnums.parse(SubscriptionHistoryEntry.Type.class, wire.type()),
+                ApiEnums.parse(SubscriptionHistoryEntry.Status.class, wire.status()), wire.startDate(),
+                wire.endDate(), wire.cancellable());
     }
 
     private static PendingPaymentPage toDomain(PendingPageWire wire) {
@@ -363,5 +442,31 @@ public class AdminBillingApiAdapter implements AdminBillingApiClient {
 
     /** The only field read from an error body. */
     private record ProblemWire(String code) {
+    }
+
+    /** Which error statuses an endpoint refuses with a typed code, and how that code becomes an exception. */
+    private record Refusals(Set<Integer> statuses, BiFunction<Integer, ProblemWire, RuntimeException> mapper) {
+    }
+
+    /** {@code UserSubscriptionItemResponse}. */
+    private record UserSubscriptionWire(
+            String subscriptionId, String planId, String planName, String type, String status, Instant startDate,
+            Instant endDate, Boolean cancellable) {
+    }
+
+    /** {@code AssignTrialRequest}; {@code reason} is free text of the administrator and is never logged. */
+    private record AssignTrialWire(String userId, String planId, String reason, int days) {
+    }
+
+    /** {@code AssignTrialResponse}; only the field the screen needs. */
+    private record TrialWire(Instant endDate) {
+    }
+
+    /** {@code CancelSubscriptionRequest}; {@code reason} is never logged. */
+    private record CancelSubscriptionWire(String reason) {
+    }
+
+    /** {@code CancelSubscriptionResponse}; only the field the screen needs. */
+    private record CancellationWire(Instant accessEndsAt) {
     }
 }

@@ -1,0 +1,51 @@
+meta {
+  name: Assign Trial Subscription - Duration Exceeded
+  type: http
+  seq: 20
+}
+
+post {
+  url: {{baseUrl}}/api/v1/admin/billing/subscriptions/trial
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{authToken}}
+}
+
+headers {
+  content-type: application/json
+}
+
+body:json {
+  {
+    "userId": "{{trialUserId}}",
+    "planId": "{{planId}}",
+    "reason": "Prueba más larga que el máximo",
+    "days": 181
+  }
+}
+
+docs {
+  US-BILLING-012 (#371). Same setup as Assign Trial Subscription (ADMIN
+  bearer token, trialUserId, planId). A new trial lasts at most 180 days
+  (TrialGrant.MAX_TRIAL_DAYS); 181 is rejected before any lookup and
+  nothing is created. Trials granted before the rule keep their duration.
+
+  Error contract (422):
+    { type, title, status: 422, detail: "La prueba puede durar entre 1 y 180 días.",
+      code: "TRIAL_DURATION_EXCEEDED", maxDays: 180 }
+}
+
+tests {
+  test("Rejects a trial longer than 180 days", function() {
+    expect(res.getStatus()).to.equal(422);
+    expect(res.getBody().code).to.equal("TRIAL_DURATION_EXCEEDED");
+    expect(res.getBody().maxDays).to.equal(180);
+  });
+}
+
+assert {
+  res.status: eq 422
+}

@@ -27,6 +27,9 @@ POST /api/v1/admin/billing/payments/{paymentId}/approve
 POST /api/v1/admin/billing/payments/{paymentId}/reject
 POST /api/v1/admin/billing/payments/{paymentId}/corrections
 POST /api/v1/admin/billing/plans
+GET  /api/v1/admin/billing/subscriptions?userId={userId}
+POST /api/v1/admin/billing/subscriptions/trial
+DELETE /api/v1/admin/billing/subscriptions/{subscriptionId}
 POST /api/v1/billing/payments/{paymentId}/proof
 ```
 
@@ -48,6 +51,7 @@ son exclusivas de `ADMIN`. Los errores usan `application/problem+json`.
 | `GET /subscriptions/me/history` | Access token válido | `200` con todas las suscripciones propias y su `type`, de la más nueva a la más vieja; `[]` si no hay |
 | `GET /payments/me` | Access token válido | `200` con los pagos propios, del más nuevo al más viejo; `[]` si no hay |
 | `POST /api/v1/admin/billing/plans` | Access token con rol `ADMIN` | `201` con el plan creado, mismo contrato que `GET /plans/{planId}` |
+| `GET /api/v1/admin/billing/subscriptions?userId=` | Access token con rol `ADMIN` | `200` con todas las suscripciones del usuario, de la más nueva a la más vieja; `[]` si no hay |
 
 `GET /plans` sólo devuelve planes con `status = ACTIVE`, ordenados por precio
 ascendente; el destacado se indica con el campo `featured`, no con el orden.
@@ -139,6 +143,36 @@ aunque todavía otorgue acceso: el cliente la lee desde el historial. Sin ningun
 - El contrato vive en `api/openapi/billing-v1.yaml` y `OwnSubscriptionContractTest` falla si los
   records, los enums del dominio y el YAML divergen. Las requests de Bruno son
   `bruno/API - Direct/billing/Get Own Subscription.bru` y `List Own Subscription History.bru`.
+
+## Suscripciones de un usuario para administración (`GET /api/v1/admin/billing/subscriptions`, #371)
+
+Un `ADMIN` lee las suscripciones de otro usuario con `?userId={uuid}` para elegir cuál anular
+(`DELETE /api/v1/admin/billing/subscriptions/{subscriptionId}`) o ver si se le puede asignar una
+prueba (`POST .../trial`). Es la misma lectura que `/me/history` — mismo orden (la más nueva
+primero por fecha de creación), todos los estados y fechas en `null` mientras está `PENDING` —,
+con tres diferencias: el id se llama `subscriptionId`, como en las otras respuestas de
+administración, y se agregan `planName` y `cancellable`.
+
+```json
+[{ "subscriptionId": "…", "planId": "…", "planName": "Plan Mensual", "type": "TRIAL",
+   "status": "ACTIVE", "startDate": "2026-11-10T12:00:00Z", "endDate": "2026-11-17T12:00:00Z",
+   "cancellable": true }]
+```
+
+- `planName` se resuelve aunque el plan esté `INACTIVE`; es `null` sólo si el plan ya no existe.
+- `cancellable` es `true` sólo para `ACTIVE`, el único estado que acepta la cancelación
+  administrativa (cualquier otro responde `404 SUBSCRIPTION_NOT_FOUND` en esa ruta).
+- Nunca incluye datos de pago, cursos ni el motivo de la asignación o de la cancelación.
+- Billing no es dueño de los usuarios y esta lectura no verifica que el `userId` exista: uno
+  inexistente responde `200 []`, igual que un usuario sin suscripciones.
+- `userId` ausente o que no es un UUID responde `400 INVALID_REQUEST`; sin token, `401`; con un
+  rol que no es `ADMIN`, `403` (regla genérica `/api/v1/admin/**`).
+- Bruno: `bruno/API - Direct/billing/List User Subscriptions (Admin).bru`.
+
+La asignación de una prueba (`POST /api/v1/admin/billing/subscriptions/trial`) acepta de 1 a 180
+días (`TrialGrant.MAX_TRIAL_DAYS`, #371); más días responde `422 TRIAL_DURATION_EXCEEDED` con
+`maxDays` y no crea nada. La regla sólo aplica a asignaciones nuevas: una prueba asignada antes con
+más días sigue cargando igual.
 
 ## Pagos propios (`GET /api/v1/billing/payments/me`)
 

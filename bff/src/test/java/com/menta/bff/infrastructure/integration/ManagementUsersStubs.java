@@ -12,7 +12,7 @@ import com.github.tomakehurst.wiremock.client.WireMock;
 import jakarta.servlet.http.Cookie;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** Stubs of the Auth API shared by the users screens' integration tests (#378, #911). */
+/** Stubs of the Auth API (and, for the detail's subscriptions, the Billing API) shared by the users screens' tests. */
 final class ManagementUsersStubs {
 
     static final String USERS_API = "/api/v1/admin/users";
@@ -49,6 +49,15 @@ final class ManagementUsersStubs {
                 .withStatus(200).withHeader("Content-Type", "application/json")
                 .withBody("{\"items\":[%s],\"page\":0,\"size\":20,\"totalElements\":%d,\"totalPages\":1}"
                         .formatted(String.join(",", items), items.length))));
+    }
+
+    /**
+     * The account has no subscriptions (#371): the detail page reads them from the Billing API, and without this stub
+     * it shows its «No pudimos cargar las suscripciones» notice.
+     */
+    static void stubNoSubscriptions(WireMockServer server) {
+        server.stubFor(WireMock.get(urlPathEqualTo("/api/v1/admin/billing/subscriptions")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json").withBody("[]")));
     }
 
     static Cookie logInWith(WireMockServer server, MockMvc mockMvc, String accessToken) throws Exception {

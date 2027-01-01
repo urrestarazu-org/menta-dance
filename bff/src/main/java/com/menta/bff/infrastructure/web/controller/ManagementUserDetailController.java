@@ -2,6 +2,7 @@ package com.menta.bff.infrastructure.web.controller;
 
 import com.menta.bff.application.dto.UserRole;
 import com.menta.bff.application.usecase.GetUserDetailUseCase;
+import com.menta.bff.application.usecase.GetUserSubscriptionsUseCase;
 import com.menta.bff.application.usecase.UserDetailView;
 import com.menta.bff.infrastructure.web.filter.TokenRefreshFilter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,6 +28,10 @@ import org.springframework.web.bind.annotation.RequestParam;
  * {@code q} and {@code page} and is handed to every form and link of the page.
  * </p>
  *
+ * <p>The «Suscripciones» section (#371) comes from the Billing API, read only for an account that exists. When it
+ * cannot be read the rest of the page still renders, with a notice in that section instead of an empty list.
+ * </p>
+ *
  * <p>Part of Clean Architecture infrastructure layer.
  * </p>
  */
@@ -41,6 +46,7 @@ public class ManagementUserDetailController {
     private static final String PROBLEM_VIEW = "gestion/usuarios/problem";
 
     private final GetUserDetailUseCase getUserDetailUseCase;
+    private final GetUserSubscriptionsUseCase getUserSubscriptionsUseCase;
 
     @GetMapping("/gestion/usuarios/{id}")
     public String detail(
@@ -59,6 +65,7 @@ public class ManagementUserDetailController {
         if (user.outcome() == UserDetailView.Outcome.FOUND) {
             model.addAttribute("user", user);
             model.addAttribute("roles", UserRole.values());
+            model.addAttribute("subscriptions", getUserSubscriptionsUseCase.execute(accessToken, user.id()));
             return DETAIL_VIEW;
         }
         if (user.outcome() == UserDetailView.Outcome.NOT_FOUND) {

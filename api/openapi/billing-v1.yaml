@@ -463,6 +463,77 @@ paths:
         '401':
           description: Falta un access token válido.
 
+  /api/v1/admin/billing/subscriptions:
+    get:
+      tags: [Gestión de suscripciones]
+      summary: Listar las suscripciones de un usuario (ADMIN)
+      description: |
+        Devuelve todas las suscripciones del usuario indicado por `userId`, de la más nueva a la
+        más vieja por fecha de creación, en cualquier estado (#371). Es la misma lectura que
+        `GET /api/v1/billing/subscriptions/me/history`, para otro usuario, más `planName` y
+        `cancellable`: permite elegir qué suscripción anular con
+        `DELETE /api/v1/admin/billing/subscriptions/{subscriptionId}`.
+
+        Nunca incluye datos de pago, los cursos de la suscripción ni el motivo de la asignación o
+        de la cancelación. Billing no es dueño de los usuarios: un `userId` que no existe
+        responde `200 []`, igual que un usuario sin suscripciones.
+      operationId: listUserSubscriptionsAsAdmin
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Suscripciones del usuario, de la más nueva a la más vieja; `[]` si no tiene.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/UserSubscriptionItemResponse'
+              examples:
+                prueba_activa_y_paga_cancelada:
+                  value:
+                    - subscriptionId: 6f1c2a9e-0d4b-4a57-9a43-2f6f3c1d8e10
+                      planId: 0b6e9d3a-5c1f-4e2b-8a7d-1c9f0e2d3b4a
+                      planName: Plan Mensual
+                      type: TRIAL
+                      status: ACTIVE
+                      startDate: '2026-11-10T12:00:00Z'
+                      endDate: '2026-11-17T12:00:00Z'
+                      cancellable: true
+                    - subscriptionId: 2a7d4c1e-9b3f-4e6a-8c2d-5f1e0a9b7c3d
+                      planId: 0b6e9d3a-5c1f-4e2b-8a7d-1c9f0e2d3b4a
+                      planName: Plan Mensual
+                      type: PAID
+                      status: CANCELLED
+                      startDate: '2026-09-01T12:00:00Z'
+                      endDate: '2026-10-01T12:00:00Z'
+                      cancellable: false
+        '400':
+          description: '`userId` ausente o que no es un UUID.'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              examples:
+                user_id_invalido:
+                  value:
+                    type: https://menta.dance/problems/invalid_request
+                    title: Bad Request
+                    status: 400
+                    detail: La solicitud es inválida.
+                    code: INVALID_REQUEST
+        '401':
+          description: Falta un access token válido.
+        '403':
+          description: El caller autenticado no tiene rol ADMIN.
+
   /api/v1/admin/billing/subscriptions/{subscriptionId}:
     delete:
       tags: [Gestión de suscripciones]
@@ -633,7 +704,9 @@ paths:
                     detail: La suscripción fue modificada por otra operación. Reintentá la solicitud.
                     code: SUBSCRIPTION_CONFLICT
         '422':
-          description: El plan no existe o no está `ACTIVE`.
+          description: >-
+            El plan no existe o no está `ACTIVE`, o `days` supera el máximo de 180 días de una
+            prueba (#371; trae `maxDays`). No se crea ninguna suscripción.
           content:
             application/problem+json:
               schema:
@@ -646,6 +719,14 @@ paths:
                     status: 422
                     detail: El plan no está disponible para suscribirse.
                     code: PLAN_NOT_AVAILABLE
+                trial_duration_exceeded:
+                  value:
+                    type: https://menta.dance/problems/trial_duration_exceeded
+                    title: Unprocessable Entity
+                    status: 422
+                    detail: La prueba puede durar entre 1 y 180 días.
+                    code: TRIAL_DURATION_EXCEEDED
+                    maxDays: 180
 
   /api/v1/billing/physical/purchases:
     post:
@@ -2007,6 +2088,9 @@ components:
         plansUrl:
           type: string
           description: Ruta del catálogo de planes; sólo en el `404 NO_SUBSCRIPTION`.
+        maxDays:
+          type: integer
+          description: Duración máxima de una prueba en días; sólo en el `422 TRIAL_DURATION_EXCEEDED` (#371).
 
     CreateSubscriptionCheckoutRequest:
       type: object
@@ -2168,6 +2252,41 @@ components:
           enum: [PAID, TRIAL]
           description: "`TRIAL`: prueba asignada por un admin. `PAID`: suscripción pagada."
 
+    UserSubscriptionItemResponse:
+      type: object
+      description: |
+        Una suscripción de un usuario, vista por un admin. `startDate` y `endDate` van en `null`
+        (nunca se omiten) mientras la suscripción está `PENDING`.
+      required: [subscriptionId, planId, planName, type, status, startDate, endDate, cancellable]
+      properties:
+        subscriptionId:
+          type: string
+          format: uuid
+        planId:
+          type: string
+          format: uuid
+        planName:
+          type: ["string", "null"]
+          description: Nombre del plan, aunque esté inactivo; `null` sólo si el plan ya no existe.
+        type:
+          type: string
+          enum: [PAID, TRIAL]
+          description: "`TRIAL`: prueba asignada por un admin. `PAID`: suscripción pagada."
+        status:
+          type: string
+          enum: [PENDING, ACTIVE, EXPIRED, CANCELLED]
+        startDate:
+          type: ["string", "null"]
+          format: date-time
+        endDate:
+          type: ["string", "null"]
+          format: date-time
+        cancellable:
+          type: boolean
+          description: >-
+            `true` sólo para `ACTIVE`, el único estado que acepta la cancelación administrativa;
+            cualquier otro responde `404 SUBSCRIPTION_NOT_FOUND` en esa ruta.
+
     CancelSubscriptionResponse:
       type: object
       description: |
@@ -2215,9 +2334,11 @@ components:
         days:
           type: integer
           minimum: 1
+          maximum: 180
           description: >-
-            Duración de la prueba en días, a criterio exclusivo del admin. Nunca se sustituye
-            por `Plan.durationDays`.
+            Duración de la prueba en días, a criterio del admin, de 1 a 180 (#371; una prueba
+            asignada antes de esa regla conserva su duración). Nunca se sustituye por
+            `Plan.durationDays`. Más de 180 responde `422 TRIAL_DURATION_EXCEEDED`.
 
     AssignTrialResponse:
       type: object

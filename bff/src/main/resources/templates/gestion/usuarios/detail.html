@@ -26,6 +26,12 @@
 <div th:if="${passwordResetError}" class="mb-4">
     <div th:replace="~{fragments/components :: alert('error', ${passwordResetError})}"></div>
 </div>
+<div th:if="${subscriptionSaved}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('success', ${subscriptionSaved})}"></div>
+</div>
+<div th:if="${subscriptionError}" class="mb-4">
+    <div th:replace="~{fragments/components :: alert('error', ${subscriptionError})}"></div>
+</div>
 
 <section class="card mb-6" aria-labelledby="account-heading">
     <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
@@ -102,6 +108,53 @@
     <p th:if="${user.password().name() == 'NONE_DEMO'}">No disponible: las cuentas de demostración no reciben correos ni admiten restablecer la contraseña.</p>
     <p th:if="${user.password().name() == 'NONE_STATUS'}"
        th:text="|No disponible: la cuenta está en estado «${user.status().label}», y así la persona no podría entrar aunque elija una contraseña.|">No disponible.</p>
+</section>
+
+<section class="card mb-6" aria-labelledby="subscriptions-heading">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <h2 id="subscriptions-heading">Suscripciones</h2>
+        <a th:unless="${subscriptions.blocksNewSubscription()}" th:href="${listState.trialUrl(user.id())}"
+           class="btn btn-secondary">Asignar suscripción de prueba</a>
+    </div>
+    <div th:if="${subscriptions.unavailable()}">
+        <div th:replace="~{fragments/components :: alert('warning', 'No pudimos cargar las suscripciones. Probá de nuevo en unos minutos.')}"></div>
+    </div>
+    <th:block th:unless="${subscriptions.unavailable()}">
+        <p class="mb-4" th:if="${subscriptions.blocksNewSubscription()}">Tiene una suscripción vigente o pendiente de pago: podés asignarle una prueba cuando venza o la anules.</p>
+        <p th:if="${subscriptions.rows().isEmpty()}">Todavía no tiene suscripciones.</p>
+        <div th:unless="${subscriptions.rows().isEmpty()}" class="overflow-x-auto" role="region" aria-labelledby="subscriptions-heading" tabindex="0">
+            <table class="w-full text-left">
+                <caption class="mb-2 text-left">Suscripciones de la cuenta, de la más reciente a la más antigua</caption>
+                <thead>
+                <tr class="border-b border-brand-deep/30">
+                    <th scope="col" class="p-3 font-semibold">Plan</th>
+                    <th scope="col" class="p-3 font-semibold">Tipo</th>
+                    <th scope="col" class="p-3 font-semibold">Estado</th>
+                    <th scope="col" class="p-3 font-semibold">Vigencia</th>
+                    <th scope="col" class="p-3 font-semibold">Acciones</th>
+                </tr>
+                </thead>
+                <tbody class="divide-y divide-brand-deep/15">
+                <tr th:each="subscription : ${subscriptions.rows()}">
+                    <td class="p-3 break-words" th:text="${subscription.planName()}">Plan Mensual</td>
+                    <td class="p-3" th:text="${subscription.typeLabel()}">Prueba</td>
+                    <td class="p-3"><span class="badge" th:classappend="${subscription.tone().cssClass()}"
+                                          th:text="${subscription.statusLabel()}">Activa</span></td>
+                    <td class="p-3 whitespace-nowrap">
+                        <time th:if="${subscription.startDate() != null}" th:datetime="${subscription.startDate()}" th:text="${subscription.startLabel()}">1 de diciembre de 2026</time><span th:if="${subscription.startDate() == null}" th:text="${subscription.startLabel()}">Sin fecha</span>
+                        –
+                        <time th:if="${subscription.endDate() != null}" th:datetime="${subscription.endDate()}" th:text="${subscription.endLabel()}">8 de diciembre de 2026</time><span th:if="${subscription.endDate() == null}" th:text="${subscription.endLabel()}">Sin fecha</span>
+                    </td>
+                    <td class="p-3">
+                        <a th:if="${subscription.cancellable()}"
+                           th:href="${listState.cancelSubscriptionUrl(user.id(), subscription.id())}"
+                           th:attr="aria-label=|Anular la suscripción ${subscription.planName()}|">Anular</a>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+    </th:block>
 </section>
 
 <section class="card" aria-labelledby="history-heading">

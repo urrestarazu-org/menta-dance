@@ -8,6 +8,7 @@ import com.menta.billing.domain.exception.PaymentPreferenceUnavailableException;
 import com.menta.billing.domain.exception.PlanNotAvailableException;
 import com.menta.billing.domain.exception.SubscriptionAlreadyActiveException;
 import com.menta.billing.domain.exception.SubscriptionNotFoundException;
+import com.menta.billing.domain.exception.TrialDurationExceededException;
 import com.menta.billing.domain.exception.UserNotFoundException;
 import com.menta.billing.domain.model.PaymentMethod;
 import com.menta.billing.infrastructure.web.ProblemDetails;
@@ -39,6 +40,23 @@ public class SubscriptionExceptionHandler {
             HttpStatus.UNPROCESSABLE_ENTITY, "El plan no está disponible para suscribirse.",
             exception.getErrorCode()
         );
+    }
+
+    /**
+     * #371: a trial grant longer than {@code TrialGrant.MAX_TRIAL_DAYS}. {@code 422} like the other
+     * business rules of this advice that reject a well-formed request ({@code PLAN_NOT_AVAILABLE},
+     * {@code PAYMENT_METHOD_NOT_ACCEPTED}); the response names the maximum in {@code maxDays}.
+     */
+    @ExceptionHandler(TrialDurationExceededException.class)
+    ResponseEntity<ProblemDetail> trialDurationExceeded(TrialDurationExceededException exception) {
+        ProblemDetail problemDetail = ProblemDetails.body(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            "La prueba puede durar entre 1 y " + exception.getMaxDays() + " días.", exception.getErrorCode()
+        );
+        problemDetail.setProperty("maxDays", exception.getMaxDays());
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .body(problemDetail);
     }
 
     /** Escenario 4b — the response names what the plan does accept. */

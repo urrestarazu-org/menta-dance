@@ -87,6 +87,10 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
  *   - DELETE /api/v1/admin/billing/subscriptions/{subscriptionId} → ADMIN
  *     (US-BILLING-011, #130; already covered by the generic
  *     /api/v1/admin/** rule below — no separate matcher needed.)
+ *   - GET /api/v1/admin/billing/subscriptions?userId= → ADMIN
+ *     (#371; an admin lists another user's subscriptions. Same as the rule
+ *     above: the generic /api/v1/admin/** rule below covers it, pinned by
+ *     SecurityConfigTest.)
  *   - POST /api/v1/admin/billing/plans → ADMIN
  *     (#762; an admin creates a billing plan. Same as the rule above: the
  *     generic /api/v1/admin/** rule below covers it, pinned by

@@ -44,6 +44,23 @@ class TrialGrantTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    /** #371: 180 is the single source of the maximum duration of a new trial grant. */
+    @Test
+    void the_maximum_duration_of_a_new_grant_is_180_days() {
+        assertThat(TrialGrant.MAX_TRIAL_DAYS).isEqualTo(180);
+    }
+
+    /**
+     * #371: the maximum only gates new grants (in {@code AssignTrialSubscriptionUseCaseImpl}). The canonical
+     * constructor also rehydrates grants persisted before the rule existed, so a 365-day grant must still load.
+     */
+    @Test
+    void a_grant_longer_than_the_new_grant_maximum_still_rehydrates() {
+        TrialGrant legacy = new TrialGrant(AT, BY, "prueba anterior a #371", 365);
+
+        assertThat(legacy.days()).isEqualTo(365);
+    }
+
     @Test
     void accepts_valid_values_and_exposes_them() {
         TrialGrant grant = new TrialGrant(AT, BY, "evaluación de producto", 14);

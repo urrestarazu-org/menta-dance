@@ -24,10 +24,14 @@ import com.menta.bff.application.usecase.AccountActivationUseCase;
 import com.menta.bff.application.usecase.AccountActivationUseCaseImpl;
 import com.menta.bff.application.usecase.ApprovePaymentUseCase;
 import com.menta.bff.application.usecase.ApprovePaymentUseCaseImpl;
+import com.menta.bff.application.usecase.AssignTrialSubscriptionUseCase;
+import com.menta.bff.application.usecase.AssignTrialSubscriptionUseCaseImpl;
 import com.menta.bff.application.usecase.BatchCreateCourseSessionsUseCase;
 import com.menta.bff.application.usecase.BatchCreateCourseSessionsUseCaseImpl;
 import com.menta.bff.application.usecase.CancelSubscriptionUseCase;
 import com.menta.bff.application.usecase.CancelSubscriptionUseCaseImpl;
+import com.menta.bff.application.usecase.CancelUserSubscriptionUseCase;
+import com.menta.bff.application.usecase.CancelUserSubscriptionUseCaseImpl;
 import com.menta.bff.application.usecase.ChangeUserRoleUseCase;
 import com.menta.bff.application.usecase.ChangeUserRoleUseCaseImpl;
 import com.menta.bff.application.usecase.CompleteLessonUseCase;
@@ -106,6 +110,8 @@ import com.menta.bff.application.usecase.GetUpcomingClassesUseCase;
 import com.menta.bff.application.usecase.GetUpcomingClassesUseCaseImpl;
 import com.menta.bff.application.usecase.GetUserDetailUseCase;
 import com.menta.bff.application.usecase.GetUserDetailUseCaseImpl;
+import com.menta.bff.application.usecase.GetUserSubscriptionsUseCase;
+import com.menta.bff.application.usecase.GetUserSubscriptionsUseCaseImpl;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCase;
 import com.menta.bff.application.usecase.GetValidAccessTokenUseCaseImpl;
 import com.menta.bff.application.usecase.IssuePasswordResetUseCase;
@@ -128,6 +134,8 @@ import com.menta.bff.application.usecase.ListPendingPaymentsUseCase;
 import com.menta.bff.application.usecase.ListPendingPaymentsUseCaseImpl;
 import com.menta.bff.application.usecase.ListTodaySessionsUseCase;
 import com.menta.bff.application.usecase.ListTodaySessionsUseCaseImpl;
+import com.menta.bff.application.usecase.ListTrialPlansUseCase;
+import com.menta.bff.application.usecase.ListTrialPlansUseCaseImpl;
 import com.menta.bff.application.usecase.ListUsersUseCase;
 import com.menta.bff.application.usecase.ListUsersUseCaseImpl;
 import com.menta.bff.application.usecase.ListVideoChoicesUseCase;
@@ -436,6 +444,33 @@ public class UseCaseConfig {
     public GetUserDetailUseCase getUserDetailUseCase(
             AdminUsersApiClient adminUsersApiClient, ClassesProperties classesProperties) {
         return new GetUserDetailUseCaseImpl(adminUsersApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** #371: the subscriptions of an account on its detail page; days in the academy's display zone. */
+    @Bean
+    public GetUserSubscriptionsUseCase getUserSubscriptionsUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new GetUserSubscriptionsUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** #371: the plans a trial can be granted on, from the public catalog. */
+    @Bean
+    public ListTrialPlansUseCase listTrialPlansUseCase(BillingApiClient billingApiClient) {
+        return new ListTrialPlansUseCaseImpl(billingApiClient);
+    }
+
+    /** #371: the trial grant; its end day is worded in the academy's display zone. */
+    @Bean
+    public AssignTrialSubscriptionUseCase assignTrialSubscriptionUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new AssignTrialSubscriptionUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
+    }
+
+    /** #371: the administrator's cancellation of a subscription; the last day of access in the display zone. */
+    @Bean
+    public CancelUserSubscriptionUseCase cancelUserSubscriptionUseCase(
+            AdminBillingApiClient adminBillingApiClient, ClassesProperties classesProperties) {
+        return new CancelUserSubscriptionUseCaseImpl(adminBillingApiClient, classesProperties.getDisplayZone());
     }
 
     /** #911: the password reset of an account; the expiry is worded in the academy's display zone. */

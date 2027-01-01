@@ -16,6 +16,7 @@ import com.menta.billing.application.port.out.PlanRepository;
 import com.menta.billing.application.port.out.SubscriptionRepository;
 import com.menta.billing.domain.exception.PlanNotAvailableException;
 import com.menta.billing.domain.exception.SubscriptionAlreadyActiveException;
+import com.menta.billing.domain.exception.TrialDurationExceededException;
 import com.menta.billing.domain.exception.UserNotFoundException;
 import com.menta.billing.domain.model.FulfillmentStatus;
 import com.menta.billing.domain.model.Money;
@@ -27,6 +28,7 @@ import com.menta.billing.domain.model.PlanStatus;
 import com.menta.billing.domain.model.Subscription;
 import com.menta.billing.domain.model.SubscriptionStatus;
 import com.menta.billing.domain.model.SubscriptionType;
+import com.menta.billing.domain.model.TrialGrant;
 import com.menta.shared.auth.UserExistencePort;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -36,6 +38,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Unit tests for {@link AssignTrialSubscriptionUseCaseImpl} (US-BILLING-012, Phase 3).
@@ -99,6 +103,51 @@ class AssignTrialSubscriptionUseCaseImplTest {
         verifyNoInteractions(userExistencePort);
         verifyNoInteractions(planRepository);
         verifyNoInteractions(subscriptionRepository);
+    }
+
+    // --- Maximum duration (#371) -----------------------------------------------------------
+
+    @Test
+    void a_duration_over_the_maximum_is_rejected_before_any_lookup_or_write() {
+        UUID userId = UUID.randomUUID();
+        PlanId planId = PlanId.generate();
+
+        assertThatThrownBy(() -> useCase.assign(
+            command(userId, planId.getValue(), UUID.randomUUID(), true, TrialGrant.MAX_TRIAL_DAYS + 1)
+        ))
+            .isInstanceOfSatisfying(TrialDurationExceededException.class, exception -> {
+                assertThat(exception.getErrorCode()).isEqualTo("TRIAL_DURATION_EXCEEDED");
+                assertThat(exception.getMaxDays()).isEqualTo(180);
+            });
+
+        verifyNoInteractions(userExistencePort);
+        verifyNoInteractions(planRepository);
+        verifyNoInteractions(subscriptionRepository);
+    }
+
+    /** The admin guard still runs first: a non-admin never learns about the duration rule. */
+    @Test
+    void a_non_admin_caller_with_a_duration_over_the_maximum_still_gets_the_user_not_found_shape() {
+        assertThatThrownBy(() -> useCase.assign(
+            command(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), false, 181)
+        )).isInstanceOf(UserNotFoundException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 180})
+    void the_duration_bounds_are_accepted(int days) {
+        UUID userId = UUID.randomUUID();
+        PlanId planId = PlanId.generate();
+        when(userExistencePort.existsById(userId)).thenReturn(true);
+        when(planRepository.findActiveById(planId)).thenReturn(Optional.of(plan(planId, 30)));
+        when(subscriptionRepository.findCurrentByUserId(userId)).thenReturn(Optional.empty());
+        when(subscriptionRepository.saveNewSubscription(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        TrialAssignmentResult result =
+            useCase.assign(command(userId, planId.getValue(), UUID.randomUUID(), true, days));
+
+        assertThat(result.days()).isEqualTo(days);
+        assertThat(result.endDate()).isEqualTo(NOW.plusSeconds(86_400L * days));
     }
 
     // --- Unknown user (404, D8) -------------------------------------------------------------

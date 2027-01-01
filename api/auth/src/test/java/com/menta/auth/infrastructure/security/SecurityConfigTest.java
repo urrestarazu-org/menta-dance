@@ -710,6 +710,38 @@ class SecurityConfigTest {
             .andExpect(status().isNotFound());
     }
 
+    private static final String ADMIN_SUBSCRIPTIONS_URL =
+        "/api/v1/admin/billing/subscriptions?userId=00000000-0000-0000-0000-000000000001";
+
+    /**
+     * #371. Listing another user's subscriptions needs no new matcher: the generic {@code
+     * /api/v1/admin/**} rule already requires ADMIN. Pinned here because an unmapped path would
+     * otherwise fall through to {@code anyRequest()}'s permissive grant.
+     */
+    @Test
+    void an_unauthenticated_get_of_the_admin_subscription_listing_is_rejected() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_SUBSCRIPTIONS_URL)).andExpect(status().isUnauthorized());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"STUDENT", "INSTRUCTOR", "RECEPTIONIST"})
+    void a_non_admin_get_of_the_admin_subscription_listing_is_forbidden(String role) throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_SUBSCRIPTIONS_URL).with(user("someone").roles(role)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void an_admin_get_of_the_admin_subscription_listing_passes_the_security_layer() throws Exception {
+        MockMvc mockMvc = buildSecurityFilterChainMockMvc();
+
+        mockMvc.perform(get(ADMIN_SUBSCRIPTIONS_URL).with(user("admin").roles("ADMIN")))
+            .andExpect(status().isNotFound());
+    }
+
     private static final String ADMIN_PLANS_URL = "/api/v1/admin/billing/plans";
 
     /**
