@@ -2,11 +2,9 @@ package com.menta.bff.application.usecase;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.menta.bff.application.dto.PaymentProofFile;
-import com.menta.bff.application.dto.PhysicalBankTransfer;
+import com.menta.bff.application.dto.BankTransferPayment;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import java.math.BigDecimal;
 import org.junit.jupiter.api.DisplayName;
@@ -21,7 +19,7 @@ class PayPhysicalPurchaseByTransferUseCaseImplTest {
     @Test
     @DisplayName("starting a transfer words the amount in Spanish and keeps the upstream data")
     void start() {
-        when(api.createBankTransferCheckout("token", "quote-1", "key-1")).thenReturn(new PhysicalBankTransfer(
+        when(api.createBankTransferCheckout("token", "quote-1", "key-1")).thenReturn(new BankTransferPayment(
                 "pay-1", "cbu", "alias", "holder", "cuit", new BigDecimal("12500.50"), "ARS", "PHY-BT-1"));
 
         BankTransferInstructionsView view = useCase.start("token", "quote-1", "key-1");
@@ -30,16 +28,6 @@ class PayPhysicalPurchaseByTransferUseCaseImplTest {
         assertThat(view.amountLabel()).contains("12.500,50");
         assertThat(view.reference()).isEqualTo("PHY-BT-1");
         assertThat(view.cbu()).isEqualTo("cbu");
-    }
-
-    @Test
-    @DisplayName("a proof goes to the port untouched")
-    void submitProof() {
-        PaymentProofFile proof = new PaymentProofFile("r.png", "image/png", new byte[] {1});
-
-        useCase.submitProof("token", "pay-1", proof);
-
-        verify(api).submitPaymentProof("token", "pay-1", proof);
     }
 
     @Test

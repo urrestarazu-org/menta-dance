@@ -1,5 +1,6 @@
 package com.menta.bff.infrastructure.adapter;
 
+import com.menta.bff.application.dto.BankTransferPayment;
 import com.menta.bff.application.dto.CancelledSubscription;
 import com.menta.bff.application.dto.CurrentSubscription;
 import com.menta.bff.application.dto.SubscriptionCheckout;
@@ -7,6 +8,7 @@ import com.menta.bff.application.dto.SubscriptionHistoryEntry;
 import com.menta.bff.application.port.out.BillingApiClient;
 import com.menta.bff.application.port.out.SubscriptionApiClient;
 import com.menta.bff.infrastructure.config.BillingApiProperties;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -39,6 +41,8 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
     private static final String HISTORY = "/api/v1/billing/subscriptions/me/history";
     private static final String SUBSCRIPTIONS = "/api/v1/billing/subscriptions";
     private static final String PAYMENT_METHOD = "MERCADO_PAGO";
+    private static final String BANK_TRANSFER = "BANK_TRANSFER";
+    private static final String METHOD_NOT_ACCEPTED = "PAYMENT_METHOD_NOT_ACCEPTED";
     private static final String NO_SUBSCRIPTION = "NO_SUBSCRIPTION";
     private static final String NOT_CANCELLABLE = "SUBSCRIPTION_NOT_FOUND";
     private static final String CANCEL_CONFLICT = "SUBSCRIPTION_CONFLICT";
@@ -118,6 +122,31 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
     }
 
     @Override
+    public BankTransferPayment createBankTransferSubscription(String accessToken, String planId, String key) {
+        try {
+            TransferWire transfer = webClient.post().uri(SUBSCRIPTIONS)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .bodyValue(new CheckoutRequest(planId, BANK_TRANSFER, key))
+                    .exchangeToMono(SubscriptionApiAdapter::readTransfer)
+                    .timeout(properties.getTimeout())
+                    .block();
+            InstructionsWire i = transfer == null ? null : transfer.bankTransferInstructions();
+            if (transfer == null || transfer.paymentId() == null || i == null || i.cbu() == null
+                    || i.amount() == null || i.amount().amount() == null) {
+                throw unavailable("bank transfer response is incomplete");
+            }
+            return new BankTransferPayment(transfer.paymentId(), i.cbu(), i.alias(), i.holder(), i.cuit(),
+                    i.amount().amount(), i.amount().currency(), i.reference());
+        } catch (SubscriptionApiClient.SubscriptionFailureException
+                 | BillingApiClient.ServiceUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.error("Billing API subscription bank transfer call failed: {}", e.getClass().getSimpleName());
+            throw new BillingApiClient.ServiceUnavailableException("Billing API unavailable", e);
+        }
+    }
+
+    @Override
     public CancelledSubscription cancelSubscription(String accessToken) {
         try {
             CancelWire wire = webClient.delete().uri(ME)
@@ -168,6 +197,31 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
                 .onErrorResume(e -> Mono.empty())
                 .defaultIfEmpty(new ProblemWire(null, null))
                 .flatMap(problem -> Mono.error(mapCheckoutError(status, problem)));
+    }
+
+    /**
+     * The transfer answers like the online checkout, plus the two failures only a transfer can meet:
+     * a plan that does not accept it and the spent daily transfer budget.
+     */
+    private static Mono<TransferWire> readTransfer(ClientResponse response) {
+        int status = response.statusCode().value();
+        if (response.statusCode().is2xxSuccessful()) {
+            return response.bodyToMono(TransferWire.class);
+        }
+        return response.bodyToMono(ProblemWire.class)
+                .onErrorResume(e -> Mono.empty())
+                .defaultIfEmpty(new ProblemWire(null, null))
+                .flatMap(problem -> Mono.error(mapTransferError(status, problem)));
+    }
+
+    private static RuntimeException mapTransferError(int status, ProblemWire problem) {
+        if (status == 422 && METHOD_NOT_ACCEPTED.equals(problem.code())) {
+            return new SubscriptionApiClient.PaymentMethodNotAcceptedException("Plan does not accept transfers");
+        }
+        if (status == 429) {
+            return new SubscriptionApiClient.TooManyTransfersException("Bank transfer budget spent");
+        }
+        return mapCheckoutError(status, problem);
     }
 
     private static RuntimeException mapCheckoutError(int status, ProblemWire problem) {
@@ -266,6 +320,17 @@ public class SubscriptionApiAdapter implements SubscriptionApiClient {
     }
 
     private record CheckoutWire(String paymentId, String checkoutUrl) {
+    }
+
+    /** The fields of a transfer answer the BFF reads; the amount lives inside the instructions. */
+    private record TransferWire(String paymentId, InstructionsWire bankTransferInstructions) {
+    }
+
+    private record InstructionsWire(
+            String cbu, String alias, String holder, String cuit, MoneyWire amount, String reference) {
+    }
+
+    private record MoneyWire(BigDecimal amount, String currency) {
     }
 
     private record ProblemWire(String code, Instant currentEndDate) {

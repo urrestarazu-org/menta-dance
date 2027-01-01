@@ -12,10 +12,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.menta.bff.application.dto.SubscriptionCheckout;
 import com.menta.bff.application.port.out.BillingApiClient;
 import com.menta.bff.application.port.out.SubscriptionApiClient;
+import com.menta.bff.application.usecase.BankTransferInstructionsView;
+import com.menta.bff.application.usecase.SubscribeByBankTransferUseCase;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCase;
+import com.menta.bff.application.usecase.SubscriptionTransferView;
 import com.menta.bff.infrastructure.config.ClassesProperties;
 import com.menta.bff.infrastructure.web.filter.TokenRefreshFilter;
 import java.time.Instant;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,6 +43,9 @@ class SubscriptionControllerTest {
     @Mock
     private SubscribeToPlanUseCase subscribeToPlanUseCase;
 
+    @Mock
+    private SubscribeByBankTransferUseCase subscribeByBankTransferUseCase;
+
     private MockMvc mockMvc;
     private MockHttpSession session;
 
@@ -46,7 +53,8 @@ class SubscriptionControllerTest {
     void setUp() {
         View noOpView = (model, request, response) -> {};
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new SubscriptionController(subscribeToPlanUseCase, new ClassesProperties()))
+                .standaloneSetup(new SubscriptionController(subscribeToPlanUseCase, subscribeByBankTransferUseCase,
+                        new ClassesProperties()))
                 .setSingleView(noOpView)
                 .build();
         session = new MockHttpSession();
@@ -168,5 +176,76 @@ class SubscriptionControllerTest {
         submit("plan-1", "k".repeat(129)).andExpect(status().isBadRequest());
 
         verifyNoInteractions(subscribeToPlanUseCase);
+    }
+
+    private ResultActions submitWith(String method) throws Exception {
+        return mockMvc.perform(post("/suscripciones").session(session)
+                .param("planId", "plan-1").param("idempotencyKey", "key-1").param("paymentMethod", method)
+                .requestAttr(TokenRefreshFilter.ACCESS_TOKEN_ATTRIBUTE, TOKEN));
+    }
+
+    @Test
+    @DisplayName("the online option keeps the Mercado Pago checkout and never starts a transfer")
+    void onlineOption() throws Exception {
+        when(subscribeToPlanUseCase.execute(TOKEN, "plan-1", "key-1"))
+                .thenReturn(new SubscriptionCheckout("pay-1", CHECKOUT_URL));
+
+        submitWith("MERCADO_PAGO").andExpect(view().name("redirect:" + CHECKOUT_URL));
+
+        verifyNoInteractions(subscribeByBankTransferUseCase);
+    }
+
+    @Test
+    @DisplayName("the transfer option keeps the instructions in the session and redirects to them")
+    void transferOption() throws Exception {
+        when(subscribeByBankTransferUseCase.start(TOKEN, "plan-1", "key-1")).thenReturn(new SubscriptionTransferView(
+                new BankTransferInstructionsView("pay-1", "cbu", "alias", "holder", "cuit", "$ 4.999,50", "SUB-1"),
+                "Plan Mensual"));
+
+        submitWith("BANK_TRANSFER")
+                .andExpect(view().name("redirect:/suscripciones/transferencia"))
+                .andExpect(header().string("Cache-Control", "no-store"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, String> transfer = (Map<String, String>) session.getAttribute(
+                "com.menta.bff.SUBSCRIPTION_BANK_TRANSFER");
+        assertThat(transfer)
+                .containsEntry("paymentId", "pay-1").containsEntry("amountLabel", "$ 4.999,50")
+                .containsEntry("planName", "Plan Mensual").containsEntry("reference", "SUB-1");
+        assertThat(session.getAttribute("com.menta.bff.PENDING_PAYMENT_ID")).isNull();
+        verifyNoInteractions(subscribeToPlanUseCase);
+    }
+
+    @Test
+    @DisplayName("transfer failures are Spanish notices with their status, and nothing is kept")
+    void transferFailures() throws Exception {
+        when(subscribeByBankTransferUseCase.start(TOKEN, "plan-1", "key-1"))
+                .thenThrow(new SubscriptionApiClient.SubscriptionAlreadyActiveException("x",
+                        Instant.parse("2026-12-01T15:00:00Z")))
+                .thenThrow(new SubscriptionApiClient.PaymentMethodNotAcceptedException("x"))
+                .thenThrow(new SubscriptionApiClient.TooManyTransfersException("x"))
+                .thenThrow(new SubscriptionApiClient.PlanNotAvailableException("x"))
+                .thenThrow(new BillingApiClient.ServiceUnavailableException("x"));
+
+        submitWith("BANK_TRANSFER").andExpect(status().isConflict())
+                .andExpect(model().attribute("message", "Ya tenés una suscripción vigente hasta el 01/12/2026."));
+        submitWith("BANK_TRANSFER").andExpect(status().isUnprocessableEntity())
+                .andExpect(model().attribute("title", "Medio de pago no disponible"));
+        submitWith("BANK_TRANSFER").andExpect(status().isTooManyRequests())
+                .andExpect(model().attribute("title", "Demasiados intentos"));
+        submitWith("BANK_TRANSFER").andExpect(status().isUnprocessableEntity())
+                .andExpect(model().attribute("title", "Plan no disponible"));
+        submitWith("BANK_TRANSFER").andExpect(status().isServiceUnavailable())
+                .andExpect(model().attribute("linkHref", "/plans"));
+
+        assertThat(session.getAttribute("com.menta.bff.SUBSCRIPTION_BANK_TRANSFER")).isNull();
+    }
+
+    @Test
+    @DisplayName("an unknown payment method is rejected before any upstream call")
+    void unknownMethod() throws Exception {
+        submitWith("CRYPTO").andExpect(status().isBadRequest());
+
+        verifyNoInteractions(subscribeToPlanUseCase, subscribeByBankTransferUseCase);
     }
 }

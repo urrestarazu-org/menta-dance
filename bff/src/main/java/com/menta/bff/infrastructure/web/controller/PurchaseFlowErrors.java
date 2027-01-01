@@ -1,6 +1,7 @@
 package com.menta.bff.infrastructure.web.controller;
 
 import com.menta.bff.application.port.out.BillingApiClient;
+import com.menta.bff.application.port.out.PaymentApiClient;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import com.menta.bff.application.port.out.SubscriptionApiClient;
 import jakarta.servlet.http.HttpServletResponse;
@@ -8,8 +9,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.ui.Model;
 
 /**
- * Turns the failures of the physical purchase flow into a Spanish notice and a matching HTTP
- * status, never exposing API internals (bodies, codes, hosts, tokens). The wording is the flow's
+ * Turns the failures of the purchase flows (physical class, subscription and their bank transfer) into
+ * a Spanish notice and a matching HTTP status, never exposing API internals (bodies, codes, hosts,
+ * tokens). The wording is the flow's
  * own; only the generic "invalid" and "unavailable" sentences are shared with the auth flows.
  */
 final class PurchaseFlowErrors {
@@ -63,11 +65,11 @@ final class PurchaseFlowErrors {
             status = HttpStatus.GONE;
             title = "Cotización vencida";
             message = "La cotización venció, pedí una nueva.";
-        } else if (failure instanceof PhysicalPurchaseApiClient.ProofRejectedException) {
+        } else if (failure instanceof PaymentApiClient.ProofRejectedException) {
             status = HttpStatus.BAD_REQUEST;
             title = "Comprobante inválido";
             message = "No pudimos aceptar el archivo. Subí una imagen PNG o JPG, o un PDF, de hasta 5 MB.";
-        } else if (failure instanceof PhysicalPurchaseApiClient.TooManyProofsException) {
+        } else if (failure instanceof PaymentApiClient.TooManyProofsException) {
             status = HttpStatus.TOO_MANY_REQUESTS;
             title = "Demasiados comprobantes";
             message = "Alcanzaste el máximo de comprobantes para este pago. Intentá de nuevo más tarde.";
@@ -89,6 +91,14 @@ final class PurchaseFlowErrors {
             status = HttpStatus.UNPROCESSABLE_ENTITY;
             title = "Plan no disponible";
             message = "Este plan no está disponible para suscribirse en este momento.";
+        } else if (failure instanceof SubscriptionApiClient.PaymentMethodNotAcceptedException) {
+            status = HttpStatus.UNPROCESSABLE_ENTITY;
+            title = "Medio de pago no disponible";
+            message = "Este plan no acepta el medio de pago que elegiste. Volvé a Planes y elegí otro.";
+        } else if (failure instanceof SubscriptionApiClient.TooManyTransfersException) {
+            status = HttpStatus.TOO_MANY_REQUESTS;
+            title = "Demasiados intentos";
+            message = "Iniciaste demasiadas suscripciones por transferencia por hoy. Intentá de nuevo más tarde.";
         } else if (failure instanceof PhysicalPurchaseApiClient.InvalidRequestException
                 || failure instanceof SubscriptionApiClient.InvalidRequestException) {
             status = HttpStatus.BAD_REQUEST;

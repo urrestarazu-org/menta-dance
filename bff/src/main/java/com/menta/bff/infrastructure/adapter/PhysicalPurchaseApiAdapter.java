@@ -2,10 +2,9 @@ package com.menta.bff.infrastructure.adapter;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.menta.bff.application.dto.BankTransferPayment;
 import com.menta.bff.application.dto.PaymentProgress;
-import com.menta.bff.application.dto.PaymentProofFile;
 import com.menta.bff.application.dto.PaymentStatusView;
-import com.menta.bff.application.dto.PhysicalBankTransfer;
 import com.menta.bff.application.dto.PhysicalCheckout;
 import com.menta.bff.application.dto.PhysicalPurchaseType;
 import com.menta.bff.application.dto.PhysicalQuote;
@@ -15,23 +14,19 @@ import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import com.menta.bff.infrastructure.config.BillingApiProperties;
 import java.math.BigDecimal;
 import java.time.Instant;
-import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.MultipartBodyBuilder;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
 /**
  * WebClient adapter for the authenticated physical-class purchase endpoints of
- * the Billing API (quote, Mercado Pago checkout and payment status).
+ * the Billing API (quote, Mercado Pago or bank transfer checkout and payment status). The proof of
+ * a transfer goes through {@link PaymentApiAdapter}.
  *
  * <p>Each call sends {@code Authorization: Bearer <token>}. The token only ever
  * travels in that header: it is never put in a log line or an exception message,
@@ -52,7 +47,6 @@ public class PhysicalPurchaseApiAdapter implements PhysicalPurchaseApiClient {
     private static final String QUOTES = "/api/v1/billing/physical/quotes";
     private static final String PURCHASES = "/api/v1/billing/physical/purchases";
     private static final String PAYMENTS = "/api/v1/billing/payments/{paymentId}";
-    private static final String PROOF = "/api/v1/billing/payments/{paymentId}/proof";
     private static final String PAYMENT_METHOD = "MERCADO_PAGO";
     private static final String BANK_TRANSFER = "BANK_TRANSFER";
     private static final String NO_SCHEDULED_SESSIONS = "NO_SCHEDULED_SESSIONS";
@@ -95,7 +89,7 @@ public class PhysicalPurchaseApiAdapter implements PhysicalPurchaseApiClient {
     }
 
     @Override
-    public PhysicalBankTransfer createBankTransferCheckout(String accessToken, String quoteId, String key) {
+    public BankTransferPayment createBankTransferCheckout(String accessToken, String quoteId, String key) {
         TransferWire transfer = execute("bank transfer checkout",
                 webClient.post().uri(PURCHASES).header(HttpHeaders.AUTHORIZATION, bearer(accessToken))
                         .bodyValue(new CheckoutRequest(quoteId, BANK_TRANSFER, key)),
@@ -105,27 +99,8 @@ public class PhysicalPurchaseApiAdapter implements PhysicalPurchaseApiClient {
                 || i.amount().amount() == null) {
             throw unavailable("bank transfer response is incomplete");
         }
-        return new PhysicalBankTransfer(transfer.paymentId(), i.cbu(), i.alias(), i.holder(), i.cuit(),
+        return new BankTransferPayment(transfer.paymentId(), i.cbu(), i.alias(), i.holder(), i.cuit(),
                 i.amount().amount(), i.amount().currency(), i.reference());
-    }
-
-    @Override
-    public void submitPaymentProof(String accessToken, String paymentId, PaymentProofFile proof) {
-        MultipartBodyBuilder parts = new MultipartBodyBuilder();
-        parts.part("file", new ByteArrayResource(proof.content()))
-                .filename(proof.fileName())
-                .contentType(MediaType.parseMediaType(proof.contentType()));
-        try {
-            execute("payment proof",
-                    webClient.post().uri(PROOF, paymentId).header(HttpHeaders.AUTHORIZATION, bearer(accessToken))
-                            .body(BodyInserters.fromMultipartData(parts.build())),
-                    response -> response.statusCode().value() == 429
-                            ? Mono.error(new TooManyProofsException("Proof upload budget spent"))
-                            : handle(response, String.class),
-                    "accepted");
-        } catch (InvalidRequestException e) {
-            throw new ProofRejectedException("Billing API rejected the proof");
-        }
     }
 
     @Override
@@ -140,20 +115,10 @@ public class PhysicalPurchaseApiAdapter implements PhysicalPurchaseApiClient {
     }
 
     private <T> T execute(String operation, WebClient.RequestHeadersSpec<?> request, Class<T> bodyType) {
-        return execute(operation, request, response -> handle(response, bodyType), null);
-    }
-
-    /** {@code whenEmpty} stands in for an empty success body; {@code null} means a body is required. */
-    private <T> T execute(
-            String operation, WebClient.RequestHeadersSpec<?> request,
-            Function<ClientResponse, Mono<T>> reader, T whenEmpty) {
         try {
-            T body = request.exchangeToMono(reader)
+            T body = request.exchangeToMono(response -> handle(response, bodyType))
                     .timeout(properties.getTimeout())
                     .block();
-            if (body == null && whenEmpty != null) {
-                return whenEmpty;
-            }
             if (body == null) {
                 throw unavailable(operation + " response has no body");
             }

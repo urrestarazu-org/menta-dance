@@ -1,10 +1,9 @@
 package com.menta.bff.application.usecase;
 
-import com.menta.bff.application.dto.PaymentProofFile;
-
 /**
- * Use case of the bank transfer payment of a quote: start it and upload its proof. The Billing
- * API owns every decision, including when the payment is accredited.
+ * Use case that starts the bank transfer payment of a quote. Its proof goes through the shared
+ * {@link SubmitPaymentProofUseCase}. The Billing API owns every decision, including when the payment
+ * is accredited.
  *
  * <p>Part of Clean Architecture application layer.
  * </p>
@@ -20,13 +19,4 @@ public interface PayPhysicalPurchaseByTransferUseCase {
      * @return where to transfer, the amount and the reference
      */
     BankTransferInstructionsView start(String accessToken, String quoteId, String idempotencyKey);
-
-    /**
-     * Uploads the proof of the transfer; it only leaves the payment waiting for verification.
-     *
-     * @param accessToken caller's access token
-     * @param paymentId   transfer payment the proof belongs to
-     * @param proof       the file chosen by the student
-     */
-    void submitProof(String accessToken, String paymentId, PaymentProofFile proof);
 }

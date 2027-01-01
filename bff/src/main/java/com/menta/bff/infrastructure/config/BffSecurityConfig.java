@@ -135,6 +135,14 @@ public class BffSecurityConfig {
                         // Subscription checkout (#361): students only. Any other role gets 403
                         // before the controller runs; anonymous callers go to /login.
                         .requestMatchers(HttpMethod.POST, "/suscripciones").hasRole("STUDENT")
+                        // Subscription paid by bank transfer (#362): the instructions page, the proof upload
+                        // (multipart, CSRF-protected) and the status page of the student's own payment.
+                        // Students only, exact paths; any other role gets 403 and anonymous callers go to
+                        // /login. The class transfer pages (/compras/transferencia...) keep the default rule.
+                        .requestMatchers(HttpMethod.GET, "/suscripciones/transferencia").hasRole("STUDENT")
+                        .requestMatchers(HttpMethod.POST, "/suscripciones/transferencia/comprobante")
+                        .hasRole("STUDENT")
+                        .requestMatchers(HttpMethod.GET, "/compras/estado").hasRole("STUDENT")
                         // Cancelling the own subscription (#363): students only, exact path, GET (the
                         // confirmation) and POST (the cancel, CSRF-protected). Any other role gets 403
                         // before the controller runs; anonymous callers go to /login.
