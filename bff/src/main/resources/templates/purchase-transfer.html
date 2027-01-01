@@ -3,9 +3,11 @@
       th:replace="~{fragments/layout :: page('Pagar por transferencia', ~{::main-content})}">
 <body>
 <th:block th:fragment="main-content">
-<nav aria-label="Ruta de navegación" class="mb-6"><a th:href="@{/classes}">Clases presenciales</a></nav>
+<!--/* Shared by the class purchase (#553) and the subscription (#362): the controller names the origin's home, note and proof route. */-->
+<nav aria-label="Ruta de navegación" class="mb-6"><a th:href="@{${homeHref}}" th:text="${homeLabel}">Clases presenciales</a></nav>
 
 <h1 class="mb-4">Pagá por transferencia bancaria</h1>
+<p class="mb-4" th:if="${transfer['planName'] != null}">Plan: <strong th:text="${transfer['planName']}">Plan Mensual</strong></p>
 <p class="mb-4">Hacé la transferencia con estos datos e incluí la referencia para que podamos identificar tu pago.</p>
 
 <ul class="card mb-6 space-y-2">
@@ -17,9 +19,9 @@
     <li>Referencia: <strong th:text="${transfer.reference}">PHY-BT-1</strong></li>
 </ul>
 
-<p class="mb-4">Tu lugar se confirma después de verificar el pago. Subir el comprobante nos ayuda a hacerlo más rápido.</p>
+<p class="mb-4" th:text="${pendingNote}">Tu lugar se confirma después de verificar el pago. Subir el comprobante nos ayuda a hacerlo más rápido.</p>
 
-<form th:action="@{/compras/transferencia/comprobante}" method="post" enctype="multipart/form-data" class="card space-y-4">
+<form th:action="@{${proofAction}}" method="post" enctype="multipart/form-data" class="card space-y-4">
     <input type="hidden" name="paymentId" th:value="${transfer.paymentId}">
     <div class="field">
         <label class="field-label" for="proof-file">Comprobante (PNG, JPG o PDF, hasta 5 MB)</label>
@@ -27,6 +29,8 @@
     </div>
     <button type="submit" class="btn btn-primary">Subir comprobante</button>
 </form>
+
+<p class="mt-6" th:if="${statusHref != null}"><a th:href="@{${statusHref}}">Ver el estado del pago</a></p>
 </th:block>
 </body>
 </html>

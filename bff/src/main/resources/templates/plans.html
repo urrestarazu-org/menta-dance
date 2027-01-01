@@ -34,6 +34,19 @@
         <form class="mt-4" th:if="${offer.action().name() == 'SUBSCRIBE'}" th:action="@{/suscripciones}" method="post">
             <input type="hidden" name="planId" th:value="${plan.id()}">
             <input type="hidden" name="idempotencyKey" th:value="${offer.idempotencyKeyByPlanId().get(plan.id())}">
+            <fieldset class="mb-4 space-y-2">
+                <legend class="field-label">Medio de pago</legend>
+                <div class="flex items-center gap-2">
+                    <input type="radio" name="paymentMethod" value="MERCADO_PAGO" checked
+                           th:id="'payment-online-' + ${planStat.index}">
+                    <label th:for="'payment-online-' + ${planStat.index}">Pago online (Mercado Pago)</label>
+                </div>
+                <div class="flex items-center gap-2">
+                    <input type="radio" name="paymentMethod" value="BANK_TRANSFER"
+                           th:id="'payment-transfer-' + ${planStat.index}">
+                    <label th:for="'payment-transfer-' + ${planStat.index}">Transferencia bancaria</label>
+                </div>
+            </fieldset>
             <button type="submit" class="btn btn-primary">Suscribirme</button>
         </form>
     </li>

@@ -1,5 +1,6 @@
 package com.menta.bff.application.port.out;
 
+import com.menta.bff.application.dto.BankTransferPayment;
 import com.menta.bff.application.dto.CancelledSubscription;
 import com.menta.bff.application.dto.CurrentSubscription;
 import com.menta.bff.application.dto.SubscriptionCheckout;
@@ -56,6 +57,27 @@ public interface SubscriptionApiClient {
      *         an incomplete answer
      */
     SubscriptionCheckout createSubscriptionCheckout(String accessToken, String planId, String idempotencyKey);
+
+    /**
+     * Starts a bank transfer payment for a plan ({@code POST /api/v1/billing/subscriptions} with
+     * {@code BANK_TRANSFER}, #362). Repeating the same idempotency key returns the original payment.
+     * The subscription stays pending until the Billing API verifies the transfer: nothing is
+     * activated here.
+     *
+     * @param accessToken    caller's access token
+     * @param planId         plan to subscribe to
+     * @param idempotencyKey caller-chosen key, 1 to 128 characters
+     * @return the payment id and the transfer instructions, amount included
+     * @throws SubscriptionAlreadyActiveException if the student already holds a subscription (409)
+     * @throws SubscriptionConflictException      if the subscription changed concurrently (other 409)
+     * @throws PlanNotAvailableException          if the plan cannot be subscribed to (422)
+     * @throws PaymentMethodNotAcceptedException  if the plan does not accept bank transfers (422)
+     * @throws TooManyTransfersException          if the daily transfer budget is spent (429)
+     * @throws InvalidRequestException            if the upstream rejects the request (400, other 422)
+     * @throws BillingApiClient.ServiceUnavailableException on any other outcome, including 404 and an
+     *         answer without instructions or amount
+     */
+    BankTransferPayment createBankTransferSubscription(String accessToken, String planId, String idempotencyKey);
 
     /**
      * Cancels the caller's own {@code ACTIVE} subscription ({@code DELETE /api/v1/billing/subscriptions/me}).
@@ -119,6 +141,20 @@ public interface SubscriptionApiClient {
     /** The plan does not exist or is inactive (422 {@code PLAN_NOT_AVAILABLE}). */
     class PlanNotAvailableException extends SubscriptionFailureException {
         public PlanNotAvailableException(String message) {
+            super(message);
+        }
+    }
+
+    /** The plan does not accept the requested payment method (422 {@code PAYMENT_METHOD_NOT_ACCEPTED}). */
+    class PaymentMethodNotAcceptedException extends SubscriptionFailureException {
+        public PaymentMethodNotAcceptedException(String message) {
+            super(message);
+        }
+    }
+
+    /** The daily budget of bank transfer subscriptions of the student is spent (429). */
+    class TooManyTransfersException extends SubscriptionFailureException {
+        public TooManyTransfersException(String message) {
             super(message);
         }
     }

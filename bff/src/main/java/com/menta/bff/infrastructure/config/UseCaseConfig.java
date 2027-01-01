@@ -100,6 +100,8 @@ import com.menta.bff.application.usecase.GetPaymentProgressUseCase;
 import com.menta.bff.application.usecase.GetPaymentProgressUseCaseImpl;
 import com.menta.bff.application.usecase.GetPaymentProofUseCase;
 import com.menta.bff.application.usecase.GetPaymentProofUseCaseImpl;
+import com.menta.bff.application.usecase.GetPaymentStatusUseCase;
+import com.menta.bff.application.usecase.GetPaymentStatusUseCaseImpl;
 import com.menta.bff.application.usecase.GetPlansViewUseCase;
 import com.menta.bff.application.usecase.GetPlansViewUseCaseImpl;
 import com.menta.bff.application.usecase.GetSessionRosterUseCase;
@@ -184,6 +186,10 @@ import com.menta.bff.application.usecase.RotateDeviceSecretUseCase;
 import com.menta.bff.application.usecase.RotateDeviceSecretUseCaseImpl;
 import com.menta.bff.application.usecase.SaveLessonPositionUseCase;
 import com.menta.bff.application.usecase.SaveLessonPositionUseCaseImpl;
+import com.menta.bff.application.usecase.SubmitPaymentProofUseCase;
+import com.menta.bff.application.usecase.SubmitPaymentProofUseCaseImpl;
+import com.menta.bff.application.usecase.SubscribeByBankTransferUseCase;
+import com.menta.bff.application.usecase.SubscribeByBankTransferUseCaseImpl;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCase;
 import com.menta.bff.application.usecase.SubscribeToPlanUseCaseImpl;
 import com.menta.bff.application.usecase.SwapVirtualLessonsUseCase;
@@ -394,6 +400,25 @@ public class UseCaseConfig {
     @Bean
     public GetPaymentProgressUseCase getPaymentProgressUseCase(PhysicalPurchaseApiClient purchaseApiClient) {
         return new GetPaymentProgressUseCaseImpl(purchaseApiClient);
+    }
+
+    /** Proof of a bank transfer (#553, #362): one upload step for the class purchase and the subscription. */
+    @Bean
+    public SubmitPaymentProofUseCase submitPaymentProofUseCase(PaymentApiClient paymentApiClient) {
+        return new SubmitPaymentProofUseCaseImpl(paymentApiClient);
+    }
+
+    /** Subscription paid by bank transfer (#362); the public catalog only adds the plan name. */
+    @Bean
+    public SubscribeByBankTransferUseCase subscribeByBankTransferUseCase(
+            SubscriptionApiClient subscriptionApiClient, BillingApiClient billingApiClient) {
+        return new SubscribeByBankTransferUseCaseImpl(subscriptionApiClient, billingApiClient);
+    }
+
+    /** Status page of one of the student's payments (#362), whatever it pays. */
+    @Bean
+    public GetPaymentStatusUseCase getPaymentStatusUseCase(PaymentApiClient paymentApiClient) {
+        return new GetPaymentStatusUseCaseImpl(paymentApiClient);
     }
 
     @Bean

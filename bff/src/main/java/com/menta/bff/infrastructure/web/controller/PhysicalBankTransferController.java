@@ -1,33 +1,27 @@
 package com.menta.bff.infrastructure.web.controller;
 
-import com.menta.bff.application.dto.PaymentProofFile;
 import com.menta.bff.application.port.out.BillingApiClient;
 import com.menta.bff.application.port.out.PhysicalPurchaseApiClient;
 import com.menta.bff.application.usecase.BankTransferInstructionsView;
 import com.menta.bff.application.usecase.PayPhysicalPurchaseByTransferUseCase;
+import com.menta.bff.application.usecase.SubmitPaymentProofUseCase;
 import com.menta.bff.infrastructure.web.dto.PhysicalPurchaseForm;
 import com.menta.bff.infrastructure.web.filter.TokenRefreshFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
-import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.util.UriUtils;
 
@@ -36,9 +30,11 @@ import org.springframework.web.util.UriUtils;
  * proof of transfer. It only navigates and shows: the Billing API verifies the payment and decides
  * the accreditation, so a proof upload is worded as "we will verify it", never as "paid".
  *
- * <p>The instructions are kept in the server-side session (the latest transfer only) so the page
- * survives a reload and every proof failure can lead back to it. Neither the file content nor the
- * access token is ever logged.
+ * <p>The instructions page and the proof upload are the steps of {@link BankTransferFlow}, shared with
+ * the subscription paid by transfer (#362); this controller only starts the class transfer. The
+ * instructions are kept in the server-side session (the latest transfer only) so the page survives a
+ * reload and every proof failure can lead back to it. Neither the file content nor the access token is
+ * ever logged.
  * </p>
  *
  * <p>Part of Clean Architecture infrastructure layer.
@@ -49,15 +45,13 @@ import org.springframework.web.util.UriUtils;
 public class PhysicalBankTransferController {
 
     /** Session attribute holding the instructions (field name to value) of the latest transfer. */
-    static final String TRANSFER_SESSION_ATTRIBUTE = "com.menta.bff.BANK_TRANSFER";
+    static final String TRANSFER_SESSION_ATTRIBUTE = BankTransferFlow.PHYSICAL.sessionAttribute();
 
     private static final String TRANSFER_PATH = "/compras/transferencia";
     private static final String CLASSES_PATH = "/classes";
-    private static final String UUID_PATTERN =
-            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
-    private static final Pattern PAYMENT_ID = Pattern.compile(UUID_PATTERN);
 
     private final PayPhysicalPurchaseByTransferUseCase payByTransferUseCase;
+    private final SubmitPaymentProofUseCase submitPaymentProofUseCase;
 
     /** Starts the transfer payment, keeps its instructions and redirects to the instructions page. */
     @PostMapping(TRANSFER_PATH)
@@ -78,11 +72,10 @@ public class PhysicalBankTransferController {
         }
         try {
             BankTransferInstructionsView view = payByTransferUseCase.start(
-                    accessToken(request), form.getQuoteId(), form.getIdempotencyKey());
-            session.setAttribute(TRANSFER_SESSION_ATTRIBUTE, Map.of(
-                    "paymentId", view.paymentId(), "cbu", view.cbu(), "alias", view.alias(),
-                    "holder", view.holder(), "cuit", view.cuit(), "amountLabel", view.amountLabel(),
-                    "reference", view.reference()));
+                    (String) request.getAttribute(TokenRefreshFilter.ACCESS_TOKEN_ATTRIBUTE),
+                    form.getQuoteId(), form.getIdempotencyKey());
+            Map<String, String> fields = BankTransferFlow.fields(view, null);
+            session.setAttribute(TRANSFER_SESSION_ATTRIBUTE, fields);
             return "redirect:" + TRANSFER_PATH;
         } catch (PhysicalPurchaseApiClient.PurchaseFailureException
                  | BillingApiClient.NotFoundException
@@ -94,16 +87,13 @@ public class PhysicalBankTransferController {
     /** Shows the instructions of the latest transfer started in this session. */
     @GetMapping(TRANSFER_PATH)
     public String instructions(HttpServletResponse response, HttpSession session, Model model) {
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        Object transfer = session.getAttribute(TRANSFER_SESSION_ATTRIBUTE);
-        if (transfer == null) {
-            return "redirect:" + CLASSES_PATH;
-        }
-        model.addAttribute("transfer", transfer);
-        return "purchase-transfer";
+        return BankTransferFlow.instructions(BankTransferFlow.PHYSICAL, response, session, model);
     }
 
-    /** Forwards the proof of transfer; the API validates its type, size and content. */
+    /**
+     * Forwards the proof of transfer; the API validates its type, size and content. A file over the
+     * multipart limit never gets here: {@link ProofUploadTooBigAdvice} answers it.
+     */
     @PostMapping(TRANSFER_PATH + "/comprobante")
     public String uploadProof(
             @RequestParam(required = false) String paymentId,
@@ -112,45 +102,8 @@ public class PhysicalBankTransferController {
             HttpServletResponse response,
             Model model
     ) {
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        if (paymentId == null || !PAYMENT_ID.matcher(paymentId).matches() || file == null || file.isEmpty()) {
-            return PurchaseFlowErrors.apply(new PhysicalPurchaseApiClient.ProofRejectedException("no proof file"),
-                    model, response, TRANSFER_PATH, "Volver a las instrucciones");
-        }
-        try {
-            payByTransferUseCase.submitProof(accessToken(request), paymentId, toProof(file));
-        } catch (BillingApiClient.NotFoundException e) {
-            response.setStatus(HttpStatus.NOT_FOUND.value());
-            return PurchaseFlowErrors.notice(model, "Pago no encontrado",
-                    "No encontramos este pago o ya no espera un comprobante. Si ya lo enviaste, "
-                            + "lo estamos verificando.", CLASSES_PATH, "Ver clases presenciales");
-        } catch (PhysicalPurchaseApiClient.PurchaseFailureException
-                 | BillingApiClient.ServiceUnavailableException e) {
-            return PurchaseFlowErrors.apply(e, model, response, TRANSFER_PATH, "Volver a las instrucciones");
-        }
-        return PurchaseFlowErrors.notice(model, "Recibimos tu comprobante",
-                "Recibimos tu comprobante y lo vamos a verificar. Tu lugar se confirma después de verificar "
-                        + "el pago.", CLASSES_PATH, "Ver clases presenciales");
-    }
-
-    /** A file over the multipart limit is a rejected proof, not a server error. */
-    @ExceptionHandler(MaxUploadSizeExceededException.class)
-    public String proofTooBig(HttpServletResponse response, Model model) {
-        return PurchaseFlowErrors.apply(new PhysicalPurchaseApiClient.ProofRejectedException("proof too big"),
-                model, response, TRANSFER_PATH, "Volver a las instrucciones");
-    }
-
-    private static PaymentProofFile toProof(MultipartFile file) {
-        try {
-            String contentType = file.getContentType() == null ? "application/octet-stream" : file.getContentType();
-            return new PaymentProofFile(file.getOriginalFilename(), contentType, file.getBytes());
-        } catch (IOException e) {
-            throw new UncheckedIOException("Could not read the uploaded proof", e);
-        }
-    }
-
-    private static String accessToken(HttpServletRequest request) {
-        return (String) request.getAttribute(TokenRefreshFilter.ACCESS_TOKEN_ATTRIBUTE);
+        return BankTransferFlow.uploadProof(BankTransferFlow.PHYSICAL, submitPaymentProofUseCase, paymentId, file,
+                request, response, model);
     }
 
     private static String classPath(String courseId) {
